@@ -1,0 +1,48 @@
+# Development log — ZYGOTE EQ
+
+Registro cronologico delle decisioni tecniche, con le misure che le motivano (regola: nessun risultato non misurato).
+Le cifre riportate provengono dagli script indicati, eseguibili con `.venv\Scripts\python.exe -I <script>`.
+
+## 2026-12-20 — Avvio
+
+- Progetto separato da ZYGOTE COMP (stesso toolchain: JUCE 9.0.7, Catch2 3.16.1, CMake/Ninja/MSVC; stessa identità
+  grafica). Repository pubblico AGPL-3.0 `ZygoteCode/ZYGOTE-EQ` (vincolo di licenza JUCE, come per COMP).
+- Fondamenta DSP verificate da test: FFT radix-2 interna (nessuna dipendenza), biquad TDF-II in double, progetti del
+  Cookbook con validazione degli ingressi, layout 10/15/31 bande su centri base-10 IEC 61260-1 con etichette ISO 266.
+  Un test (Q per 1/3 di ottava) falliva per una costante attesa sbagliata nel test stesso (4.31809 invece di 4.318473);
+  corretto il test, non il codice.
+- Ricerca tecnica avviata con 4 agenti paralleli (note in `docs/research/research_notes/Ricerca tecnica ZYGOTE EQ/`).
+
+## 2026-12-20 — Prototipo ZPBA (M1/M3, Python)
+
+Script in `Research/Python/zeq/`. Layout 31/15/10 bande, test: singola banda, tutte ±12, zigzag ±12, coppia, gradino,
+tilt, "smile", curve casuali lisce e ruvide.
+
+1. **Somma classica** (campane a Q costante, guadagno = slider): errore massimo ai centri, 31 bande, banda nominale
+   1/3 ott, 48 kHz: 2.7 dB (singola +12), 9.0 dB (tutte +12), 5.1 dB (tilt ±9) — `zpba_prototype.py`. È il problema
+   che ZPBA deve risolvere.
+2. **Primo solver** (griglia densa 1/24 ott, Jacobiano fisso, campane bilineari): errori fino a 7.6 dB. Il Gauss-Newton
+   con Jacobiano esatto converge allo stesso errore (`zpba_convergence.py`), quindi il limite non è la convergenza.
+   `zpba_where.py`: l'errore massimo sta a 15.8–19.9 kHz a 48 kHz e scende a 0.75 dB a 96 kHz → causa: il cramping
+   della trasformata bilineare vicino a Nyquist.
+3. **Campana "matched"** (poli per mappatura z = exp(sT) dei poli analogici, numeratore scelto per avere il modulo
+   analogico esatto a DC, f0 e Nyquist; schema di M. Vicanek 2016) — `matched_bell.py`. Errore massimo rispetto al
+   prototipo analogico a 48 kHz: 1 kHz 0.002 dB (bilineare 0.018), 8 kHz 0.16 dB (1.20), 15.8 kHz Q 4.3 0.47 dB
+   (4.74), 20 kHz Q 2.9 1.28 dB (8.31). Un caso falliva (taglio stretto a 20 kHz, 44.1 kHz: numeratore non
+   realizzabile). Correzione: i tagli si ottengono invertendo il boost di pari ampiezza (H_cut = 1/H_boost, esatto
+   anche nel prototipo analogico). Su griglia 6 frequenze di campionamento × 61 frequenze × 9 Q × 8 guadagni: nessun
+   filtro instabile; caso peggiore 4.0 dB per una campana larghissima (Q 0.5, ±24 dB) centrata a 20 kHz a 44.1 kHz.
+4. **Punti di soluzione** (`zpba_variants.py`, metriche: errore ai centri, overshoot tra centri adiacenti fuori
+   dall'intervallo dei due slider, scarto dall'interpolazione PCHIP, guadagno interno massimo). La griglia densa
+   costretta a seguire la PCHIP peggiora: su target ruvidi le campane non possono seguire rette tra punti alternati.
+   **Soluzione ai soli centri** (sistema quadrato), banda 1.4 × spaziatura, 48 kHz, 31 bande: errore ai centri
+   0.01–0.02 dB su tutte le batterie (zigzag incluso), overshoot ≤ 0.72 dB, guadagno interno ≤ 27.1 dB. Larghezze
+   1.5/1.6/1.8 × aumentano overshoot (0.83/0.92/1.18 dB) e guadagni interni.
+5. **Convergenza** (iterazione con matrice di interazione fissa, ±12 dB, banda 1.4×): errore ai centri dopo 2/4/6/8/12
+   iterazioni 0.24/0.08/0.03/0.02/0.01 dB a 48 kHz; a 96 kHz non monotono (0.30/0.12/0.06/0.11/0.14) → in C++ si usa
+   Newton con Jacobiano esatto (matrice 31×31 per iterazione). Con range ±24 dB i target ruvidi non sono realizzabili
+   (guadagni interni > 36 dB, errori > 14 dB): il range garantito va limitato e il motore di stabilità deve segnalarlo.
+
+Decisioni: campane matched con tagli per inversione; modalità Precision = soluzione ai centri con Newton esatto e
+banda 1.4×; misura dell'overshoot come criterio "nessuna sorpresa" tra i centri. Il confronto con la letteratura
+(ACGE di Välimäki & Liski 2017, Abel & Berners 2004) va completato quando arrivano le note di ricerca.
