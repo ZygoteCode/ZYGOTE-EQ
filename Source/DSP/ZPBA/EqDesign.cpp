@@ -30,16 +30,27 @@ const char* phaseModeName (PhaseMode mode) noexcept
     return "Minimum Phase";
 }
 
+void EqDesign::computeSections (double fs) noexcept
+{
+    for (int b = 0; b < bands.numBands; ++b)
+        bandSections[(std::size_t) b] = design::peakingMatched (bands.centreHz[(std::size_t) b], bands.q[(std::size_t) b],
+                                                                bands.gainDb[(std::size_t) b], fs);
+    sampleRate = fs;
+}
+
 double EqDesign::bandMagnitudeDb (int b, double f, double fs) const noexcept
 {
-    const double w = kTwoPi * f / fs;
-    const auto c = design::peakingMatched (bands.centreHz[(std::size_t) b], bands.q[(std::size_t) b], bands.gainDb[(std::size_t) b], fs);
-    return c.magnitudeDb (BiquadCoefficients::sinHalfSquared (w));
+    const double s2 = BiquadCoefficients::sinHalfSquared (kTwoPi * f / fs);
+    return bandSections[(std::size_t) b].magnitudeDb (s2);
 }
 
 double EqDesign::bandsMagnitudeDb (double f, double fs) const noexcept
 {
-    return GraphicSolver::responseDb (bands, f, fs);
+    const double s2 = BiquadCoefficients::sinHalfSquared (kTwoPi * f / fs);
+    double product = 1.0;
+    for (int b = 0; b < bands.numBands; ++b)
+        product *= bandSections[(std::size_t) b].magnitudeSquared (s2);
+    return 10.0 * std::log10 (std::max (product, 1.0e-300));
 }
 
 double EqDesign::magnitudeDb (double f, double fs) const noexcept
@@ -70,6 +81,7 @@ EqDesign makeDesign (const EqParameters& p, double fs, GraphicSolver& solver) no
     d.lpOn = p.lpOn;
     d.hp = butterworthHighPass (p.hpFreq, p.hpSlope, fs);
     d.lp = butterworthLowPass (p.lpFreq, p.lpSlope, fs);
+    d.computeSections (fs);
     return d;
 }
 

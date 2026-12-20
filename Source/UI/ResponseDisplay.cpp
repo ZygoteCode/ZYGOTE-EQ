@@ -1,0 +1,306 @@
+#include "UI/ResponseDisplay.h"
+
+namespace zygote::eq::ui
+{
+namespace
+{
+    constexpr float kMinHz = 20.0f, kMaxHz = 20000.0f;
+    constexpr float kSpecTopDb = 6.0f, kSpecBottomDb = -96.0f;
+
+    juce::String hzLabel (float f)
+    {
+        return f >= 1000.0f ? juce::String (f / 1000.0f, f >= 10000.0f || std::fmod (f, 1000.0f) == 0.0f ? 0 : 1) + "k"
+                            : juce::String (juce::roundToInt (f));
+    }
+} // namespace
+
+ResponseDisplay::ResponseDisplay()
+{
+    setTitle ("Frequency response display");
+    setDescription ("Analyser spectra, band responses, target curve and the actual response of the equalizer. "
+                    "Drag a band marker vertically to change its gain; double-click a marker to reset it.");
+    setRepaintsOnMouseActivity (false);
+}
+
+void ResponseDisplay::setCurves (Curves c)
+{
+    curves = std::move (c);
+    repaint();
+}
+
+void ResponseDisplay::setSpectra (const dsp::SpectrumAnalyzer* p, const dsp::SpectrumAnalyzer* q)
+{
+    pre = p;
+    post = q;
+    repaint();
+}
+
+void ResponseDisplay::setOptions (const Options& o)
+{
+    options = o;
+    repaint();
+}
+
+juce::Rectangle<float> ResponseDisplay::plot() const
+{
+    return getLocalBounds().toFloat().reduced (10.0f, 8.0f).withTrimmedLeft (26.0f).withTrimmedRight (30.0f).withTrimmedBottom (14.0f);
+}
+
+float ResponseDisplay::xFor (float hz) const
+{
+    const auto r = plot();
+    return r.getX() + r.getWidth() * std::log (juce::jlimit (kMinHz, kMaxHz, hz) / kMinHz) / std::log (kMaxHz / kMinHz);
+}
+
+float ResponseDisplay::hzFor (float x) const
+{
+    const auto r = plot();
+    return kMinHz * std::pow (kMaxHz / kMinHz, juce::jlimit (0.0f, 1.0f, (x - r.getX()) / r.getWidth()));
+}
+
+float ResponseDisplay::yFor (float db) const
+{
+    const auto r = plot();
+    return juce::jmap (db, -options.rangeDb, options.rangeDb, r.getBottom(), r.getY());
+}
+
+float ResponseDisplay::dbFor (float y) const
+{
+    const auto r = plot();
+    return juce::jmap (y, r.getBottom(), r.getY(), -options.rangeDb, options.rangeDb);
+}
+
+float ResponseDisplay::ySpectrum (float dbfs) const
+{
+    const auto r = plot();
+    return juce::jmap (juce::jlimit (kSpecBottomDb, kSpecTopDb, dbfs), kSpecBottomDb, kSpecTopDb, r.getBottom(), r.getY());
+}
+
+juce::Path ResponseDisplay::curvePath (const std::vector<float>& db) const
+{
+    juce::Path p;
+    const auto r = plot();
+    for (size_t i = 0; i < db.size() && i < curves.freqs.size(); ++i)
+    {
+        const float x = xFor (curves.freqs[i]);
+        const float y = juce::jlimit (r.getY() - 40.0f, r.getBottom() + 40.0f, yFor (db[i]));
+        if (i == 0)
+            p.startNewSubPath (x, y);
+        else
+            p.lineTo (x, y);
+    }
+    return p;
+}
+
+void ResponseDisplay::drawSpectrum (juce::Graphics& g, const dsp::SpectrumAnalyzer& a, bool filled, juce::Colour c) const
+{
+    const auto r = plot();
+    juce::Path p;
+    const int points = juce::jmax (64, (int) (r.getWidth() / 2.0f));
+    for (int i = 0; i <= points; ++i)
+    {
+        const float x = r.getX() + r.getWidth() * (float) i / (float) points;
+        const float f = hzFor (x);
+        const float db = (float) a.smoothedDb (f, options.smoothingOctaves, options.peakHold)
+                         + options.tiltDbPerOctave * std::log2 (f / 1000.0f);
+        const float y = ySpectrum (db);
+        if (i == 0)
+            p.startNewSubPath (x, y);
+        else
+            p.lineTo (x, y);
+    }
+    if (filled)
+    {
+        juce::Path area (p);
+        area.lineTo (r.getRight(), r.getBottom());
+        area.lineTo (r.getX(), r.getBottom());
+        area.closeSubPath();
+        g.setColour (c.withAlpha (0.22f));
+        g.fillPath (area);
+    }
+    g.setColour (c.withAlpha (filled ? 0.45f : 0.75f));
+    g.strokePath (p, juce::PathStrokeType (1.0f));
+}
+
+void ResponseDisplay::paint (juce::Graphics& g)
+{
+    const auto full = getLocalBounds().toFloat();
+    drawPanel (g, full, 8.0f);
+    const auto r = plot();
+
+    // Grid: frequency decades and gain steps.
+    g.setFont (font (10.0f));
+    for (float f : { 20.0f, 30.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f, 90.0f, 100.0f, 200.0f, 300.0f, 400.0f, 500.0f, 600.0f, 700.0f, 800.0f,
+                     900.0f, 1000.0f, 2000.0f, 3000.0f, 4000.0f, 5000.0f, 6000.0f, 7000.0f, 8000.0f, 9000.0f, 10000.0f, 20000.0f })
+    {
+        const bool major = f == 20.0f || f == 50.0f || f == 100.0f || f == 200.0f || f == 500.0f || f == 1000.0f || f == 2000.0f
+                           || f == 5000.0f || f == 10000.0f || f == 20000.0f;
+        const float x = xFor (f);
+        g.setColour (colours::panelEdge.withAlpha (major ? 0.9f : 0.35f));
+        g.drawVerticalLine ((int) x, r.getY(), r.getBottom());
+        if (major)
+        {
+            g.setColour (colours::textMuted);
+            g.drawText (hzLabel (f), juce::Rectangle<float> (x - 18.0f, r.getBottom() + 1.0f, 36.0f, 12.0f), juce::Justification::centred);
+        }
+    }
+    const float step = options.rangeDb <= 6.0f ? 1.0f : (options.rangeDb <= 12.0f ? 3.0f : 6.0f);
+    for (float db = -options.rangeDb; db <= options.rangeDb + 0.01f; db += step)
+    {
+        const float y = yFor (db);
+        g.setColour (db == 0.0f ? colours::textMuted.withAlpha (0.8f) : colours::panelEdge.withAlpha (0.6f));
+        g.drawHorizontalLine ((int) y, r.getX(), r.getRight());
+        g.setColour (colours::textMuted);
+        g.drawText ((db > 0 ? "+" : "") + juce::String ((int) db), juce::Rectangle<float> (r.getX() - 28.0f, y - 6.0f, 24.0f, 12.0f),
+                    juce::Justification::centredRight);
+    }
+    for (float dbfs : { 0.0f, -24.0f, -48.0f, -72.0f, -96.0f })
+    {
+        const float y = ySpectrum (dbfs);
+        g.setColour (colours::textMuted.withAlpha (0.7f));
+        g.drawText (juce::String ((int) dbfs), juce::Rectangle<float> (r.getRight() + 3.0f, y - 6.0f, 28.0f, 12.0f),
+                    juce::Justification::centredLeft);
+    }
+
+    g.saveState();
+    g.reduceClipRegion (r.toNearestInt());
+
+    if (pre != nullptr && options.showPre && pre->numBins() > 0)
+        drawSpectrum (g, *pre, true, colours::spectrumPre);
+    if (post != nullptr && options.showPost && post->numBins() > 0)
+        drawSpectrum (g, *post, false, colours::spectrumPost);
+
+    if (options.showBands)
+    {
+        g.setColour (colours::bandCurve.withAlpha (0.35f));
+        for (const auto& b : curves.bands)
+            g.strokePath (curvePath (b), juce::PathStrokeType (1.0f));
+    }
+    if (options.showDifference && ! curves.difference.empty())
+    {
+        g.setColour (colours::difference.withAlpha (0.9f));
+        g.strokePath (curvePath (curves.difference), juce::PathStrokeType (1.2f));
+    }
+    if (! curves.target.empty())
+    {
+        juce::Path dashed;
+        const float dashes[] = { 5.0f, 4.0f };
+        juce::PathStrokeType (1.5f).createDashedStroke (dashed, curvePath (curves.target), dashes, 2);
+        g.setColour (colours::target.withAlpha (0.9f));
+        g.fillPath (dashed);
+    }
+    if (! curves.actual.empty())
+    {
+        const auto p = curvePath (curves.actual);
+        g.setColour (colours::response.withAlpha (0.18f));
+        g.strokePath (p, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (colours::response);
+        g.strokePath (p, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    // Band markers at the slider values.
+    for (size_t b = 0; b < curves.centres.size() && b < curves.sliderDb.size(); ++b)
+    {
+        const float x = xFor (curves.centres[b]);
+        const float y = juce::jlimit (r.getY() + 4.0f, r.getBottom() - 4.0f, yFor (curves.sliderDb[b]));
+        const bool sel = b < curves.selected.size() && curves.selected[b];
+        const bool hot = (int) b == hoverBand || (int) b == dragBand;
+        const float d = hot ? 9.0f : 7.0f;
+        g.setColour ((sel ? colours::selection : colours::target).withAlpha (hot ? 1.0f : 0.85f));
+        g.fillEllipse (juce::Rectangle<float> (d, d).withCentre ({ x, y }));
+        g.setColour (colours::background);
+        g.drawEllipse (juce::Rectangle<float> (d, d).withCentre ({ x, y }), 1.0f);
+    }
+    g.restoreState();
+
+    // Hover read-out: frequency and actual response under the cursor.
+    if (hover.x >= r.getX() && hover.x <= r.getRight() && ! curves.actual.empty())
+    {
+        const float f = hzFor (hover.x);
+        size_t idx = 0;
+        while (idx + 1 < curves.freqs.size() && curves.freqs[idx + 1] < f)
+            ++idx;
+        juce::String text = (f >= 1000.0f ? juce::String (f / 1000.0f, 2) + " kHz" : juce::String (f, 1) + " Hz") + "   "
+                            + juce::String (curves.actual[idx], 2) + " dB";
+        if (! curves.target.empty())
+            text << "   target " << juce::String (curves.target[idx], 2) << " dB";
+        g.setFont (font (11.5f));
+        g.setColour (colours::textPrimary);
+        g.drawText (text, r.withHeight (16.0f).translated (0.0f, 2.0f).reduced (8.0f, 0.0f), juce::Justification::topRight);
+    }
+}
+
+int ResponseDisplay::bandNear (juce::Point<float> p) const
+{
+    int best = -1;
+    float bestDist = 14.0f;
+    for (size_t b = 0; b < curves.centres.size(); ++b)
+    {
+        const float dx = std::abs (xFor (curves.centres[b]) - p.x);
+        if (dx < bestDist)
+        {
+            bestDist = dx;
+            best = (int) b;
+        }
+    }
+    return best;
+}
+
+void ResponseDisplay::mouseMove (const juce::MouseEvent& e)
+{
+    hover = e.position;
+    hoverBand = bandNear (e.position);
+    repaint();
+}
+
+void ResponseDisplay::mouseExit (const juce::MouseEvent&)
+{
+    hover = { -1.0f, -1.0f };
+    hoverBand = -1;
+    repaint();
+}
+
+void ResponseDisplay::mouseDown (const juce::MouseEvent& e)
+{
+    dragBand = bandNear (e.position);
+    if (dragBand >= 0 && dragBand < (int) curves.sliderDb.size())
+    {
+        dragStartDb = curves.sliderDb[(size_t) dragBand];
+        dragStartY = e.position.y;
+        if (onBandGestureBegin)
+            onBandGestureBegin (dragBand);
+    }
+}
+
+void ResponseDisplay::mouseDrag (const juce::MouseEvent& e)
+{
+    hover = e.position;
+    if (dragBand < 0)
+        return;
+    const float dbPerPixel = 2.0f * options.rangeDb / plot().getHeight() * (e.mods.isShiftDown() ? 0.2f : 1.0f);
+    const float value = juce::jlimit (-18.0f, 18.0f, dragStartDb - (e.position.y - dragStartY) * dbPerPixel);
+    if (onBandValue)
+        onBandValue (dragBand, std::round (value * 10.0f) / 10.0f);
+}
+
+void ResponseDisplay::mouseUp (const juce::MouseEvent&)
+{
+    if (dragBand >= 0 && onBandGestureEnd)
+        onBandGestureEnd (dragBand);
+    dragBand = -1;
+}
+
+void ResponseDisplay::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    const int b = bandNear (e.position);
+    if (b < 0)
+        return;
+    if (onBandGestureBegin)
+        onBandGestureBegin (b);
+    if (onBandValue)
+        onBandValue (b, 0.0f);
+    if (onBandGestureEnd)
+        onBandGestureEnd (b);
+}
+
+} // namespace zygote::eq::ui

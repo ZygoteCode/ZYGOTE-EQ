@@ -1,0 +1,79 @@
+#pragma once
+
+#include "DSP/Analysis/SpectrumAnalyzer.h"
+#include "UI/Theme.h"
+
+#include <functional>
+#include <vector>
+
+namespace zygote::eq::ui
+{
+/** Frequency response display (docs/ARCHITECTURE.md section 6).
+
+    Draws, on a logarithmic frequency axis (20 Hz - 20 kHz) and a calibrated gain axis:
+      - the analyser spectra (pre: filled, post: line) on their own dBFS scale (right axis);
+      - the response of each band (thin), the target curve of the sliders (dashed), the actual
+        response of the complete DSP chain (bold) and, optionally, target minus result;
+      - one marker per band at its centre frequency and slider value (drag vertically to edit).
+    Every curve is computed by the editor from the same EqDesign the audio path uses: nothing here
+    is interpolated graphics. */
+class ResponseDisplay final : public juce::Component
+{
+public:
+    struct Curves
+    {
+        std::vector<float> freqs, target, actual, difference;
+        std::vector<std::vector<float>> bands;
+        std::vector<float> centres, sliderDb;
+        std::vector<bool> selected;
+        bool passFilters = false;
+    };
+
+    struct Options
+    {
+        bool showPre = true, showPost = true, showBands = true, showDifference = false, peakHold = false;
+        float rangeDb = 12.0f;
+        float tiltDbPerOctave = 4.5f;
+        float smoothingOctaves = 1.0f / 6.0f;
+    };
+
+    ResponseDisplay();
+
+    void setCurves (Curves c);
+    void setSpectra (const dsp::SpectrumAnalyzer* pre, const dsp::SpectrumAnalyzer* post);
+    void setOptions (const Options& o);
+    [[nodiscard]] const Options& getOptions() const noexcept { return options; }
+
+    void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+
+    std::function<void (int band)> onBandGestureBegin;
+    std::function<void (int band, float gainDb)> onBandValue;
+    std::function<void (int band)> onBandGestureEnd;
+
+private:
+    juce::Rectangle<float> plot() const;
+    float xFor (float hz) const;
+    float hzFor (float x) const;
+    float yFor (float db) const;
+    float dbFor (float y) const;
+    float ySpectrum (float dbfs) const;
+    int bandNear (juce::Point<float> p) const;
+    juce::Path curvePath (const std::vector<float>& db) const;
+    void drawSpectrum (juce::Graphics&, const dsp::SpectrumAnalyzer& a, bool filled, juce::Colour c) const;
+
+    Curves curves;
+    Options options;
+    const dsp::SpectrumAnalyzer* pre = nullptr;
+    const dsp::SpectrumAnalyzer* post = nullptr;
+    int dragBand = -1, hoverBand = -1;
+    float dragStartDb = 0.0f, dragStartY = 0.0f;
+    juce::Point<float> hover { -1.0f, -1.0f };
+};
+
+} // namespace zygote::eq::ui

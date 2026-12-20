@@ -4,6 +4,7 @@
 add_library(zygote_eq_dsp STATIC
     Core/DspInfo.cpp
     Core/Fft.cpp
+    Analysis/SpectrumAnalyzer.cpp
     Filters/BiquadDesign.cpp
     Filters/PassFilters.cpp
     ZPBA/BandLayout.cpp

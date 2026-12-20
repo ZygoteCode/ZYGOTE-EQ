@@ -14,8 +14,13 @@ inline constexpr int kMaxSections = kMaxBands + 2 * kMaxPassSections;
 struct EqDesign
 {
     BandFilterSet bands;
+    std::array<BiquadCoefficients, kMaxBands> bandSections {}; // designed from `bands` at sampleRate
     bool hpOn = false, lpOn = false;
     PassFilterDesign hp, lp;
+    double sampleRate = 48000.0;
+
+    /** (Re)computes bandSections from `bands` (done by makeDesign). */
+    void computeSections (double fs) noexcept;
 
     /** Exact magnitude of the cascade at frequency f (dB). */
     [[nodiscard]] double magnitudeDb (double f, double fs) const noexcept;
