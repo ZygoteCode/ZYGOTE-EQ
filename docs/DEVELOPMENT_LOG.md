@@ -152,3 +152,34 @@ banda 1.4×; misura dell'overshoot come criterio "nessuna sorpresa" tra i centri
   contato, non il DSP. Con `-s` e un'asserzione per campione il test produceva milioni di righe XML e restava fermo
   sull'uscita: un'asserzione per blocco, fuori dall'ambito contato.
 - **Protocollo** delle prove d'ascolto e in DAW scritto (`LISTENING_TESTS.md`): restano da eseguire con l'utente.
+
+## 2026-12-21 — Miglioramenti della 0.4.0
+
+- **Fase lineare senza latenza di blocco**: testa diretta di 256 tap più partizioni dal tap 256; la latenza scende a N/2.
+  Costo misurato circa +0.5 punti di CPU a 48 kHz; il prodotto scalare a due accumulatori costava circa 0.4 punti in più
+  di quello a quattro (le somme non aspettano l'una l'altra). Qualità Ultra (32768 tap); progettisti FIR allocati al primo
+  uso.
+- **SIMD**: catena SVF stereo con SSE2 nello stesso ordine di operazioni del percorso scalare (bit per bit): 1.67 → 1.04 %.
+- **Passa-banda delle bande adattive**: tre varianti misurate contro il prototipo analogico; il rivelatore usa quella
+  matched in modulo, l'audio quella con fase zero a f0 (poli fissi: la struttura resta stabile sotto modulazione). La
+  variante solo-modulo nell'audio sbagliava la campana già a 1 kHz.
+- **Percorso stereo per banda**: la prima versione dissolveva l'effetto a zero e lo riportava al cambio di percorso; con la
+  banda in azione avrebbe fatto risalire il segnale di 12 dB per 20 ms. Ora si dissolve tra due slot di stati.
+- **Blocchi intermittenti dei test**: due test (preset utente, latenza VST3) restavano fermi a CPU quasi zero solo nella
+  suite completa e su una macchina carica; da soli passavano in 0.1 s. Causa: `stopThread(2000)` uccide il thread di
+  servizio a bassa priorità se non viene schedulato entro 2 s, e TerminateThread può lasciare un lock tenuto per sempre
+  (il test successivo si blocca). Ora i thread si fermano senza timeout: 0 blocchi su 8 esecuzioni consecutive dopo, 1 su 3
+  prima.
+- **Preset adattivi e rivelatore relativo**: la prima stesura dei 24 preset usava il modo relativo con soglie di 3–5 dB; il
+  test che li verifica attraverso il DSP mostrava che quasi nessuna banda agiva sul suo bersaglio. Misura del modello: con
+  bande laterali fisse a ±1/2 ottava una risonanza di +12 dB leggeva 0.6 dB a Q 0.8 (le laterali si sovrapponevano alla
+  banda). Correzione: laterali a max(1/2 ottava, larghezza di banda), adiacenti; anche così la misura di potenza in banda ha
+  un contrasto di circa 3.5–4 dB per una risonanza di +12 dB contro ±1.5 dB di oscillazione sul rumore. Quindi: modo
+  relativo per risonanze strette (soglia 2 dB), modo assoluto con soglia da regolare per de-esser e controlli larghi, soglia
+  predefinita 3 dB. Il test che aveva trovato il problema ora passa per tutte le 24 bande.
+- **Perceptual**: criterio di arresto rilassato (miglioramento < 0.01 % o passi < 0.001 dB): da 471 a 235–286 µs per
+  soluzione, metriche invariate entro 0.0003 dB. La prima stima nella documentazione ("circa due volte Precision") era
+  sbagliata ed è stata sostituita dalla misura.
+- **Test con statistica**: il primo test del Match EQ nel plugin confrontava un singolo fader a 40 Hz con 5 s di cattura
+  (circa 1.6 bin FFT per banda): fuori di 1.4 dB per rumore statistico. Ora 10 s, media di tre fader bassi e cinque alti,
+  confronto con lo shelf vero.

@@ -56,7 +56,7 @@ Tutte le bande a +12 dB danno, in somma classica a 31 bande, un errore ai centri
 costruttori (note di ricerca, `commercial_eq_landscape.md`: due slider proportional-Q adiacenti a +6 dB danno circa
 +9 dB secondo Rane).
 
-## 3. Le tre modalità di banda
+## 3. Le modalità di banda
 
 Tutte le bande sono campane "matched" (`docs/FILTER_DESIGN.md` §2.3) centrate su `f_k`. La larghezza di banda in ottave
 `N` si traduce in `Q = √(2^N) / (2^N − 1)`.
@@ -128,6 +128,31 @@ ascolto (non derivata da un prodotto specifico).
 
 Tutti gli slider vengono moltiplicati per `scale` ∈ [0, 2] prima della soluzione (0 = piatto, 1 = come disegnato).
 
+### 3.5 Perceptual (0.4.0)
+
+Stesse campane di Precision (stesso Q), ma i guadagni si risolvono ai minimi quadrati pesati su 2n − 1 punti: i centri
+`f_k` (peso 1) e i punti medi geometrici `√(f_k f_{k+1})` (peso `r = min(1, B_k / ERB(f))`), dove `B_k` è la larghezza della
+banda del layout in Hz e `ERB(f) = 24.7 (4.37 f/1000 + 1)` è la larghezza di banda rettangolare equivalente del filtro
+uditivo (Glasberg e Moore, 1990). Il bersaglio nei punti medi è la curva target monotona (§4), che a metà di un intervallo
+uniforme vale `(y_k + y_{k+1})/2 + h (m_k − m_{k+1})/8` (pendenze di Fritsch–Carlson, `h` passo in ottave).
+
+```
+min_g  Σ_centri (t_i − R_i(g))²  +  Σ_medi r(f_j)² (t_j − R_j(g))²
+```
+
+Soluzione: Levenberg–Marquardt a partire dalla soluzione Precision, jacobiana per sonda come in §3.2, al massimo 10
+iterazioni, arresto quando il costo migliora di meno dello 0.01 % o i passi scendono sotto 0.001 dB. Misurato con
+`zygote_eq_perf` (`MEASUREMENTS.md` §6): 286 µs per soluzione a 31 bande contro 78 µs di Precision; la soluzione resta
+sul thread audio, deterministica, al massimo ogni 8 ms mentre i parametri cambiano.
+
+Dove il filtro uditivo è più stretto della spaziatura delle bande (sopra circa 230 Hz a 31 bande) un errore tra due
+centri si sente quanto un errore su un centro, e pesa uguale; dove un filtro uditivo copre più bande (in basso) l'orecchio
+non risolve il dettaglio tra i centri e il suo peso scende. Misurato contro Precision su una griglia di 1/96 d'ottava con
+l'errore pesato sulla scala ERB (`MEASUREMENTS.md` §8.2): l'errore pesato scende in 18 casi su 18 (del 5–36 %), l'errore
+massimo in 15 su 18; il prezzo è uno scarto ai centri da 0.18 a 1.5 dB. La modalità è una scelta, non un miglioramento
+universale: chi vuole lo slider esatto al centro usa Precision. Lo studio Python del compromesso centri/punti medi con
+peso uniforme è in `MEASUREMENTS.md` §2.3.
+
 ## 4. Ricostruzione della curva e unica fonte di verità
 
 `makeDesign(params, fs)` produce un `EqDesign`: parametri delle bande dopo la soluzione, coefficienti delle sezioni,
@@ -145,13 +170,12 @@ Verifica della fedeltà (test "The audio path realises exactly the displayed des
 reale del processore coincide con `EqDesign::magnitudeDb` entro 0.01 dB da 20 Hz a 0.45 fs a 44.1/48/96 kHz; la
 validazione Python indipendente misura scarti ≤ 0.00033 dB (§6).
 
-## 5. Rapporto di stabilità (prima versione)
+## 5. Rapporto di stabilità
 
-Per ogni curva l'editor calcola e mostra: lo scarto massimo dagli slider ai centri (in Classic/Musical evidenzia
-l'interazione; in Precision verifica la soluzione), il picco della risposta reale e la sua frequenza, il minimo, e
-segnala target più fini della risoluzione di banda (soluzione con guadagni al limite o scarto > 0.25 dB) e boost
-superiori a +15 dB. Non impedisce nessuna scelta: informa. Picchi indesiderati tra le bande e analisi in funzione del
-segnale sono previsti con le funzioni avanzate.
+Per ogni curva l'editor calcola e mostra lo scarto massimo dagli slider ai centri (in Classic/Musical evidenzia
+l'interazione; in Precision verifica la soluzione), il picco della risposta reale e la sua frequenza e il minimo. Dalla
+0.4.0 l'analisi completa (picchi tra le bande, stima del margine prima del clipping) è descritta in §10. Non impedisce
+nessuna scelta: informa.
 
 ## 6. Risultati misurati e limiti
 
@@ -220,21 +244,57 @@ processore, interfaccia). La fase lineare è descritta in `PHASE_BEHAVIOUR.md`. 
 Una banda agisce solo finché vale una condizione misurabile: il livello nella sua banda supera (taglio) o scende sotto
 (boost) una soglia, in dBFS (assoluta) o rispetto all'intorno spettrale (relativa).
 
-- Rivelatore: L = 10 log10 della media quadratica di BP_{f,Q}(x), con inviluppo di potenza a un polo su 8·Q/f secondi
-  (circa otto cicli della larghezza di banda, limitato a 5–500 ms: il rumore filtrato in banda fluttua come
-  1/√(B·T)). In modo relativo L_rel = L − media di potenza delle due bande di fianco a f·2^(±1/2) con lo stesso Q:
-  bande a Q costante lasciano passare la stessa potenza di rumore rosa, quindi 0 dB significa "nessun eccesso" e la
-  soglia non dipende dal guadagno d'ingresso.
-- Guadagno: taglio g = −range·clamp((L − T)/W, 0, 1), boost g = +range·clamp((T − L)/W, 0, 1), con ginocchio
-  W = 6 dB / sensitivity; balistica in dB, attacco τ ≥ max(utente, Q/(π f)), rilascio ≥ 4 volte l'attacco.
-- Audio in forma parallela: y = x + (10^(g/20) − 1)·BP_{f,Q}(x). I coefficienti del passa-banda non cambiano mai
-  mentre la banda lavora; si muove solo il guadagno in avanti, quindi la struttura è stabile per costruzione qualunque
-  sia la modulazione (proposta della nota di ricerca sulle bande adattive). Il passa-banda audio è una SVF trapezoidale:
-  quando l'utente sposta frequenza o Q (valori smussati 20 ms nel dominio logaritmico) i filtri si riprogettano senza
-  azzerare gli stati.
-- Nel plugin: quattro bande in serie dopo l'equalizzatore grafico, ciascuna con il rivelatore sul proprio ingresso (mono),
-  sempre IIR anche in fase lineare; una banda spenta torna a 0 dB esatti (aggancio sotto 10⁻⁴ dB) e smette di essere
-  calcolata finché non viene riaccesa (stati azzerati al risveglio).
+- **Rivelatore**: L = 10 log10 della media quadratica di BP_{f,Q}(x), con inviluppo di potenza a un polo su 8·Q/f secondi
+  (circa otto cicli della larghezza di banda, limitato a 5–500 ms: il rumore filtrato in banda fluttua come 1/√(B·T)).
+  Dalla 0.4.0 i passa-banda del rivelatore sono "matched" in modulo (poli per invarianza all'impulso, modulo imposto a DC,
+  f0 e Nyquist, `design::bandPassMatched`): quello bilineare si chiude a Nyquist e vicino a 20 kHz misurava una banda più
+  stretta del prototipo (errore di modulo fino a 38 dB nella regione entro 24 dB dal picco; matched ≤ 2.7 dB, §8.1 di
+  `MEASUREMENTS.md`).
+- **Modo relativo**: L_rel = L − media di potenza di due bande laterali con lo stesso Q a f·2^(±s), con
+  s = max(1/2, BW) ottave e BW = 2 asinh(1/(2Q))/ln 2 la larghezza a −3 dB della banda: le laterali sono bande a Q costante
+  adiacenti e non si sovrappongono mai alla banda stessa. Fino alla 0.3.0 erano fisse a ±1/2 ottava: per Q < 3 si
+  sovrapponevano alla banda centrale, vedevano anch'esse l'eccesso e una risonanza di +12 dB leggeva solo +0.6 dB a Q 0.8 e
+  +1.5 dB a Q 1.5. Bande a Q costante lasciano passare la stessa potenza di rumore rosa, quindi 0 dB significa "nessun
+  eccesso" e la soglia non dipende dal guadagno d'ingresso.
+- **Sensibilità del modo relativo** (modello analogico, rumore rosa; misurata nel codice dai test dei preset): una
+  risonanza con lo stesso Q della banda legge
+
+  | Q della banda | 0.8 | 1.0 | 1.5 | 2.0 | 3.0 | 4.0 | 6.0 | 12 |
+  |---|---|---|---|---|---|---|---|---|
+  | risonanza +6 dB | 2.3 | 2.1 | 2.0 | 1.9 | 1.9 | 2.4 | 2.9 | 3.4 |
+  | risonanza +12 dB | 4.2 | 4.0 | 3.7 | 3.6 | 3.6 | 4.7 | 6.0 | 7.2 |
+
+  mentre su materiale simile a rumore la lettura oscilla di circa ±1.5 dB (otto cicli di media). È una proprietà della
+  misura di potenza in banda: la banda contiene anche il rumore non risonante. Il modo relativo serve quindi a risonanze
+  strette e forti (soglie intorno a 2 dB); per de-essing e controlli larghi il modo assoluto (soglia in dBFS, da regolare sul
+  materiale) è la scelta adatta, come nei dynamic EQ e de-esser classici. Il valore predefinito della soglia è 3 dB.
+- **Guadagno**: taglio g = −range·clamp((L − T)/W, 0, 1), boost g = +range·clamp((T − L)/W, 0, 1), con ginocchio
+  W = 6 dB / sensitivity; balistica in dB, attacco τ ≥ max(utente, Q/(π f)), rilascio ≥ 4 volte l'attacco. Il silenzio
+  digitale (livello di banda sotto −120 dBFS) non attiva mai la banda: senza questa regola un boost relativo scattava sul
+  silenzio (0 dB relativi, sotto la soglia) e una banda in sidechain senza sidechain collegata agiva sul segnale principale.
+- **Audio** in forma parallela: y = x + (10^(g/20) − 1)·BP(x), con BP = `design::bandPassMatchedZeroPhase`: poli del
+  prototipo analogico per invarianza all'impulso, zero a DC e numeratore risolto dalla condizione complessa N(f0) = D(f0),
+  cioè esattamente 1 (0 dB, fase zero) a f0, quindi la banda raggiunge esattamente g a f0 per ogni g. Contro il parallelo
+  analogico a ±9 dB l'errore massimo scende da 5.0–8.4 dB (bilineare) a 1.2–2.4 dB a 18 kHz e da 0.014–0.15 a
+  0.003–0.11 dB a 1 kHz (§8.1 di `MEASUREMENTS.md`). Un passa-banda "matched" solo in modulo, provato e scartato, sbaglia la
+  fase a f0 e quindi la campana in forma parallela (fino a 0.8 dB già a 1 kHz). I coefficienti non cambiano mentre la banda
+  lavora: si muove solo il guadagno in avanti, quindi la struttura è stabile per costruzione qualunque sia la modulazione. Il
+  passa-banda è una SVF trapezoidale riprogettata senza azzerare gli stati quando l'utente sposta frequenza o Q (smussati
+  20 ms nel dominio logaritmico).
+- **Stereo per banda** (0.4.0): Stereo (L e R con rivelatore sulla somma), Mid, Side, Left, Right. La banda rileva sul suo
+  percorso e agisce solo su di esso (Mid: la variazione si somma a L e R; Side: a L e con segno opposto a R); la variazione è
+  esattamente 0 a 0 dB, quindi una banda a riposo resta trasparente bit per bit. Un cambio di percorso dissolve in 30 ms tra
+  due slot di stati del passa-banda (quattro corsie): una dissolvenza a zero e ritorno avrebbe fatto risalire di 12 dB per
+  20 ms una banda che taglia.
+- **Sidechain** (0.4.0): una banda può rilevare dall'ingresso sidechain (stereo o mono, instradato dal suo percorso). La
+  sidechain è ritardata della latenza in uso: in fase lineare il rivelatore vede la sidechain allineata con il segnale che
+  la banda elabora (il test confronta la rilevazione in sidechain di un segnale con quella interna dello stesso segnale:
+  traiettorie di guadagno identiche).
+- **Ascolto** (0.4.0): "LISTEN" sostituisce l'uscita con ciò che sente il rivelatore della banda (l'uscita del suo
+  passa-banda), "Δ" con ciò che la banda cambia (uscita meno ingresso della banda, sul suo percorso). Le sorgenti d'ascolto
+  sono esclusive; un cambio di sorgente dissolve a zero in 10 ms prima di commutare.
+- Nel plugin: quattro bande in serie dopo l'equalizzatore grafico, sempre IIR anche in fase lineare; una banda spenta torna
+  a 0 dB esatti (aggancio sotto 10⁻⁴ dB) e smette di essere calcolata finché non viene riaccesa o ascoltata.
 
 ### 9.2 Compensazione del guadagno
 
@@ -345,3 +405,44 @@ strumento basso deve essere forte nei bassi).
 Prove (test `[problems]`): rumore rosa senza risultati sopra 0.5 di confidenza, silenzio e meno di 3 s senza risultati;
 una campana +8 dB Q 1 a 250 Hz trovata come mud con scarto 5.6 dB; rumble (25 Hz), thin (passa-alto 250 Hz) e dull
 (−10 dB Q 0.7 a 4 kHz) trovati; risultati identici a −20 dB d'ingresso.
+
+## 10. Controllo di stabilità e margine (0.4.0)
+
+`dsp::analyseStability` (`Source/DSP/ZPBA/Stability.cpp`) su una griglia di 1/48 d'ottava da 20 Hz a min(20 kHz, 0.45 fs):
+
+- **Picchi tra le bande**: massimi locali di e(f) = R_bande(f) − T(f) (risposta reale delle sole bande grafiche meno la curva
+  target monotona di §4) sopra 1 dB; massimi a meno di 1/6 d'ottava si fondono nel maggiore; al più sei, dal maggiore. In
+  Classic e Musical mostrano dove le bande vicine si sommano; in Precision e Perceptual compaiono solo quando il target è più
+  fine della risoluzione delle bande. Esempio misurato (test `[stability]`): tre bande adiacenti a +12 dB a 0.8–1.25 kHz
+  danno in Classic un picco di 17.4 dB (eccesso 5.4 dB su 1 kHz), in Precision 12.3 dB (eccesso 0.38 dB, nessun avviso).
+- **Estremi** della risposta completa (bande e filtri passa-alto/basso).
+- **Variazione di livello** di un progetto su uno spettro dato per bande a terzi d'ottava:
+  ΔL = 10 log10(Σ P_b |H_b|² / Σ P_b), con |H_b|² medio su tre punti per banda; sullo spettro del programma (problem finder,
+  quando è in analisi) o sullo spettro di riferimento della compensazione del guadagno (densità f^−1.5, passa-alto 60 Hz).
+- **Margine stimato** = −(picco d'ingresso tenuto 10 s + guadagno d'ingresso + ΔL + guadagno d'uscita + compensazione).
+  Ipotesi dichiarata: la curva non cambia il fattore di cresta del programma. È una stima, non un limite: un boost su una
+  banda dove il programma concentra i picchi può superarla. Accanto, il picco d'uscita misurato (tenuto 10 s) dice cosa è
+  davvero successo.
+
+## 11. Match EQ (0.4.0)
+
+`dsp::SpectrumMatcher` (`Source/DSP/Analysis/SpectrumMatcher.cpp`):
+
+- **Spettro a lungo termine** (LTAS): trame di Hann di circa 0.17 s (8192 campioni a 44.1–48 kHz, 16384 a 88.2–96, 32768 a
+  176.4–192), hop N/2; trame con RMS sotto −70 dBFS escluse (il silenzio non deve diluire la media). La potenza di ogni trama
+  va in bande di 1/24 d'ottava da 16 Hz con pesi frazionari dei bin, normalizzata perché le potenze di banda sommino alla
+  media quadratica della trama: le potenze non dipendono dalla frequenza di campionamento né dalla lunghezza della trama,
+  quindi un file di riferimento a un'altra frequenza si confronta direttamente (test: un seno a 1 kHz dà 0.125 = 0.5²/2 a
+  44.1, 48, 96 e 192 kHz).
+- **Curva**: entrambi gli spettri si smussano in potenza su una finestra di W ottave; D = 10 log10 del rapporto;
+  D − media di D su [basso, alto] (neutra in livello); limitata a ±range; × quantità; portata a 0 dB con un coseno su 1/3
+  d'ottava fuori da [basso, alto].
+- **Fader**: la curva ai centri del layout, dopo uno smussamento di almeno la spaziatura delle bande (un dettaglio più fine
+  non è rappresentabile con i fader e darebbe aliasing). L'applicazione seleziona Precision (se non è attiva Perceptual):
+  ZPBA realizza esattamente quei valori ai centri.
+- **Riferimento e programma**: il riferimento si cattura dall'ingresso o dalla sidechain (anche mentre il programma suona
+  sull'ingresso principale) o si analizza da un file audio su un thread in background; il programma si cattura
+  dall'ingresso, prima dell'equalizzatore. Gli spettri restano dopo `prepareToPlay` e si salvano con la sessione.
+- **Verifica** (test `[match]`): un programma di rumore rosa e lo stesso programma attraverso una curva nota: i fader
+  ricostruiscono la curva entro 0.17 dB; con rumori indipendenti di 30 s entro 0.32 dB (63 Hz–16 kHz); nel plugin, con
+  catture di 10 s, la differenza tra fader bassi e alti vale 6.07 dB contro 5.96 dB dello shelf vero.

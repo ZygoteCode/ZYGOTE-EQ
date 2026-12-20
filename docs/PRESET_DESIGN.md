@@ -49,9 +49,9 @@ a 44.1, 48 e 96 kHz, controlla: nomi dei parametri esistenti, sezioni stabili, s
 con errore ai centri < 0.05 dB, picco della risposta ≤ +18 dB, variazione di livello su uno spettro rosa (20 Hz–20 kHz,
 potenza uguale per ottava) entro ±6 dB salvo avvertenza esplicita sul livello.
 
-## 4. Libreria di fabbrica (v0.1.0)
+## 4. Libreria di fabbrica (v0.1.0, ampliata nella 0.4.0)
 
-165 preset, generati da `factory_presets.py` (`python Resources/Presets/Authoring/factory_presets.py`):
+189 preset (165 della 0.1.0 e 24 con bande adattive della 0.4.0, §5), generati da `factory_presets.py` (`python Resources/Presets/Authoring/factory_presets.py`):
 
 | categoria | preset |
 |---|---|
@@ -76,3 +76,30 @@ potenza uguale per ottava) entro ±6 dB salvo avvertenza esplicita sul livello.
   lavalier, location rumorosa, sussurro, cori o raddoppi, sub 808, pickup piezo), non copie con intensità diversa.
 - Nei modi Musical e Classic le descrizioni riportano la risposta sommata misurata a 48 kHz, non i valori degli slider
   (le bande vicine si sommano, fino a circa 1.2–2.5 volte); gli shelf sono descritti con guadagno nominale e punto medio.
+
+## 5. Preset con bande adattive (0.4.0)
+
+24 preset usano le bande adattive (`Adaptive(...)` in `factory_presets.py`, chiavi `a1_on` … `a1_source` nel JSON):
+
+| uso | preset | rivelazione |
+|---|---|---|
+| de-essing | De-Esser Male Voice / Female Voice / Gentle Wide / Mid Only (Stereo Bus), Vocal Clarity + De-Ess, Podcast Sibilance Control, Mastering Dynamic Sibilance (Mid) | assoluta (dBFS) |
+| controlli larghi | Singer Harshness Tamer, Electric Guitar Fizz Control, Broadcast Dynamic Mud Control, Mix Bus Harshness / Low-End Boom Control, Mastering Dynamic Harshness, Mastering Side Low-End Control (Side) | assoluta (dBFS) |
+| risonanze strette | Nasal Resonance Control, Room Boom Control, Acoustic Guitar Boom Control, Drum Ring Control, Piano Low-Mid Resonance, Feedback Ring Guard | relativa, Q ≥ 3 |
+| sidechain | Sidechain Vocal Unmasking, Sidechain Kick Over Bass | assoluta sulla sidechain |
+| boost dinamici | Dynamic Air Boost, Dynamic Presence Boost | relativa (boost sotto la soglia) |
+
+La scelta del modo di rivelazione segue la sensibilità misurata del modo relativo (`MATHEMATICAL_MODEL.md` §9.1): una
+risonanza di +12 dB con il Q della banda legge circa +3.5–4 dB, il rumore oscilla di ±1.5 dB; per questo il modo relativo
+è usato solo per risonanze strette e forti (soglia 2 dB, ginocchio 3 dB) e per i due boost, mentre de-esser e controlli
+larghi usano soglie assolute, dichiarate come punto di partenza da regolare (avvertenza in ogni preset). La prima stesura
+usava il modo relativo ovunque con soglie di 3–5 dB: il test qui sotto ha mostrato che quasi nessuna banda agiva sul suo
+bersaglio, e ha portato sia alla correzione del rivelatore (bande laterali adiacenti) sia a questa ripartizione.
+
+Verifica (test "Adaptive factory presets act on their target and stay neutral on neutral material"): per ogni banda di
+ogni preset, da sola nel processore,
+- relativa a taglio: su una risonanza di +12 dB con il suo Q agisce per almeno il 40 % del range, sul rumore rosa per meno
+  del 15 % in media (boost: un buco di −12 dB, stesse soglie);
+- assoluta: un tono alla sua frequenza 9 dB oltre la soglia la porta oltre metà del range, 12 dB sotto la soglia meno del
+  5 %; le bande sul percorso Side si provano con un segnale laterale;
+- sidechain: senza sidechain non agisce (0 dB esatti), con un tono alla sua frequenza nella sidechain supera metà del range.

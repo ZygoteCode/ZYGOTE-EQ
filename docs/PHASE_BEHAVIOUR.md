@@ -53,18 +53,28 @@ nostra misura dice il contrario, e decide.
 ### 2.2 Convoluzione
 
 Convoluzione partizionata uniforme overlap-save con blocchi di B = 256 campioni (`PartitionedConvolver`): ogni 256
-campioni una FFT diretta in una linea di ritardo in frequenza, P moltiplicazioni-accumulo e una IFFT. Due slot di
+campioni una FFT diretta in una linea di ritardo in frequenza, P moltiplicazioni-accumulo e una IFFT. Dalla 0.4.0 i
+primi 256 tap si convolvono nel dominio del tempo campione per campione (prodotto scalare SSE2 a quattro accumulatori su
+una storia raddoppiata) e le partizioni partono dal tap 256: la loro uscita arriva 256 campioni dopo, esattamente in tempo
+per i tap che coprono. La convoluzione non aggiunge più latenza (test: uguale alla convoluzione diretta senza ritardo,
+blocchi di 64 e 256, risposte da 10 a 3000 tap, scarto < 10⁻¹⁰). Costo: circa mezzo punto percentuale di un core a 48 kHz
+(§2.3). Due slot di
 risposta condividono la stessa storia d'ingresso: una nuova curva si carica nello slot fermo mentre l'altro suona, e
 poiché entrambi vedono la stessa storia la nuova risposta è corretta dal primo blocco: dissolvenza di 30 ms, senza vuoti
 né riscaldamento.
 
 ### 2.3 Qualità, latenza, costo
 
-| qualità | tap a 44.1–48 kHz | latenza (N/2 + 256) a 48 kHz | progetto di una risposta (48 kHz) | CPU stereo 48 / 96 kHz |
+| qualità | tap a 44.1–48 kHz | latenza (N/2) a 48 kHz | progetto di una risposta (48 kHz) | CPU stereo 48 / 96 kHz |
 |---|---|---|---|---|
-| Standard | 4096 | 2304 campioni, 48.0 ms | 1.4 ms | 0.78 % / 1.96 % |
-| High (predefinita) | 8192 | 4352 campioni, 90.7 ms | 2.3 ms | 0.96 % / 2.71 % |
-| Max | 16384 | 8448 campioni, 176.0 ms | 3.5 ms | 1.36 % / 4.25 % |
+| Standard | 4096 | 2048 campioni, 42.7 ms | 2.0 ms | 1.32 % / 3.74 % |
+| High (predefinita) | 8192 | 4096 campioni, 85.3 ms | 2.9 ms | 1.42 % / 4.03 % |
+| Max | 16384 | 8192 campioni, 170.7 ms | 4.7 ms | 1.83 % / 5.52 % |
+| Ultra (0.4.0) | 32768 | 16384 campioni, 341.3 ms | 7.3 ms | 2.76 % / 9.24 % |
+
+Fino alla 0.3.0 la latenza era N/2 + 256 (Standard 2304, High 4352, Max 8448 campioni) e la fase lineare costava 0.78 /
+0.96 / 1.36 % a 48 kHz: la testa a latenza zero costa circa mezzo punto. I progettisti FIR di ogni qualità si allocano al
+primo uso dal thread di servizio (non tutti in `prepare()`).
 
 A 88.2–96 kHz N raddoppia e a 176.4–192 kHz quadruplica (stessa durata in secondi). La CPU è quella del Ryzen 5 3600 su un
 core (`Tools/PerfTool`); in fase lineare stabile la catena IIR non gira, quindi la fase lineare costa meno della minima.

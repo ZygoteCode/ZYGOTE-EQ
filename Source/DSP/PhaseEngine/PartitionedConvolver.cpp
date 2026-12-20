@@ -7,18 +7,21 @@ namespace zygote::eq::dsp
 {
 namespace
 {
-    /** Dot product with SSE2 (two lanes, two accumulators); n is a multiple of 4 here (B >= 16). */
+    /** Dot product with SSE2: two lanes, four independent accumulators (the adds do not wait on each
+        other); n is a multiple of 8 here (B >= 16). */
     double dot (const double* a, const double* x, int n) noexcept
     {
-        __m128d s0 = _mm_setzero_pd(), s1 = _mm_setzero_pd();
+        __m128d s0 = _mm_setzero_pd(), s1 = _mm_setzero_pd(), s2 = _mm_setzero_pd(), s3 = _mm_setzero_pd();
         int i = 0;
-        for (; i + 4 <= n; i += 4)
+        for (; i + 8 <= n; i += 8)
         {
-            s0 = _mm_add_pd (s0, _mm_mul_pd (_mm_loadu_pd (a + i), _mm_loadu_pd (x + i)));
-            s1 = _mm_add_pd (s1, _mm_mul_pd (_mm_loadu_pd (a + i + 2), _mm_loadu_pd (x + i + 2)));
+            s0 = _mm_add_pd (s0, _mm_mul_pd (_mm_load_pd (a + i), _mm_loadu_pd (x + i)));
+            s1 = _mm_add_pd (s1, _mm_mul_pd (_mm_load_pd (a + i + 2), _mm_loadu_pd (x + i + 2)));
+            s2 = _mm_add_pd (s2, _mm_mul_pd (_mm_load_pd (a + i + 4), _mm_loadu_pd (x + i + 4)));
+            s3 = _mm_add_pd (s3, _mm_mul_pd (_mm_load_pd (a + i + 6), _mm_loadu_pd (x + i + 6)));
         }
         double lanes[2];
-        _mm_storeu_pd (lanes, _mm_add_pd (s0, s1));
+        _mm_storeu_pd (lanes, _mm_add_pd (_mm_add_pd (s0, s1), _mm_add_pd (s2, s3)));
         double s = lanes[0] + lanes[1];
         for (; i < n; ++i)
             s += a[i] * x[i];

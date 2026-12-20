@@ -2,7 +2,7 @@
 
 **Professional graphic equalizer plugin (VST3) built on the ZYGOTE Perceptual Band Architecture — what you draw is what you get, and the curve on screen is the curve you hear.**
 
-![ZYGOTE EQ 0.2.0 — linear phase with two adaptive bands acting](docs/images/zygote_eq_ui_v0.2.png)
+![ZYGOTE EQ 0.4.0 — Classic mode with the stability markers where neighbouring bands add up](docs/images/zygote_eq_ui_v0.4.png)
 
 ZYGOTE EQ is a 10, 15 or 31-band graphic equalizer for voice, instruments, buses, mixing and mastering, with particular
 care for vocal equalization. It is free software (AGPL-3.0), written in C++20 on JUCE, and every claim below is backed by
@@ -19,27 +19,36 @@ for the band filter gains (Newton iterations with an exact Jacobian on the real 
 response hits every slider. Measured on the same random settings, Precision mode stays within **0.005 dB** at every band
 centre, at 44.1, 48 and 96 kHz, for all three layouts.
 
-## Features (v0.3.0)
+## Features (v0.4.0)
 
 **Equalizer**
 
-- **Three band behaviours** — *Classic* (constant-Q bands at the slider gains: the traditional graphic EQ, the status bar
+- **Four band behaviours** — *Classic* (constant-Q bands at the slider gains: the traditional graphic EQ, the status bar
   shows by how much bands add up), *Precision* (ZPBA band-interaction compensation: every slider is the gain you get at
-  its frequency), *Musical* (proportional-Q bands with a Width control).
+  its frequency), *Musical* (proportional-Q bands with a Width control) and *Perceptual* (the Precision bands solved for
+  the smallest error the ear resolves between band centres, weighted by auditory filter widths; measured: lower
+  ERB-weighted error than Precision in 18 of 18 test settings, at the cost of up to 0.2-1.5 dB at the centres).
+- **Freehand drawing**: DRAW (or Ctrl + drag) paints the curve across the display, one undo step per stroke.
+- **Match EQ**: capture a reference from the input or the sidechain, or load an audio file at any sample rate; capture the
+  programme; the long-term spectra, the match curve and the fader values are shown before you apply them through ZPBA.
 - **10 / 15 / 31 bands** on exact IEC 61260-1 base-ten centres with ISO 266 nominal labels; each layout keeps its own
   sliders, and switching layout carries the curve over.
 - **Minimum or linear phase.** Minimum phase: zero latency, analog-matched bells that are not squeezed near Nyquist.
-  Linear phase: an FIR with the same magnitude (window method on a 2x finer grid), uniformly partitioned convolution with
-  two impulse-response slots sharing one input history, so curve changes cross-fade without gaps. Three qualities
-  (4096 / 8192 / 16384 taps at 48 kHz; 48 / 91 / 176 ms latency, reported to the host).
+  Linear phase: an FIR with the same magnitude (window method on a 2x finer grid), partitioned convolution with a
+  zero-latency time-domain head and two impulse-response slots sharing one input history, so curve changes cross-fade
+  without gaps. Four qualities (4096 / 8192 / 16384 / 32768 taps at 48 kHz; latency exactly half the FIR: 43 / 85 / 171 /
+  341 ms, reported to the host).
 - **Butterworth high- and low-pass filters**, 6 to 48 dB/octave; **Stereo, Mid, Side, Left or Right** processing (exact in
   both phase modes; the untouched part stays aligned with the latency).
 
 **Dynamic and analysis tools**
 
 - **Adaptive Spectral EQ**: four bands that act only while a measurable condition holds — the band's level relative to its
-  spectral neighbourhood (independent of the input gain) or an absolute level — with threshold, range, cut or boost,
-  attack, release and sensitivity; their live action is drawn on the response display.
+  adjacent bands (independent of the input gain, for narrow resonances) or an absolute level (de-essing, dynamic EQ) —
+  with threshold, range, cut or boost, attack, release and sensitivity, a **stereo route per band** (Stereo, Mid, Side,
+  Left, Right) and **sidechain detection** (optional sidechain input, aligned with the latency in linear phase). Band-pass
+  filters matched to the analog prototype up to Nyquist; **LISTEN** plays what a band's detector hears and **delta** what
+  the band changes; their live action is drawn on the response display.
 - **Resonance detection with confidence**: a deterministic detector separates fixed resonances from note partials. It finds
   them in broadband content (harmonic model, masked long-term spectrum, five confidence sub-scores shown to the user) and,
   in clean tonal material, through the partials that pass through them more loudly than their neighbours, consistently
@@ -47,8 +56,12 @@ centre, at 44.1, 48 and 96 kHz, for all three layouts.
 - **Spectral problem finder**: compares the input's long-term spectrum with the programme's own spectral trend (never with
   a "correct" curve) and explains each finding — mud, boxiness, harshness, sibilance, thin or dull balance, rumble —
   with its measured size and a starting move you can apply and undo.
-- **Spectral audition**: listen to any region of the input alone (Alt + drag on the display, or LISTEN on a finding).
-- **A/B/C comparison with level matching**: three independent curves; MATCH plays each at the input's loudness.
+- **Spectral audition**: listen to any region of the input alone (Alt + drag on the display, LISTEN on a finding, or
+  Alt + click on a fader for that band).
+- **A/B/C comparison with level matching and morphing**: three independent curves; MATCH plays each at the input's
+  loudness; a morph strip under the buttons blends the stored curves continuously, and a blend can be stored in a slot.
+- **Stability check**: markers where the realised curve rises above the target between bands, and a headroom estimate
+  (input peak, the curve's level change on the programme spectrum, gains) next to the measured output peak.
 - **Gain compensation**: off, curve-based (reference spectrum) or programme-based (the input's long-term spectrum),
   RMS or K-weighted.
 - **BS.1770 loudness metering** (momentary, short-term, integrated) of input and output, next to peak/RMS meters.
@@ -59,13 +72,16 @@ centre, at 44.1, 48 and 96 kHz, for all three layouts.
   what the adaptive bands are doing), dashed target curve, band curves, target-minus-result, resonance markers, problem
   regions; **spectrum analyser** (pre/post, 2k–32k FFT, averaging, peak hold, fractional-octave smoothing, tilt).
 - **Graphic faders** with multi-selection and group moves, fine adjustment, keyboard control, reset/invert/flatten.
-- **165 factory presets** in eight categories (Vocal, Singing, Podcast & Broadcast, Instruments, Mixing, Mastering,
+- **189 factory presets** (24 of them with adaptive bands: de-essers, resonance and boom control, harshness, sidechain
+  unmasking, dynamic air) in eight categories (Vocal, Singing, Podcast & Broadcast, Instruments, Mixing, Mastering,
   Creative, Technical), each described as a starting point and checked through the DSP by the test suite; user presets,
   favourites, undo/redo.
 - **Real-time safe** (no allocation or locks in the audio callback; FIR designs and analysis on a service thread),
   output independent of the host block size, deterministic offline renders.
 
-![Analysis page: resonance candidates and problem finder on a test signal](docs/images/zygote_eq_ui_v0.2_analysis.png)
+![Match page: reference and programme spectra, the match curve and the fader values it gives](docs/images/zygote_eq_ui_v0.4_match.png)
+
+![Adaptive page: four bands with stereo route, detector source and listening buttons](docs/images/zygote_eq_ui_v0.4_adaptive.png)
 
 ## Measured results
 
@@ -76,13 +92,15 @@ centre, at 44.1, 48 and 96 kHz, for all three layouts.
 | Audio path versus an independent Python/SciPy model (45 configurations) | ≤ 0.00033 dB |
 | Linear phase versus the minimum-phase magnitude, vocal curve, 200 Hz–20 kHz (Standard / High / Max) | 0.0024 / 0.000006 / < 0.00001 dB (20–200 Hz: ≤ 0.014 dB) |
 | Linear phase, ±12 dB test battery, 200 Hz–20 kHz (Standard / High / Max) | 1.75 / 0.054 / 0.0016 dB (below 200 Hz the FIR length limits pathological curves) |
-| CPU, 31 bands Precision, stereo (Ryzen 5 3600, one core, 48 / 96 kHz) | minimum phase 1.67 / 3.17 %; linear phase High 0.96 / 2.71 %; everything on 2.16 / 5.10 % |
-| One ZPBA solve, 31 bands / one linear-phase FIR design (High) | 72 µs / 2.3 ms (service thread) |
-| Latency | 0 samples (minimum phase); N/2 + 256 samples (linear phase) |
+| CPU, 31 bands Precision, stereo (Ryzen 5 3600, one core, 48 / 96 kHz) | minimum phase 1.04 / 1.97 % (SSE2 stereo chain, bit-identical to the scalar path; 1.67 % in 0.3.0); linear phase High 1.42 / 4.03 %; everything on 2.92 / 7.04 % |
+| One ZPBA solve, 31 bands (Precision / Perceptual) / one linear-phase FIR design (High) | 76 / 235 µs / 2.9 ms (service thread) |
+| Latency | 0 samples (minimum phase); N/2 samples (linear phase, no block latency since 0.4.0) |
+| Adaptive band filters near Nyquist (48 kHz, 18 kHz, ±9 dB) | error against the analog prototype 1.2-2.4 dB (bilinear: 5.0-8.4 dB); exactly the set gain at the centre frequency |
+| Match EQ: a known curve recovered from programme and reference spectra | within 0.17 dB (same programme), 0.32 dB (independent noise) |
 | THD+N of the signal path (100 Hz / 1 kHz / 10 kHz, 0 / -20 / -60 dBFS, minimum and linear phase) | -145 to -157 dB: the noise floor of 32-bit float; an adaptive band in its knee -109 dB |
 | Resonance detector, pink noise through a +9 dB, Q 8 resonance at 315 Hz (10 s) | f within 0.12 %, Q within 18 %, confidence 0.86; melodies without a resonance stay below 0.52 |
 | Resonance detector, clean sawtooth melody through the same resonance, no noise | found through the partials: 308.7 Hz, Q 7.7, confidence 0.80 |
-| Factory presets (165), each solved at 44.1/48/96 kHz | stable sections; Precision centre error < 0.05 dB; peak ≤ 18 dB; pink-noise level change within ±6 dB unless the preset warns about it |
+| Factory presets (189), each solved at 44.1/48/96 kHz | stable sections; Precision centre error < 0.05 dB; peak ≤ 18 dB; pink-noise level change within ±6 dB unless the preset warns about it; every adaptive preset band acts on its target and stays neutral on neutral material |
 
 Design trade-offs, stated openly: Precision mode is exact at the slider frequencies; between band centres the response is
 the smooth sum of the band filters, not a straight line between sliders. Linear phase adds latency and pre-ringing on
@@ -92,7 +110,7 @@ comparison: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md), [docs/PHASE_BEHAVIOUR.
 
 ## Installation (Windows 10/11 x64)
 
-1. Download `ZYGOTE-EQ-v0.3.0-windows-x64-VST3.zip` from [Releases](https://github.com/ZygoteCode/ZYGOTE-EQ/releases).
+1. Download `ZYGOTE-EQ-v0.4.0-windows-x64-VST3.zip` from [Releases](https://github.com/ZygoteCode/ZYGOTE-EQ/releases).
 2. Copy the whole `ZYGOTE EQ.vst3` folder to `C:\Program Files\Common Files\VST3\` (administrator rights required).
 3. Rescan plug-ins in your host: **ZYGOTE EQ** by **ZygoteCode**, category Fx | EQ.
 

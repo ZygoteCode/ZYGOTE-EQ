@@ -327,14 +327,14 @@ void GraphicSolver::solvePerceptual (const BandLayout& layout, const double* sli
                 cost = evaluate (g, true);
                 mu = std::max (1.0e-6, mu * 0.3);
                 out.iterations = it + 1;
-                if (gained < 1.0e-10 * (1.0 + cost))
-                    maxStep = 0.0; // converged
+                if (gained < 1.0e-4 * cost)
+                    maxStep = 0.0; // converged: less than 0.01 % better
             }
             else
                 mu *= 8.0;
         }
-        if (! improved || maxStep < 1.0e-5)
-            break;
+        if (! improved || maxStep < 1.0e-3)
+            break; // steps below 0.001 dB
     }
 
     double centreError = 0.0;

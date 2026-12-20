@@ -3,6 +3,62 @@
 All notable changes to ZYGOTE EQ are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-21
+
+Twelve improvements: match EQ, adaptive presets, stereo and sidechain per adaptive band, band listening, freehand drawing,
+A/B/C morphing, stability check, a perceptual band mode, matched adaptive filters, an Ultra linear-phase quality, SIMD,
+a patient service thread and linear phase without block latency.
+
+### Added
+- **Match EQ** page: reference captured from the input or the sidechain, or analysed from an audio file (WAV, AIFF, FLAC,
+  Ogg, any sample rate) on a background thread; programme captured from the input. Long-term spectra in 1/24-octave bands
+  that do not depend on the sample rate (silence gated at -70 dBFS); match curve = power-smoothed ratio, level-neutral
+  over the matched range, limited and scaled; fader values sampled at the band centres (smoothed to at least the band
+  spacing) and applied through ZPBA in one undo step. A known curve is recovered within 0.17 dB from the same programme
+  and 0.32 dB from independent noise. Spectra and settings are saved with the session.
+- **Perceptual band mode**: the Precision bands solved by weighted least squares over the band centres and the midpoints
+  between them, midpoints weighted by min(1, band width / ERB). Against Precision on a 1/96-octave grid: lower
+  ERB-weighted error in 18 of 18 settings (5-36 %), lower maximum error in 15 of 18, centre errors of 0.18-1.5 dB.
+- **24 factory presets with adaptive bands** (189 in all): de-essers, room and body booms, drum ring, nasal and piano
+  resonances, harshness, fizz, mud, mix-bus and mastering controls (Mid and Side routes), sidechain vocal unmasking and
+  kick over bass, dynamic air and presence boosts. Each band is checked through the DSP on its target and on neutral
+  material.
+- **Stereo route per adaptive band** (Stereo, Mid, Side, Left, Right), cross-fading between two filter-state slots when
+  it changes, and **sidechain detection** with an optional mono or stereo sidechain input, delayed by the latency so it
+  stays aligned in linear phase.
+- **Listening**: LISTEN (what an adaptive band's detector hears) and delta (what the band changes) per adaptive band;
+  Alt + click on a fader listens to its band. All listening sources are exclusive.
+- **Freehand drawing** on the response display (DRAW switch, or Ctrl + drag), one undo step per stroke.
+- **A/B/C morph strip** under the slot buttons and "Store the current curve in A/B/C"; a blend never overwrites a slot.
+- **Stability check**: markers where the realised curve rises above the target between bands, the largest excess in the
+  status bar, and a headroom estimate next to the measured output peak.
+- **Ultra linear-phase quality**: 32768 taps at 48 kHz.
+
+### Changed
+- **Linear phase latency is N/2** (was N/2 + 256): the first 256 taps are convolved in the time domain (SSE2) and the
+  FFT partitions start at tap 256. It costs about half a percentage point of a core at 48 kHz.
+- **SIMD** stereo minimum-phase chain (SSE2, bit-identical to the scalar path): 1.67 % -> 1.04 % of a core at 48 kHz for
+  31 bands.
+- **Adaptive band filters**: the detector uses magnitude-matched band-passes (|BP| error against the analog prototype
+  ≤ 2.7 dB instead of up to 38 dB near Nyquist), the audio path a band-pass with impulse-invariant poles and exactly 0 dB,
+  zero phase at the centre (bell error at 18 kHz 1.2-2.4 dB instead of 5.0-8.4 dB). Relative detection compares the band
+  with adjacent bands (spaced by at least the band's bandwidth): a +12 dB resonance now reads +4.2 dB at Q 0.8 instead of
+  +0.6 dB. Digital silence never triggers a band. Default threshold 3 dB.
+- **Service thread** waits 50 ms when no work is possible (10 ms otherwise) instead of 4 ms.
+- 122 parameters, state version 3 (version 1 and 2 states load with the defaults of the new settings).
+
+### Fixed
+- Intermittent hangs at near-zero CPU in the test suite on a loaded machine: a timed-out `stopThread()` killed the service
+  thread (TerminateThread), which can leave a lock held for ever. Threads now stop without a timeout.
+
+### Known limitations
+- The relative detection mode has a limited contrast (a +12 dB resonance reads about +3.5 to +4 dB up to Q 3, noise
+  spreads about ±1.5 dB): it suits narrow, strong resonances; de-essing and broad dynamic control use absolute thresholds
+  that must be set on the material.
+- The headroom read-out is an estimate (it assumes the curve does not change the programme's crest factor).
+- Listening tests, DAW tests and plug-in validators have not been run yet (protocol in `docs/LISTENING_TESTS.md`).
+- Binaries are not code-signed.
+
 ## [0.3.0] - 2026-12-20
 
 Final validation, automated part (M8), and the missing resonance-detection path.

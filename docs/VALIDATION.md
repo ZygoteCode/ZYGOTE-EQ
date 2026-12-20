@@ -41,7 +41,21 @@ d'host VST3, compreso il test della latenza della fase lineare riportata tramite
   la risonanza (percorso sull'inviluppo dei parziali); la prova sul corpus reale resta da fare.
 - Indipendenza dai blocchi, sample rate 44.1–192 kHz, host VST3 con latenza della fase lineare: vedi §3.
 
-## 5. Cosa non è ancora validato
+## 5. Criteri della 0.4.0
+
+- Fase lineare senza latenza aggiunta dalla convoluzione (latenza N/2, riportata anche all'host VST3), qualità Ultra;
+  catena IIR stereo SIMD identica bit per bit al percorso scalare.
+- Bande adattive: passa-banda del rivelatore e dell'audio misurati contro il prototipo analogico (`MEASUREMENTS.md`
+  §8.1); percorsi stereo (Mid su un segnale laterale: nessuna azione; Side: −12.000 dB; Left/Right: l'altro canale
+  identico bit per bit); cambio di percorso senza risalita; sidechain allineata in fase lineare; ascolto del rivelatore e
+  del delta; il silenzio non attiva mai una banda.
+- Modo Perceptual misurato contro Precision con l'errore pesato ERB (`MEASUREMENTS.md` §8.2); analisi di stabilità;
+  Match EQ (ricostruzione di una curva nota entro 0.17 / 0.32 dB; potenze indipendenti dalla frequenza di campionamento).
+- Plugin: stato versione 3 e migrazione dalla 2, layout con sidechain, morph e store A/B/C, Match EQ dalla cattura
+  all'applicazione e ritorno dallo stato, sidechain che pilota una banda; editor con eventi mouse sintetici (tratto
+  disegnato, striscia di morph); 24 preset adattivi verificati attraverso il DSP.
+
+## 6. Cosa non è ancora validato
 
 - Test d'ascolto (ABX in doppio cieco con allineamento di loudness, preferenze MUSHRA) e valutazione da parte di tecnici
   di mix/mastering: protocollo in `LISTENING_TESTS.md`, non eseguiti.

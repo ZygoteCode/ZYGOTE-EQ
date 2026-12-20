@@ -4,7 +4,7 @@
 |---|---|---|
 | M1 Ricerca e architettura | 4 filoni di ricerca paralleli, report di sintesi, definizione di ZPBA, prototipo Python | completata (report in `docs/RESEARCH.md`) |
 | M2 DSP core | FFT, biquad, campane matched, Butterworth, SVF, smoothing, mono/stereo, processore, test | completata |
-| M3 ZPBA | solver Precision, Classic e Musical, curva target, validazione indipendente, confronto con la somma classica | completata per i tre modi; motore di stabilità esteso da fare |
+| M3 ZPBA | solver Precision, Classic e Musical, curva target, validazione indipendente, confronto con la somma classica | completata (modo Perceptual e motore di stabilità esteso nella 0.4.0) |
 | M4 VST3 | parametri, automazione, stato, undo/redo, test d'host VST3 | completata |
 | M5 GUI | display della risposta, fader, analizzatore, preset browser, meter, barra di stato | completata (prima versione) |
 | — | **v0.1.0** | rilascio |
@@ -13,6 +13,8 @@
 | — | **v0.2.0** | rilascio |
 | M8 Validazione finale | THD/IMD, test d'ascolto, prove in DAW, pluginval (download da approvare), documentazione completa | parte automatica completata nella 0.3.0 (THD+N, caos, blocchi, sample rate, host VST3, rilevatore su melodia pulita); test d'ascolto, prove in DAW e validatori da eseguire con l'utente (`LISTENING_TESTS.md`) |
 | — | **v0.3.0** | rilascio |
+| M9 Miglioramenti | Match EQ, preset adattivi, percorso stereo e sidechain per banda, ascolto di banda e delta, disegno a mano libera, morph A/B/C, controllo di stabilità e margine, modo Perceptual, passa-banda matched per le bande adattive, qualità Ultra, SIMD, thread di servizio paziente, fase lineare senza latenza di blocco | completata nella 0.4.0 |
+| — | **v0.4.0** | rilascio |
 
 Punti aperti trasversali: verifica di freedom-to-operate (non un parere legale; rivendicazioni e scadenze non lette)
 su US 7,266,205 (precedente commerciale della compensazione dell'interazione), US 11889280, US 12114137 e US 5572443

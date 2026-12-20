@@ -116,33 +116,40 @@ limitata, nessuna allocazione nel processore.
 
 ## 6. Prestazioni
 
-`build\release\Tools\zygote_eq_perf.exe` (Ryzen 5 3600, 10 s di audio per riga, blocchi da 256, frazione di un core,
-migliore di tre esecuzioni; i progetti a fase lineare avvengono fuori dal tempo misurato, come sul thread di servizio):
+`build\release\Tools\zygote_eq_perf.exe` (Ryzen 5 3600, 10 s di audio per riga, blocchi da 256, frazione di un core;
+0.4.0: minimo di più esecuzioni da tre ripetizioni ciascuna, perché altre sessioni caricavano la macchina dal 10 al 100 % e
+le interferenze aggiungono solo tempo; i progetti a fase lineare avvengono fuori dal tempo misurato, come sul thread di
+servizio):
 
-| configurazione (stereo) | 48 kHz | 96 kHz |
-|---|---|---|
-| 31 bande Precision | 1.67 % | 3.17 % |
-| 31 bande Precision + passa-alto/basso 48 dB/ottava | 1.93 % | 4.01 % |
-| 31 bande Classic | 1.58 % | 3.22 % |
-| 10 bande Musical | 0.64 % | 1.11 % |
-| 31 bande Precision, parametri automatizzati a ogni blocco | 3.21 % | 5.54 % |
-| 31 bande + 4 bande adattive attive | 2.51 % | 4.97 % |
-| 31 bande + compensazione del guadagno Program | 1.82 % | 3.66 % |
-| 31 bande, fase lineare Standard / High / Max | 0.78 / 0.96 / 1.36 % | 1.96 / 2.71 / 4.25 % |
-| tutto: fase lineare High + 4 bande adattive + compensazione Program + passa-alto/basso | 2.16 % | 5.10 % |
+| configurazione (stereo) | 48 kHz | 96 kHz | 0.3.0, 48 kHz |
+|---|---|---|---|
+| 31 bande Precision | 1.04 % | 1.97 % | 1.67 % |
+| 31 bande Precision + passa-alto/basso 48 dB/ottava | 1.19 % | 2.38 % | 1.93 % |
+| 31 bande Classic | 0.96 % | 1.98 % | 1.58 % |
+| 10 bande Musical | 0.48 % | 0.99 % | 0.64 % |
+| 31 bande Precision, parametri automatizzati a ogni blocco | 3.03 % | 5.02 % | 3.21 % |
+| 31 bande + 4 bande adattive attive | 2.29 % | 4.57 % | 2.51 % |
+| 31 bande + compensazione del guadagno Program | 1.43 % | 2.91 % | 1.82 % |
+| 31 bande, fase lineare Standard / High / Max / Ultra | 1.32 / 1.42 / 1.83 / 2.76 % | 3.74 / 4.03 / 5.52 / 9.24 % | 0.78 / 0.96 / 1.36 % / — |
+| tutto: fase lineare High + 4 bande adattive + compensazione Program | 2.92 % | 7.04 % | 2.16 % |
 
-Una soluzione ZPBA a 31 bande richiede 72 µs; il progetto di una risposta a fase lineare a 48 kHz 1.4 / 2.3 / 3.5 ms
-(Standard / High / Max) sul thread di servizio. Le misure sono state rifatte con la macchina al 36–49 % di carico da altri
-processi: con carico al 100 % le stesse righe risultavano fino al doppio, per questo si usa il minimo di tre esecuzioni.
-In fase lineare stabile la catena IIR non gira, quindi costa meno della fase minima. La versione 0.1.0 misurava 1.45 % per
-la prima riga; le bande adattive spente e la storia del FIR non costano nulla finché non servono.
+- **SIMD** (0.4.0): in modo Stereo la catena SVF elabora i due canali insieme con SSE2, nello stesso ordine di operazioni
+  del percorso scalare (uscita identica bit per bit): la catena a fase minima scende da 1.67 a 1.04 % a 48 kHz.
+- **Fase lineare**: la testa a latenza zero (256 tap nel dominio del tempo, prodotto scalare SSE2 a quattro accumulatori)
+  costa circa mezzo punto percentuale a 48 kHz e quasi il doppio a 96 kHz (stessa testa, il doppio dei campioni): è il
+  prezzo dei 256 campioni di latenza in meno. Con due accumulatori la stessa testa costava circa 0.4 punti in più.
+- **Soluzioni**: ZPBA Precision 76 µs, Perceptual 235 µs per una soluzione a 31 bande (sul thread audio, al massimo ogni
+  8 ms mentre i parametri cambiano). Progetto di una risposta a fase lineare a 48 kHz: 2.0 / 2.9 / 4.7 / 7.3 ms (Standard /
+  High / Max / Ultra) sul thread di servizio.
+- **Thread di servizio**: quando nessun lavoro è possibile si sveglia 20 volte al secondo invece di 250.
+
 ## 7. Preset di fabbrica
 
-Il test `[factory]` carica ognuno dei 165 preset nel processore e ne risolve il progetto a 44.1, 48 e 96 kHz:
+Il test `[factory]` carica ognuno dei 189 preset nel processore e ne risolve il progetto a 44.1, 48 e 96 kHz:
 tutte le sezioni stabili; in Precision nessuna soluzione al limite ed errore ai centri < 0.05 dB; picco della risposta
 ≤ 18 dB tra 20 Hz e 20 kHz; variazione di livello su spettro rosa entro ±6 dB, salvo i preset che lo dichiarano nelle
-avvertenze (uno solo la supera: Narrow Band, −8.4 dB). Risultato: 24 644 asserzioni superate (dettagli in
-`PRESET_DESIGN.md`).
+avvertenze (uno solo la supera: Narrow Band, −8.4 dB). I 24 preset con bande adattive (0.4.0) sono verificati anche nel
+loro comportamento dinamico (`PRESET_DESIGN.md` §5). Risultato: 28 876 asserzioni superate nei test dei preset.
 
 ## 8. Funzioni avanzate (0.2.0)
 
@@ -151,7 +158,7 @@ Test in `Tests/Unit` (modelli in `MATHEMATICAL_MODEL.md` §9, fase lineare in `P
 | componente | verifica | risultato |
 |---|---|---|
 | Fase lineare, accuratezza | curva vocale, 20–50 / 50–200 Hz / sopra 200 Hz, qualità High | 0.0013 / 0.0012 / 0.000006 dB (tabella completa in `PHASE_BEHAVIOUR.md` §2.4) |
-| Fase lineare, struttura | simmetria attorno alla latenza a 44.1–192 kHz; latenza N/2 + 256 riportata all'host | simmetrica entro 10⁻⁵ del picco (uscita float); latenza esatta |
+| Fase lineare, struttura | simmetria attorno alla latenza a 44.1–192 kHz; latenza riportata all'host (N/2 + 256 fino alla 0.3.0, N/2 dalla 0.4.0) | simmetrica entro 10⁻⁵ del picco (uscita float); latenza esatta |
 | Fase lineare, modi stereo e bypass | componente non elaborata in Mid / Side / Left / Right; bypass | ritardata della latenza entro 10⁻⁵; bypass identico bit per bit |
 | Fase lineare, cambio di curva | dissolvenza tra slot con un seno a 1 kHz | nessun vuoto (inviluppo minimo 0.45 su 0.5), +9 dB esatti dopo la dissolvenza (±0.1 dB) |
 | K-weighting BS.1770 | coefficienti a 48 kHz contro la norma | scarto < 10⁻¹² |
@@ -174,6 +181,46 @@ Test in `Tests/Unit` (modelli in `MATHEMATICAL_MODEL.md` §9, fase lineare in `P
 
 I segnali delle prove su risonanze e problemi sono sintetici; le soglie vanno fissate su un corpus reale etichettato (modi
 di stanza, ring di rullante, formanti nasali), come previsto dal report di ricerca.
+## 8.1 Miglioramenti della 0.4.0
+
+| componente | verifica | risultato |
+|---|---|---|
+| Convoluzione con testa diretta | contro la convoluzione diretta senza ritardo, blocchi 64 / 256, risposte di 10–3000 tap, blocchi d'ingresso casuali | scarto ≤ 10⁻¹⁰ del massimo; latenza della fase lineare N/2 (test di processore, plugin e host VST3) |
+| Passa-banda del rivelatore adattivo (48 kHz, f0 1–18 kHz, Q 0.7–6) | errore di modulo contro il prototipo analogico entro 24 dB dal picco | bilineare fino a 38 dB (si chiude a Nyquist), matched ≤ 2.7 dB |
+| Campana adattiva a ±9 dB contro il parallelo analogico | errore massimo, stessi casi | 18 kHz: bilineare 5.0–8.4 dB, zero-phase matched 1.2–2.4 dB; 1 kHz: 0.014–0.15 contro 0.003–0.11 dB; matched solo in modulo scartato (fino a 0.8 dB già a 1 kHz) |
+| Rivelatore relativo, bande laterali adiacenti | risonanza +12 dB con il Q della banda, modello analogico | Q 0.8 / 1.5 / 3 / 6: 4.2 / 3.7 / 3.6 / 6.0 dB (con laterali fisse a ±1/2 ottava: 0.6 / 1.5 / 3.6 / 6.0); rumore rosa 0 dB |
+| Percorsi stereo delle bande adattive | segnale puramente laterale; Left / Right | banda Mid: uscita identica bit per bit; banda Side: −12.000 dB su entrambi i canali; l'altro canale identico bit per bit |
+| Cambio di percorso durante l'azione | Stereo → Left con −12 dB in corso | sinistro +0.21 dB al massimo durante i 30 ms di dissolvenza; destro torna all'ingresso senza superarlo, poi identico bit per bit |
+| Sidechain in fase lineare | rilevazione in sidechain di un segnale contro quella interna dello stesso segnale | differenza massima di guadagno 0 dB (traiettorie identiche) |
+| Ascolto | tono a 2 kHz, banda a −12 dB | delta 0.2246 (atteso 0.3·(1 − 10^(−12/20)) = 0.2246), rivelatore 0.299, uscita normale 0.0754 |
+| Silenzio | boost relativo su silenzio digitale | 0 dB esatti |
+| Match EQ | stesso programma attraverso una curva nota; rumori indipendenti di 30 s; plugin con catture di 10 s | 0.17 dB; 0.32 dB (63 Hz–16 kHz); 6.07 dB contro 5.96 dB dello shelf vero |
+| Stabilità | tre bande adiacenti a +12 dB a 0.8–1.25 kHz | Classic: picco 17.4 dB, eccesso 5.4 dB a 1 kHz; Precision: 12.3 dB, eccesso 0.38 dB |
+| Editor (eventi mouse sintetici) | tratto orizzontale sul display in modo DRAW; striscia di morph trascinata a metà tra A e B | 31 fader allo stesso valore (4.7 dB), un solo passo di undo; blend di 5 dB tra 0 e 10 dB |
+
+## 8.2 Modo Perceptual contro Precision
+
+Errore delle bande grafiche rispetto alla curva target su una griglia di 1/96 d'ottava tra il primo e l'ultimo centro, a
+48 kHz (test `[perceptual]`): "ERB rms" è la media quadratica pesata sulla scala ERB-rate (errore per unità di risoluzione
+uditiva), "max" l'errore massimo sulla griglia, "centri" lo scarto massimo ai centri. Valori in dB.
+
+| bande | impostazione | Precision ERB rms / max / centri | Perceptual ERB rms / max / centri |
+|---|---|---|---|
+| 31 | liscia (6 dB) | 0.159 / 0.381 / 0.000 | 0.102 / 0.340 / 0.178 |
+| 31 | alternata ±6 | 0.344 / 1.869 / 0.000 | 0.264 / 1.376 / 0.661 |
+| 31 | alternata ±12 | 1.462 / 4.633 / 0.003 | 1.387 / 4.114 / 1.421 |
+| 31 | una banda +12 | 0.159 / 0.738 / 0.000 | 0.133 / 0.651 / 0.260 |
+| 31 | gradino ±6 | 0.209 / 0.569 / 0.000 | 0.155 / 0.602 / 0.200 |
+| 31 | casuale ±12 | 0.664 / 2.677 / 0.001 | 0.537 / 1.982 / 1.167 |
+| 15 | liscia | 0.198 / 0.482 / 0.000 | 0.141 / 0.311 / 0.194 |
+| 15 | casuale ±12 | 0.625 / 2.041 / 0.001 | 0.474 / 1.835 / 0.676 |
+| 10 | liscia | 0.235 / 0.618 / 0.002 | 0.184 / 0.473 / 0.219 |
+| 10 | casuale ±12 | 0.484 / 2.038 / 0.001 | 0.404 / 1.542 / 0.639 |
+
+Su tutte le 18 combinazioni (10/15/31 bande × 6 impostazioni) l'errore pesato ERB scende (del 5–36 %) e l'errore massimo
+scende in 15 casi su 18 (sale nei tre gradini: 0.57 → 0.60–0.64 dB). Guadagni massimi dei filtri simili. È un compromesso
+misurato, non un miglioramento in ogni senso.
+
 ## 9. Come riprodurre
 
 ```powershell

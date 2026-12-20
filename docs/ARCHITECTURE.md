@@ -22,32 +22,42 @@ ingresso ─► guadagno d'ingresso (smussato 10 ms)
                           (sezioni SVF trapezoidali; durante un cambio strutturale due catene in crossfade)
              fase lineare: FIR(L), FIR(R) dello stesso modulo (convoluzione partizionata, due slot)
                           ─► combinazione esatta per il modo stereo con gli ingressi ritardati della latenza
-        ─► 4 bande adattive in serie (forma parallela y = x + (K − 1)·BP(x), rivelatore relativo o assoluto)
+        ─► 4 bande adattive in serie (forma parallela y = x + (K − 1)·BP(x), rivelatore relativo o assoluto,
+             percorso stereo per banda, rivelatore sull'ingresso o sulla sidechain ritardata della latenza)
         ─► compensazione del guadagno (Curve / Program, RMS o K-pesata; smussata 250 ms)
         ─► guadagno d'uscita ─► bypass (ingresso grezzo ritardato della latenza, crossfade 20 ms)
-        ─► audition (passa-banda 0 dB dell'ingresso allineato, dissolvenza 10 ms)
+        ─► ascolto: passa-banda 0 dB dell'ingresso allineato, oppure ciò che sente / cambia una banda adattiva
+             (dissolvenza 10 ms, sorgenti esclusive)
         ─► dissolvenza di cambio fase (10 ms giù, cambio nel silenzio, 10 ms su) ─► uscita
 ```
 
 La parte non elaborata (per esempio il Side in modo Mid) passa invariata e, in fase lineare, ritardata della latenza.
-Latenza: 0 campioni in fase minima, N/2 + 256 in fase lineare (`PHASE_BEHAVIOUR.md`). Ingressi mono: si elabora sempre
+Latenza: 0 campioni in fase minima, N/2 in fase lineare (dalla 0.4.0; `PHASE_BEHAVIOUR.md`). Bus: ingresso e uscita
+principali mono o stereo, più un ingresso sidechain opzionale mono o stereo (0.4.0). Ingressi mono: si elabora sempre
 il canale unico. In fase lineare stabile la catena IIR non gira; viene riscaldata sulla storia d'ingresso prima di
 tornare a fase minima. Le bande adattive spente e a riposo non vengono calcolate.
 
 ## 3. Modello dei parametri
 
-114 parametri automatizzabili con ID stabili (`Source/Parameters/ParameterLayout.h`): layout, modo di banda, curve scale,
+122 parametri automatizzabili con ID stabili (`Source/Parameters/ParameterLayout.h`): layout, modo di banda, curve scale,
 musical width, tre insiemi separati di guadagni (`g10_01…`, `g15_01…`, `g31_01…`), passa-alto e passa-basso (accensione,
 frequenza, pendenza), guadagni d'ingresso e d'uscita, modo stereo, bypass; dalla 0.2.0 modo di fase, qualità lineare,
-modo e pesatura della compensazione e 4 × 10 parametri delle bande adattive (`a1_on` … `a4_sens`). Nel callback audio i
+modo e pesatura della compensazione e 4 × 10 parametri delle bande adattive (`a1_on` … `a4_sens`); dalla 0.4.0 per
+ogni banda adattiva il percorso stereo (`a1_stereo`) e la sorgente del rivelatore (`a1_source`). Nel callback audio i
 valori si leggono tramite puntatori atomici in cache (`ParameterReader`), senza lock.
 
 **Impostazioni di sessione.** Bypass, modo di fase, qualità e compensazione del guadagno appartengono alla sessione, non
 a una curva: preset e slot A/B/C non li salvano né li cambiano. Le bande adattive invece fanno parte della curva.
 
-Lo stato salvato è l'albero dell'`AudioProcessorValueTreeState` con la proprietà `stateVersion` (2) e un figlio `ABC`
-(slot attivo, level match, istantanee degli slot). Uno stato della versione 1 si carica con i valori predefiniti delle
-impostazioni nuove. Undo/redo passano per l'`UndoManager` dell'APVTS; l'editor apre una nuova transazione quando nessun
+Lo stato salvato è l'albero dell'`AudioProcessorValueTreeState` con la proprietà `stateVersion` (3), un figlio `ABC`
+(slot attivo, level match, istantanee degli slot, indicatore di blend) e un figlio `MATCH` (spettri di riferimento e di
+programma in base64, impostazioni del match). Uno stato della versione 1 o 2 si carica con i valori predefiniti delle
+impostazioni nuove.
+
+**Morph A/B/C** (0.4.0): i parametri continui si interpolano nel loro intervallo normalizzato (dB per i guadagni, scala
+logaritmica per frequenza e Q), scelte e interruttori cambiano a metà. Gli slot non cambiano; una posizione tra due slot
+lascia un blend che nessuno slot contiene finché non si salva (COPY > Store) o si modifica un parametro (che rende la curva
+di nuovo quella dello slot attivo), così cambiare slot non sovrascrive mai uno slot con il blend. Undo/redo passano per l'`UndoManager` dell'APVTS; l'editor apre una nuova transazione quando nessun
 pulsante del mouse è premuto, così ogni gesto completo è un passo di undo.
 
 ## 4. Contratto real-time e thread
@@ -56,8 +66,11 @@ pulsante del mouse è premuto, così ogni gesto completo è un passo di undo.
   `prepare()` (test: zero allocazioni con curva in movimento, passaggi di slot, audition e compensazione attive).
 - Decisioni di controllo (soluzioni ZPBA, smoothing, coefficienti, crossfade, cambi di fase) ai passi di controllo su un
   contatore globale di campioni: l'uscita non dipende da come l'host divide i blocchi (test bit per bit).
-- **Thread di servizio** (uno per istanza, priorità bassa): progetta le risposte a fase lineare e fa girare il rilevatore
-  di risonanze e il problem finder. Passaggio delle risposte senza lock: l'audio offre uno slot fermo (atomico), il
+- **Thread di servizio** (uno per istanza, priorità bassa): progetta le risposte a fase lineare, fa girare il rilevatore
+  di risonanze e il problem finder e accumula le catture del Match EQ. Attende 50 ms quando nessun lavoro è possibile
+  (fase minima, analisi spente) e 10 ms altrimenti (era sempre 4 ms). Un thread separato analizza un file di riferimento.
+  I thread si fermano senza timeout: uno `stopThread` con timeout uccide il thread (TerminateThread su Windows), che può
+  lasciare un lock tenuto per sempre; era la causa dei blocchi intermittenti dei test su una macchina carica. Passaggio delle risposte senza lock: l'audio offre uno slot fermo (atomico), il
   servizio lo scrive e lo pubblica (atomico, release/acquire), l'audio lo abilita, aspetta il primo blocco valido e
   dissolve; lo slot in scrittura non viene mai calcolato. Il servizio usa un proprio `GraphicSolver` e una propria FFT di
   caricamento (`RealFft` non è rientrante). Un mutex serializza il servizio con `prepareToPlay` e con il rendering
