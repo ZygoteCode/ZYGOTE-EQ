@@ -111,6 +111,11 @@ ChoiceBox::ChoiceBox (juce::AudioProcessorValueTreeState& state, const juce::Str
 void ChoiceBox::resized()
 {
     auto r = getLocalBounds();
+    if (label.getText().isEmpty())
+    {
+        box.setBounds (r);
+        return;
+    }
     if (horizontal)
     {
         label.setJustificationType (juce::Justification::centredRight);

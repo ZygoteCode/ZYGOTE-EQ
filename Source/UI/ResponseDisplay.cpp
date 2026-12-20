@@ -6,6 +6,7 @@ namespace
 {
     constexpr float kMinHz = 20.0f, kMaxHz = 20000.0f;
     constexpr float kSpecTopDb = 6.0f, kSpecBottomDb = -96.0f;
+    const juce::Colour kAdaptive { 0xff4fd1c5 };
 
     juce::String hzLabel (float f)
     {
@@ -18,7 +19,8 @@ ResponseDisplay::ResponseDisplay()
 {
     setTitle ("Frequency response display");
     setDescription ("Analyser spectra, band responses, target curve and the actual response of the equalizer. "
-                    "Drag a band marker vertically to change its gain; double-click a marker to reset it.");
+                    "Drag a band marker vertically to change its gain; double-click a marker to reset it; Alt + drag to listen to "
+                    "a region of the input alone.");
     setRepaintsOnMouseActivity (false);
 }
 
@@ -38,6 +40,12 @@ void ResponseDisplay::setSpectra (const dsp::SpectrumAnalyzer* p, const dsp::Spe
 void ResponseDisplay::setOptions (const Options& o)
 {
     options = o;
+    repaint();
+}
+
+void ResponseDisplay::setOverlays (Overlays o)
+{
+    overlays = std::move (o);
     repaint();
 }
 
@@ -165,6 +173,25 @@ void ResponseDisplay::paint (juce::Graphics& g)
     g.saveState();
     g.reduceClipRegion (r.toNearestInt());
 
+    // Problem regions and the auditioned band, behind everything else.
+    for (const auto& [lo, hi] : overlays.problemRegions)
+    {
+        g.setColour (colours::difference.withAlpha (0.08f));
+        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xFor (lo), r.getY(), xFor (hi), r.getBottom()));
+    }
+    if (overlays.auditioning)
+    {
+        // -3 dB edges of a band-pass with quality Q: f (sqrt(1 + 1/(4 Q^2)) -+ 1/(2 Q)).
+        const float iq = 1.0f / (2.0f * juce::jmax (0.5f, overlays.auditionQ)), root = std::sqrt (1.0f + iq * iq);
+        const float lo = overlays.auditionHz * (root - iq), hi = overlays.auditionHz * (root + iq);
+        g.setColour (colours::accent.withAlpha (0.16f));
+        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xFor (lo), r.getY(), xFor (hi), r.getBottom()));
+        g.setColour (colours::accent);
+        g.setFont (font (11.0f, true));
+        g.drawText ("LISTENING", juce::Rectangle<float> (xFor (overlays.auditionHz) - 40.0f, r.getY() + 4.0f, 80.0f, 14.0f),
+                    juce::Justification::centred);
+    }
+
     if (pre != nullptr && options.showPre && pre->numBins() > 0)
         drawSpectrum (g, *pre, true, colours::spectrumPre);
     if (post != nullptr && options.showPost && post->numBins() > 0)
@@ -189,13 +216,45 @@ void ResponseDisplay::paint (juce::Graphics& g)
         g.setColour (colours::target.withAlpha (0.9f));
         g.fillPath (dashed);
     }
+    for (const auto& a : overlays.adaptive)
+        if (a.enabled && ! a.db.empty())
+        {
+            g.setColour (kAdaptive.withAlpha (0.75f));
+            g.strokePath (curvePath (a.db), juce::PathStrokeType (1.2f));
+        }
     if (! curves.actual.empty())
     {
-        const auto p = curvePath (curves.actual);
+        auto shown = curves.actual;
+        if (overlays.adaptiveTotalDb.size() == shown.size())
+            for (size_t i = 0; i < shown.size(); ++i)
+                shown[i] += overlays.adaptiveTotalDb[i];
+        const auto p = curvePath (shown);
         g.setColour (colours::response.withAlpha (0.18f));
         g.strokePath (p, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.setColour (colours::response);
         g.strokePath (p, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    // Adaptive band markers at their current gain, resonance candidates along the top edge.
+    for (const auto& a : overlays.adaptive)
+    {
+        if (! a.enabled)
+            continue;
+        const float x = xFor (a.frequencyHz), y = juce::jlimit (r.getY() + 4.0f, r.getBottom() - 4.0f, yFor (a.gainDb));
+        juce::Path diamond;
+        diamond.addQuadrilateral (x, y - 6.0f, x + 6.0f, y, x, y + 6.0f, x - 6.0f, y);
+        g.setColour (kAdaptive);
+        g.fillPath (diamond);
+    }
+    for (const auto& [f, confidence] : overlays.resonances)
+    {
+        const float x = xFor (f);
+        juce::Path tri;
+        tri.addTriangle (x - 6.0f, r.getY(), x + 6.0f, r.getY(), x, r.getY() + 10.0f);
+        g.setColour ((confidence >= 0.8f ? colours::meterHigh : (confidence >= 0.6f ? colours::target : colours::textMuted)).withAlpha (0.95f));
+        g.fillPath (tri);
+        g.setColour (colours::textMuted.withAlpha (0.35f));
+        g.drawVerticalLine ((int) x, r.getY() + 10.0f, r.getBottom());
     }
 
     // Band markers at the slider values.
@@ -262,6 +321,12 @@ void ResponseDisplay::mouseExit (const juce::MouseEvent&)
 
 void ResponseDisplay::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isAltDown() && onAudition)
+    {
+        auditionDrag = true;
+        onAudition (true, hzFor (e.position.x));
+        return;
+    }
     dragBand = bandNear (e.position);
     if (dragBand >= 0 && dragBand < (int) curves.sliderDb.size())
     {
@@ -275,6 +340,12 @@ void ResponseDisplay::mouseDown (const juce::MouseEvent& e)
 void ResponseDisplay::mouseDrag (const juce::MouseEvent& e)
 {
     hover = e.position;
+    if (auditionDrag)
+    {
+        if (onAudition)
+            onAudition (true, hzFor (e.position.x));
+        return;
+    }
     if (dragBand < 0)
         return;
     const float dbPerPixel = 2.0f * options.rangeDb / plot().getHeight() * (e.mods.isShiftDown() ? 0.2f : 1.0f);
@@ -285,6 +356,13 @@ void ResponseDisplay::mouseDrag (const juce::MouseEvent& e)
 
 void ResponseDisplay::mouseUp (const juce::MouseEvent&)
 {
+    if (auditionDrag)
+    {
+        auditionDrag = false;
+        if (onAudition)
+            onAudition (false, 1000.0f);
+        return;
+    }
     if (dragBand >= 0 && onBandGestureEnd)
         onBandGestureEnd (dragBand);
     dragBand = -1;

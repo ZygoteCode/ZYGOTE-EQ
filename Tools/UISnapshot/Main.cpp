@@ -1,10 +1,14 @@
 // zygote_eq_ui_snapshot - renders the plugin editor off-screen to a PNG after processing a
-// synthetic signal (pink-ish noise plus a few tones), so the interface can be reviewed without a host.
+// synthetic signal (pink noise, a fixed resonance and a few tones), so the interface can be reviewed
+// without a host.
 //
 //   zygote_eq_ui_snapshot <out.png> [width height] [layout 10|15|31] [mode classic|precision|musical]
+//                         [page graphic|adaptive|analysis] [phase minimum|linear]
 
 #include "PluginEditor/PluginEditor.h"
 #include "PluginProcessor/PluginProcessor.h"
+
+#include "DSP/Filters/BiquadDesign.h"
 
 #include <cmath>
 
@@ -12,14 +16,16 @@ int main (int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::printf ("usage: zygote_eq_ui_snapshot <out.png> [width height] [layout] [mode]\n");
+        std::printf ("usage: zygote_eq_ui_snapshot <out.png> [width height] [layout] [mode] [page] [phase]\n");
         return 2;
     }
     const juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]));
-    const int width = argc >= 4 ? std::atoi (argv[2]) : 1240;
-    const int height = argc >= 4 ? std::atoi (argv[3]) : 800;
+    const int width = argc >= 4 ? std::atoi (argv[2]) : 1280;
+    const int height = argc >= 4 ? std::atoi (argv[3]) : 860;
     const juce::String layoutArg = argc >= 5 ? argv[4] : "31";
     const juce::String modeArg = argc >= 6 ? argv[5] : "precision";
+    const juce::String pageArg = argc >= 7 ? argv[6] : "graphic";
+    const juce::String phaseArg = argc >= 8 ? argv[7] : "minimum";
 
     juce::ScopedJuceInitialiser_GUI juceInit;
     zygote::eq::ZygoteEqProcessor processor;
@@ -34,6 +40,8 @@ int main (int argc, char** argv)
     set (zygote::eq::params::id::mode, (float) modeIndex);
     set (zygote::eq::params::id::hpOn, 1.0f);
     set (zygote::eq::params::id::hpFreq, 35.0f);
+    if (phaseArg == "linear")
+        set (zygote::eq::params::id::phase, 1.0f);
     // A vocal-style curve: low cut, a little body, less mud, presence and air.
     const auto layout = static_cast<zygote::eq::dsp::LayoutId> (layoutIndex);
     const auto& bl = zygote::eq::dsp::bandLayout (layout);
@@ -47,6 +55,20 @@ int main (int argc, char** argv)
                    + 3.0 * std::exp (-0.5 * std::pow ((lf - std::log2 (12000.0)) / 0.5, 2.0));
         set (zygote::eq::params::bandId (layout, b), (float) (std::round (g * 10.0) / 10.0));
     }
+    namespace a = zygote::eq::params::adaptive;
+    if (pageArg != "graphic")
+    {
+        // Two adaptive bands: one on the resonance of the test signal, one de-essing band.
+        set (zygote::eq::params::adaptiveId (0, a::on), 1.0f);
+        set (zygote::eq::params::adaptiveId (0, a::freq), 2500.0f);
+        set (zygote::eq::params::adaptiveId (0, a::q), 6.0f);
+        set (zygote::eq::params::adaptiveId (0, a::thresh), 3.0f);
+        set (zygote::eq::params::adaptiveId (0, a::range), 9.0f);
+        set (zygote::eq::params::adaptiveId (1, a::on), 1.0f);
+        set (zygote::eq::params::adaptiveId (1, a::freq), 7000.0f);
+        set (zygote::eq::params::adaptiveId (1, a::q), 2.0f);
+        processor.setAnalysisEnabled (true, true);
+    }
 
     const double fs = 48000.0;
     const int block = 480;
@@ -57,32 +79,40 @@ int main (int argc, char** argv)
     if (editor == nullptr)
         return 1;
     editor->setSize (width, height);
+    editor->showPage (pageArg == "adaptive" ? 1 : (pageArg == "analysis" ? 2 : 0));
 
     juce::AudioBuffer<float> buffer (2, block);
     juce::MidiBuffer midi;
     juce::Random rng (42);
+    zygote::eq::dsp::Biquad resonance;
+    resonance.setCoefficients (zygote::eq::dsp::design::peakingMatched (2500.0, 8.0, 10.0, fs));
     double b0 = 0, b1 = 0, b2 = 0, ph1 = 0, ph2 = 0;
-    for (int blk = 0; blk < 300; ++blk)
+    const int blocks = pageArg == "graphic" ? 300 : 1500; // 3 s, or 15 s for the analysis to settle
+    for (int blk = 0; blk < blocks; ++blk)
     {
         for (int i = 0; i < block; ++i)
         {
-            // Paul Kellet's economy pink-noise filter on white noise, plus two tones.
+            // Paul Kellet's economy pink-noise filter on white noise, through a fixed resonance, plus two tones.
             const double white = rng.nextFloat() * 2.0 - 1.0;
             b0 = 0.99765 * b0 + white * 0.0990460;
             b1 = 0.96300 * b1 + white * 0.2965164;
             b2 = 0.57000 * b2 + white * 1.0526913;
-            double v = 0.12 * (b0 + b1 + b2 + white * 0.1848);
+            double v = resonance.process (0.12 * (b0 + b1 + b2 + white * 0.1848));
             ph1 += 2.0 * juce::MathConstants<double>::pi * 220.0 / fs;
             ph2 += 2.0 * juce::MathConstants<double>::pi * 2600.0 / fs;
             v += 0.05 * std::sin (ph1) + 0.02 * std::sin (ph2);
             buffer.setSample (0, i, (float) v);
             buffer.setSample (1, i, (float) v);
         }
+        if (blk % 10 == 0)
+            processor.runServiceOnce();
         processor.processBlock (buffer, midi);
         if (blk % 3 == 0)
             editor->refreshFromProcessor();
     }
-    editor->refreshFromProcessor();
+    processor.runServiceOnce();
+    for (int i = 0; i < 16; ++i) // lets the editor fetch the analysis results
+        editor->refreshFromProcessor();
 
     const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
     out.deleteFile();

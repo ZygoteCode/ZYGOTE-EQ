@@ -29,6 +29,24 @@ public:
         bool passFilters = false;
     };
 
+    /** Live layers: adaptive bands (their current curves, from the measured gains), resonance
+        candidates, problem regions and the auditioned band. */
+    struct Overlays
+    {
+        struct Adaptive
+        {
+            float frequencyHz = 1000.0f, gainDb = 0.0f;
+            bool enabled = false;
+            std::vector<float> db; // current response of the band at the display frequencies
+        };
+        std::vector<Adaptive> adaptive;
+        std::vector<float> adaptiveTotalDb; // sum of the band curves, added to the actual response
+        std::vector<std::pair<float, float>> resonances; // frequency, confidence
+        std::vector<std::pair<float, float>> problemRegions; // low, high (Hz)
+        bool auditioning = false;
+        float auditionHz = 1000.0f, auditionQ = 4.0f;
+    };
+
     struct Options
     {
         bool showPre = true, showPost = true, showBands = true, showDifference = false, peakHold = false;
@@ -42,6 +60,8 @@ public:
     void setCurves (Curves c);
     void setSpectra (const dsp::SpectrumAnalyzer* pre, const dsp::SpectrumAnalyzer* post);
     void setOptions (const Options& o);
+    void setOverlays (Overlays o);
+    [[nodiscard]] const std::vector<float>& displayFrequencies() const noexcept { return curves.freqs; }
     [[nodiscard]] const Options& getOptions() const noexcept { return options; }
 
     void paint (juce::Graphics&) override;
@@ -55,6 +75,8 @@ public:
     std::function<void (int band)> onBandGestureBegin;
     std::function<void (int band, float gainDb)> onBandValue;
     std::function<void (int band)> onBandGestureEnd;
+    /** Alt + drag: audition the input around the frequency under the mouse (on = false stops). */
+    std::function<void (bool on, float frequencyHz)> onAudition;
 
 private:
     juce::Rectangle<float> plot() const;
@@ -69,6 +91,8 @@ private:
 
     Curves curves;
     Options options;
+    Overlays overlays;
+    bool auditionDrag = false;
     const dsp::SpectrumAnalyzer* pre = nullptr;
     const dsp::SpectrumAnalyzer* post = nullptr;
     int dragBand = -1, hoverBand = -1;

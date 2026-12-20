@@ -1,5 +1,6 @@
 #include "PluginEditor/PluginEditor.h"
 
+#include "DSP/Filters/BiquadDesign.h"
 #include "PluginProcessor/PluginProcessor.h"
 
 namespace zygote::eq
@@ -16,6 +17,11 @@ namespace
         b.setTooltip (tip);
         b.setWantsKeyboardFocus (true);
     }
+
+    juce::String lufs (float v)
+    {
+        return v <= -99.0f ? juce::String ("  -inf") : juce::String (v, 1);
+    }
 } // namespace
 
 ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
@@ -23,7 +29,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
       processor (p),
       reader (p.getValueTreeState()),
       presetBar (p.getPresetManager(), p.getValueTreeState()),
-      bypass (p.getValueTreeState(), params::id::bypass, "BYPASS", "Click-free bypass (20 ms cross-fade)."),
+      bypass (p.getValueTreeState(), params::id::bypass, "BYPASS", "Click-free bypass (20 ms cross-fade), aligned with the latency."),
       modeSelector (p.getValueTreeState(), params::id::mode, { "CLASSIC", "PRECISION", "MUSICAL" }, "Band mode",
                     { "Classic: constant-Q bands at the slider gains. Neighbouring bands add up, as on a traditional graphic EQ.",
                       "Precision (ZPBA): the sliders are target gains; the band filters are solved so the summed response hits "
@@ -34,7 +40,21 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
                         "31 bands, one-third of an octave apart (20 Hz - 20 kHz)." }),
       stereoBox (p.getValueTreeState(), params::id::stereo, "Stereo",
                  "Process both channels, only the mid or side signal, or only the left or right channel."),
+      phaseSelector (p.getValueTreeState(), params::id::phase, { "MIN PHASE", "LINEAR" }, "Phase mode",
+                     { "Minimum phase: IIR filters, zero latency (the analog-like phase of the curve).",
+                       "Linear phase: an FIR with exactly the same magnitude and no phase shift; adds latency (shown in the status "
+                       "bar) and pre-ringing on strong low-frequency moves." }),
+      gainCompSelector (p.getValueTreeState(), params::id::gainComp, { "OFF", "CURVE", "PROGRAM" }, "Gain compensation",
+                        { "No gain compensation.",
+                          "Compensate the level change the curve would cause on a reference spectrum (-4.5 dB/octave).",
+                          "Compensate the level change the curve causes on the long-term spectrum of the input (measured over 5 s)." }),
+      qualityBox (p.getValueTreeState(), params::id::linQuality, "Quality",
+                  "Length of the linear-phase FIR: Standard 4096, High 8192, Max 16384 taps at 48 kHz. Longer = more accurate at "
+                  "low frequencies, more latency."),
+      gainCompWeightBox (p.getValueTreeState(), params::id::gainCompWeight, "Weighting",
+                         "RMS: plain power. Loudness: K-weighted power (BS.1770), closer to perceived loudness."),
       bands (p.getValueTreeState()),
+      adaptivePanel (p.getValueTreeState()),
       inputGain (p.getValueTreeState(), params::id::inputGain, "Input", c::metalLight, "Gain before the equalizer."),
       outputGain (p.getValueTreeState(), params::id::outputGain, "Output", c::metalLight, "Gain after the equalizer."),
       scale (p.getValueTreeState(), params::id::scale, "Scale", c::target,
@@ -80,6 +100,36 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     analyzerButton.setTooltip ("Analyser settings: FFT size, averaging, peak hold, smoothing and display tilt.");
     analyzerButton.onClick = [this] { showAnalyzerMenu(); };
 
+    // A / B / C.
+    const char* slotTips[3] = { "Curve A. Switching keeps every curve; session settings (phase, gain compensation, bypass) are shared.",
+                                "Curve B (starts as a copy of the current curve the first time).", "Curve C (starts as a copy of the current curve the first time)." };
+    for (int s = 0; s < 3; ++s)
+    {
+        slotButtons[s].setRadioGroupId (4711);
+        slotButtons[s].setClickingTogglesState (false);
+        slotButtons[s].setTooltip (slotTips[s]);
+        slotButtons[s].onClick = [this, s] { processor.selectSlot (s); };
+    }
+    copyButton.setTooltip ("Copy one curve slot to another.");
+    copyButton.onClick = [this] { showCopyMenu(); };
+    styleToggleButton (matchButton, "Level match: every curve is heard at the loudness of the input (programme gain compensation, "
+                                    "K-weighted), so A/B/C comparisons are not decided by volume.", false);
+    matchButton.onClick = [this] { processor.setLevelMatched (matchButton.getToggleState()); };
+
+    // Pages of the bottom area.
+    const char* pageTips[3] = { "Graphic faders.", "Adaptive bands: act only while their condition holds.",
+                                "Resonance detector and spectral problem finder." };
+    for (int i = 0; i < 3; ++i)
+    {
+        pageButtons[i].setRadioGroupId (4712);
+        pageButtons[i].setClickingTogglesState (false);
+        pageButtons[i].setTooltip (pageTips[i]);
+        pageButtons[i].onClick = [this, i] { showPage (i); };
+    }
+
+    loudnessReset.setTooltip ("Restart the integrated loudness measurement (BS.1770, gated).");
+    loudnessReset.onClick = [this] { processor.resetIntegratedLoudness(); };
+
     display.onBandGestureBegin = [this] (int b) {
         if (auto* prm = processor.getValueTreeState().getParameter (params::bandId (shownLayout, b)))
             prm->beginChangeGesture();
@@ -89,30 +139,46 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
         if (auto* prm = processor.getValueTreeState().getParameter (params::bandId (shownLayout, b)))
             prm->endChangeGesture();
     };
+    display.onAudition = [this] (bool on, float hz) {
+        processor.setAudition (on, hz, 4.0);
+        analysisPanel.setListening (-1, -1);
+    };
     bands.onSelectionChanged = [this] {
         if (haveParams)
             recomputeCurves (lastParams);
     };
 
+    analysisPanel.onAnalysisToggled = [this] (bool r, bool pr) { processor.setAnalysisEnabled (r, pr); };
+    analysisPanel.onReset = [this] { processor.resetAnalysis(); };
+    analysisPanel.onListen = [this] (bool on, double f, double q) { processor.setAudition (on, f, q); };
+    analysisPanel.onUseResonance = [this] (const ui::AnalysisPanel::Resonance& r) { useResonance (r); };
+    analysisPanel.onApplyProblem = [this] (const ui::AnalysisPanel::Problem& pr) { applyProblem (pr); };
+    analysisPanel.setAnalysisState (processor.isResonanceAnalysisOn(), processor.isProblemAnalysisOn());
+
     for (juce::Component* comp : std::initializer_list<juce::Component*> {
              &presetBar, &undoButton, &redoButton, &bypass, &modeSelector, &layoutSelector, &stereoBox, &preButton, &postButton,
-             &bandsButton, &diffButton, &rangeButton, &analyzerButton, &display, &bands, &inputMeter, &outputMeter, &inputGain,
-             &outputGain, &scale, &width, &hpFreq, &lpFreq, &hpOn, &lpOn, &hpSlope, &lpSlope })
+             &bandsButton, &diffButton, &rangeButton, &analyzerButton, &phaseSelector, &qualityBox, &gainCompSelector,
+             &gainCompWeightBox, &slotButtons[0], &slotButtons[1], &slotButtons[2], &copyButton, &matchButton, &pageButtons[0],
+             &pageButtons[1], &pageButtons[2], &display, &bands, &adaptivePanel, &analysisPanel, &inputMeter, &outputMeter,
+             &loudnessReset, &inputGain, &outputGain, &scale, &width, &hpFreq, &lpFreq, &hpOn, &lpOn, &hpSlope, &lpSlope })
         addAndMakeVisible (comp);
 
     // After the children exist, so that every child (e.g. slider text boxes) is rebuilt with it.
     setLookAndFeel (&lookAndFeel);
 
     stereoBox.setHorizontal (true);
+    qualityBox.setHorizontal (true);
+    gainCompWeightBox.setHorizontal (true);
     rangeButton.setButtonText (juce::String (juce::CharPointer_UTF8 ("RANGE \xc2\xb1")) + "12");
     fifoScratch.resize (1 << 15);
     configureAnalyzers();
     display.setSpectra (&analyzerPre, &analyzerPost);
+    showPage (0);
 
     setWantsKeyboardFocus (true);
     setResizable (true, true);
-    setResizeLimits (1000, 660, 2400, 1500);
-    setSize (1240, 800);
+    setResizeLimits (1100, 720, 2400, 1500);
+    setSize (1280, 860);
     refreshFromProcessor();
     startTimerHz (30);
 }
@@ -120,7 +186,18 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
 ZygoteEqEditor::~ZygoteEqEditor()
 {
     stopTimer();
+    processor.setAudition (false, 1000.0, 4.0);
     setLookAndFeel (nullptr);
+}
+
+void ZygoteEqEditor::showPage (int newPage)
+{
+    page = juce::jlimit (0, 2, newPage);
+    for (int i = 0; i < 3; ++i)
+        pageButtons[i].setToggleState (i == page, juce::dontSendNotification);
+    bands.setVisible (page == 0);
+    adaptivePanel.setVisible (page == 1);
+    analysisPanel.setVisible (page == 2);
 }
 
 void ZygoteEqEditor::configureAnalyzers()
@@ -162,10 +239,81 @@ void ZygoteEqEditor::showAnalyzerMenu()
     });
 }
 
+void ZygoteEqEditor::showCopyMenu()
+{
+    juce::PopupMenu m;
+    const char* names[3] = { "A", "B", "C" };
+    for (int from = 0; from < 3; ++from)
+        for (int to = 0; to < 3; ++to)
+            if (from != to)
+                m.addItem (1 + from * 3 + to, juce::String ("Copy ") + names[from] + " to " + names[to]);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&copyButton), [this] (int r) {
+        if (r > 0)
+            processor.copySlot ((r - 1) / 3, (r - 1) % 3);
+    });
+}
+
 void ZygoteEqEditor::setBandValue (int band, float db)
 {
     if (auto* prm = processor.getValueTreeState().getParameter (params::bandId (shownLayout, band)))
         prm->setValueNotifyingHost (prm->convertTo0to1 (db));
+}
+
+void ZygoteEqEditor::setParameter (const juce::String& id, float value)
+{
+    if (auto* prm = processor.getValueTreeState().getParameter (id))
+    {
+        prm->beginChangeGesture();
+        prm->setValueNotifyingHost (prm->convertTo0to1 (value));
+        prm->endChangeGesture();
+    }
+}
+
+void ZygoteEqEditor::useResonance (const ui::AnalysisPanel::Resonance& r)
+{
+    // The first free adaptive band (or the last one) becomes a relative, cut-only band on the resonance.
+    const auto p = reader.read();
+    int band = dsp::kNumAdaptiveBands - 1;
+    for (int k = 0; k < dsp::kNumAdaptiveBands; ++k)
+        if (! p.adaptive[(size_t) k].enabled)
+        {
+            band = k;
+            break;
+        }
+    namespace a = params::adaptive;
+    processor.getUndoManager().beginNewTransaction();
+    setParameter (params::adaptiveId (band, a::freq), (float) r.frequency);
+    setParameter (params::adaptiveId (band, a::q), (float) juce::jlimit (2.0, 20.0, r.q));
+    setParameter (params::adaptiveId (band, a::detect), 0.0f); // relative
+    setParameter (params::adaptiveId (band, a::dir), 0.0f);    // cut
+    setParameter (params::adaptiveId (band, a::thresh), 3.0f);
+    setParameter (params::adaptiveId (band, a::range), (float) juce::jlimit (3.0, 12.0, std::abs (r.cutDb)));
+    setParameter (params::adaptiveId (band, a::on), 1.0f);
+    showPage (1);
+}
+
+void ZygoteEqEditor::applyProblem (const ui::AnalysisPanel::Problem& pr)
+{
+    processor.getUndoManager().beginNewTransaction();
+    if (pr.kind == static_cast<int> (dsp::ProblemFinder::Kind::Rumble))
+    {
+        setParameter (params::id::hpFreq, 30.0f);
+        setParameter (params::id::hpSlope, 3.0f); // 24 dB/oct
+        setParameter (params::id::hpOn, 1.0f);
+        return;
+    }
+    // A starting move: half of the measured deviation, at most 4 dB, on the sliders of the region.
+    const double delta = -juce::jlimit (-4.0, 4.0, 0.5 * pr.deviationDb);
+    const auto p = reader.read();
+    const auto& layout = dsp::bandLayout (p.layout);
+    for (int b = 0; b < layout.numBands; ++b)
+    {
+        const double fc = layout.centreHz[(size_t) b];
+        if (fc < pr.lowHz * 0.99 || fc > pr.highHz * 1.01)
+            continue;
+        const double value = juce::jlimit (-dsp::kMaxSliderDb, dsp::kMaxSliderDb, p.activeGains()[(size_t) b] + delta);
+        setParameter (params::bandId (p.layout, b), (float) (std::round (value * 10.0) / 10.0));
+    }
 }
 
 bool ZygoteEqEditor::keyPressed (const juce::KeyPress& key)
@@ -249,6 +397,103 @@ void ZygoteEqEditor::recomputeCurves (const dsp::EqParameters& p)
     repaint (statusArea);
 }
 
+void ZygoteEqEditor::updateOverlays (const dsp::EqParameters& p)
+{
+    const double fs = processor.getCurrentSampleRate();
+    const auto& freqs = display.displayFrequencies();
+    auto& m = processor.getMeters();
+    ui::ResponseDisplay::Overlays o;
+    o.adaptiveTotalDb.assign (freqs.size(), 0.0f);
+    bool anyActive = false;
+    std::array<float, dsp::kNumAdaptiveBands> gains {}, levels {};
+    std::array<bool, dsp::kNumAdaptiveBands> enabled {}, relative {};
+    for (int k = 0; k < dsp::kNumAdaptiveBands; ++k)
+    {
+        const auto& s = p.adaptive[(size_t) k];
+        const float g = m.adaptiveGainDb[(size_t) k].load();
+        gains[(size_t) k] = g;
+        levels[(size_t) k] = m.adaptiveLevelDb[(size_t) k].load();
+        enabled[(size_t) k] = s.enabled;
+        relative[(size_t) k] = s.relative;
+        ui::ResponseDisplay::Overlays::Adaptive a;
+        a.frequencyHz = (float) s.frequency;
+        a.gainDb = g;
+        a.enabled = s.enabled;
+        if (std::abs (g) > 0.01f)
+        {
+            // Current response of the band: |1 + (K - 1) BP(e^jw)|, BP the band's 0 dB band-pass.
+            const auto bp = dsp::design::bandPass (std::min (s.frequency, 0.45 * fs), s.q, fs);
+            const double k1 = std::pow (10.0, g / 20.0) - 1.0;
+            a.db.resize (freqs.size());
+            for (size_t i = 0; i < freqs.size(); ++i)
+            {
+                const auto h = 1.0 + k1 * bp.response (dsp::kTwoPi * freqs[i] / fs);
+                a.db[i] = (float) (20.0 * std::log10 (std::max (std::abs (h), 1.0e-6)));
+                o.adaptiveTotalDb[i] += a.db[i];
+            }
+            anyActive = true;
+        }
+        o.adaptive.push_back (std::move (a));
+    }
+    if (! anyActive)
+        o.adaptiveTotalDb.clear();
+    o.resonances = resonanceMarks;
+    o.problemRegions = problemRegions;
+    o.auditioning = processor.isAuditioning();
+    o.auditionHz = (float) processor.getAuditionFrequency();
+    display.setOverlays (std::move (o));
+    if (adaptivePanel.isVisible())
+        adaptivePanel.setLive (gains, levels, enabled, relative);
+}
+
+void ZygoteEqEditor::refreshAnalysis()
+{
+    const bool resonancesOn = processor.isResonanceAnalysisOn(), problemsOn = processor.isProblemAnalysisOn();
+    std::vector<ui::AnalysisPanel::Resonance> rows;
+    resonanceMarks.clear();
+    if (resonancesOn)
+        for (const auto& c : processor.getResonanceCandidates (8))
+        {
+            if (c.confidence < 0.2)
+                continue; // weak candidates are not shown at all
+            ui::AnalysisPanel::Resonance r;
+            r.frequency = c.frequency;
+            r.q = c.q;
+            r.confidence = c.confidence;
+            r.cutDb = c.suggestedCutDb;
+            r.prominenceDb = c.prominenceDb;
+            r.sProm = c.sProminence;
+            r.sPers = c.sPersistence;
+            r.sStab = c.sStability;
+            r.sHarm = c.sHarmonic;
+            r.sCross = c.sCrossNote;
+            r.qLowerBound = c.qIsLowerBound;
+            rows.push_back (r);
+            resonanceMarks.push_back ({ (float) c.frequency, (float) c.confidence });
+        }
+    std::vector<ui::AnalysisPanel::Problem> findings;
+    problemRegions.clear();
+    double seconds = 0.0;
+    if (problemsOn)
+        for (const auto& f : processor.getProblems (seconds))
+        {
+            ui::AnalysisPanel::Problem pr;
+            pr.title = f.title;
+            pr.explanation = f.explanation;
+            pr.suggestion = f.suggestion;
+            pr.lowHz = f.lowHz;
+            pr.highHz = f.highHz;
+            pr.centreHz = f.centreHz;
+            pr.deviationDb = f.deviationDb;
+            pr.confidence = f.confidence;
+            pr.kind = static_cast<int> (f.kind);
+            findings.push_back (pr);
+            problemRegions.push_back ({ (float) f.lowHz, (float) f.highHz });
+        }
+    analysisPanel.setResonances (std::move (rows));
+    analysisPanel.setProblems (std::move (findings), seconds);
+}
+
 void ZygoteEqEditor::refreshFromProcessor()
 {
     const double now = juce::Time::getMillisecondCounterHiRes() * 1.0e-3;
@@ -270,7 +515,6 @@ void ZygoteEqEditor::refreshFromProcessor()
         while ((got = ring->pop (fifoScratch.data(), (int) fifoScratch.size())) > 0)
             analyzer->push (fifoScratch.data(), got);
     }
-    display.repaint();
 
     auto& m = processor.getMeters();
     const int ch = m.numChannels.load();
@@ -293,12 +537,29 @@ void ZygoteEqEditor::refreshFromProcessor()
         haveParams = true;
         recomputeCurves (p);
     }
+    if (++analysisTick >= 15 || analysisTick == 1)
+    {
+        analysisTick = analysisTick >= 15 ? 0 : analysisTick;
+        refreshAnalysis();
+    }
+    updateOverlays (p);
+
     width.setEnabled (p.mode == dsp::BandMode::Musical);
     hpFreq.setEnabled (p.hpOn);
     hpSlope.setEnabled (p.hpOn);
     lpFreq.setEnabled (p.lpOn);
     lpSlope.setEnabled (p.lpOn);
+    qualityBox.setEnabled (p.phase == dsp::PhaseMode::Linear);
+    gainCompWeightBox.setEnabled (p.gainComp != dsp::GainCompMode::Off && ! processor.isLevelMatched());
+    gainCompSelector.setEnabled (! processor.isLevelMatched());
+    for (int s = 0; s < 3; ++s)
+        slotButtons[s].setToggleState (processor.getActiveSlot() == s, juce::dontSendNotification);
+    matchButton.setToggleState (processor.isLevelMatched(), juce::dontSendNotification);
     presetBar.update();
+    display.repaint();
+    repaint (lufsArea);
+    repaint (gcReadoutArea);
+    repaint (statusArea);
 }
 
 void ZygoteEqEditor::paint (juce::Graphics& g)
@@ -320,18 +581,44 @@ void ZygoteEqEditor::paint (juce::Graphics& g)
     g.drawText (juce::String (juce::CharPointer_UTF8 ("GRAPHIC EQUALIZER \xc2\xb7 ZPBA")),
                 h.withTrimmedLeft (titleW + 16.0f).withWidth (260.0f), juce::Justification::centredLeft);
 
-    // Side panel frame and status bar.
+    // Side panel frame, loudness read-outs and status bar.
     ui::drawPanel (g, sideArea.toFloat(), 8.0f);
-    g.setColour (c::textSecondary);
-    g.setFont (ui::font (11.0f, true));
+    const auto& m = processor.getMeters();
+    g.setFont (ui::font (11.5f));
+    auto l = lufsArea;
+    auto rowIn = l.removeFromTop (l.getHeight() / 2), rowOut = l;
+    auto drawRow = [&g] (juce::Rectangle<int> r, const juce::String& name, float mom, float st, float integ) {
+        g.setColour (c::textMuted);
+        g.drawText (name, r.removeFromLeft (34), juce::Justification::centredLeft);
+        g.setColour (c::textSecondary);
+        g.drawText ("M " + lufs (mom) + "   S " + lufs (st) + "   I " + lufs (integ) + " LUFS", r, juce::Justification::centredLeft);
+    };
+    drawRow (rowIn, "IN", m.inMomentary.load(), m.inShortTerm.load(), m.inIntegrated.load());
+    drawRow (rowOut, "OUT", m.outMomentary.load(), m.outShortTerm.load(), m.outIntegrated.load());
+
+    // Gain compensation read-out next to its selector.
+    const auto p = reader.read();
+    g.setColour (processor.isLevelMatched() || p.gainComp != dsp::GainCompMode::Off ? c::target : c::textMuted);
+    g.setFont (ui::font (11.5f, true));
+    g.drawText ((processor.isLevelMatched() ? juce::String ("MATCH ") : juce::String ("GC ")) + juce::String (m.gainCompDb.load(), 1) + " dB",
+                gcReadoutArea, juce::Justification::centredLeft);
+
     auto st = statusArea.toFloat();
     g.setColour (c::panel);
     g.fillRoundedRectangle (st, 6.0f);
     g.setColour (statusColour);
     g.setFont (ui::font (12.0f));
-    g.drawFittedText (statusText, statusArea.reduced (10, 2), juce::Justification::centredLeft, 1);
-    g.setColour (c::textMuted);
-    const juce::String right = "Latency 0 samples   " + juce::String (processor.getCurrentSampleRate() / 1000.0, 1) + " kHz";
+    const int latency = processor.getLatencySamples();
+    const double fs = processor.getCurrentSampleRate();
+    juce::String right = (m.linearPlaying.load() ? "Linear phase   " : "") + juce::String ("Latency ") + juce::String (latency) + " samples";
+    if (latency > 0)
+        right << " (" << juce::String (1000.0 * latency / fs, 1) << " ms)";
+    right << "   " << juce::String (fs / 1000.0, 1) << " kHz";
+    if (processor.isAuditioning())
+        right = "LISTENING " + juce::String (processor.getAuditionFrequency(), 0) + " Hz   " + right;
+    const int rightW = juce::jmin (440, statusArea.getWidth() / 2);
+    g.drawFittedText (statusText, statusArea.reduced (10, 2).withTrimmedRight (rightW), juce::Justification::centredLeft, 1);
+    g.setColour (processor.isAuditioning() ? c::accent : c::textMuted);
     g.drawText (right, statusArea.reduced (10, 2), juce::Justification::centredRight);
 }
 
@@ -367,19 +654,46 @@ void ZygoteEqEditor::resized()
             modeRow.removeFromRight (4);
         }
     }
+    r.removeFromTop (6);
+    processArea = r.removeFromTop (30);
+    {
+        auto row = processArea;
+        phaseSelector.setBounds (row.removeFromLeft (220));
+        row.removeFromLeft (8);
+        qualityBox.setBounds (row.removeFromLeft (180));
+        row.removeFromLeft (14);
+        gainCompSelector.setBounds (row.removeFromLeft (250));
+        row.removeFromLeft (8);
+        gainCompWeightBox.setBounds (row.removeFromLeft (190));
+        row.removeFromLeft (8);
+        gcReadoutArea = row.removeFromLeft (110);
+        matchButton.setBounds (row.removeFromRight (70));
+        row.removeFromRight (6);
+        copyButton.setBounds (row.removeFromRight (64));
+        row.removeFromRight (6);
+        for (int s = 2; s >= 0; --s)
+        {
+            slotButtons[s].setBounds (row.removeFromRight (34));
+            row.removeFromRight (3);
+        }
+    }
     r.removeFromTop (8);
     statusArea = r.removeFromBottom (26);
     r.removeFromBottom (8);
 
-    sideArea = r.removeFromRight (250);
+    sideArea = r.removeFromRight (260);
     r.removeFromRight (10);
     {
         auto s = sideArea.reduced (10, 10);
-        auto meters = s.removeFromTop (juce::jmax (180, s.getHeight() * 38 / 100));
+        auto meters = s.removeFromTop (juce::jmax (170, s.getHeight() * 32 / 100));
         inputMeter.setBounds (meters.removeFromLeft (meters.getWidth() / 2).reduced (6, 0));
         outputMeter.setBounds (meters.reduced (6, 0));
-        s.removeFromTop (8);
-        const int knobH = juce::jlimit (78, 104, s.getHeight() / 4);
+        s.removeFromTop (4);
+        auto loud = s.removeFromTop (36);
+        loudnessReset.setBounds (loud.removeFromRight (52).reduced (0, 6));
+        lufsArea = loud.withTrimmedLeft (2);
+        s.removeFromTop (4);
+        const int knobH = juce::jlimit (74, 100, s.getHeight() / 4);
         auto row1 = s.removeFromTop (knobH);
         inputGain.setBounds (row1.removeFromLeft (row1.getWidth() / 2));
         outputGain.setBounds (row1);
@@ -398,8 +712,18 @@ void ZygoteEqEditor::resized()
         lpFreq.setBounds (lpCol);
     }
 
-    const int sliderH = juce::jlimit (150, 260, r.getHeight() * 36 / 100);
-    bands.setBounds (r.removeFromBottom (sliderH));
+    const int bottomH = juce::jlimit (190, 300, r.getHeight() * 40 / 100);
+    auto bottom = r.removeFromBottom (bottomH);
+    auto tabs = bottom.removeFromTop (26);
+    for (auto& b : pageButtons)
+    {
+        b.setBounds (tabs.removeFromLeft (96));
+        tabs.removeFromLeft (4);
+    }
+    bottom.removeFromTop (4);
+    bands.setBounds (bottom);
+    adaptivePanel.setBounds (bottom);
+    analysisPanel.setBounds (bottom);
     r.removeFromBottom (8);
     display.setBounds (r);
 }

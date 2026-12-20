@@ -43,7 +43,8 @@ namespace zygote::eq::dsp
     detections on which an explained partial sat; S_xnote = min(1, distinct F0 pitch classes / 3) while
     tonal frames make up at least 20 % of the track's detections, 1 when the material carries no
     confident F0 (adaptation: otherwise noise-borne resonances could never be confirmed). Confidence
-    C = product. Suggested cut = -min(P - 3 dB, 12 dB) at Q clamped to 2..30. The thresholds are design
+    C = product. Suggested cut = -min(P - 3 dB, 12 dB) at Q clamped to 2..30. One candidate per resonance:
+    a weaker candidate within half the bandwidth (at least 1/24 octave) of a stronger one is dropped. The thresholds are design
     proposals from the research notes, to be calibrated on labelled material. */
 class ResonanceDetector
 {

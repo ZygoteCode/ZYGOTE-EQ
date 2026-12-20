@@ -538,9 +538,24 @@ std::vector<ResonanceDetector::Candidate> ResonanceDetector::candidates (int max
         out.push_back (c);
     }
     std::sort (out.begin(), out.end(), [] (const Candidate& a, const Candidate& b) { return a.confidence > b.confidence; });
-    if ((int) out.size() > maxCount)
-        out.resize ((std::size_t) maxCount);
-    return out;
+    // One candidate per resonance: the fine structure of the long-term spectrum can leave several local
+    // maxima (tracks) on one resonance hill; a candidate within half the bandwidth (at least 1/24 octave)
+    // of a stronger one is the same resonance and is dropped.
+    std::vector<Candidate> kept;
+    for (const auto& c : out)
+    {
+        bool same = false;
+        for (const auto& k : kept)
+        {
+            const double reach = std::max (0.5 * k.frequency / k.q, k.frequency * (std::exp2 (1.0 / 24.0) - 1.0));
+            same = same || std::abs (c.frequency - k.frequency) <= reach;
+        }
+        if (! same)
+            kept.push_back (c);
+        if ((int) kept.size() >= maxCount)
+            break;
+    }
+    return kept;
 }
 
 } // namespace zygote::eq::dsp
