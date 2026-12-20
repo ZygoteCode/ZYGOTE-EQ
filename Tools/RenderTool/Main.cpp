@@ -57,8 +57,51 @@ std::vector<double> parseList (const std::string& s)
 }
 } // namespace
 
+/** Batch solve: each input line is "<layout> <mode> <fs> <g1,g2,...>"; each output line is a JSON
+    object with the solved filter gains and Q and the solver diagnostics (no audio rendering). */
+static int runBatch (const std::string& inPath, const std::string& outPath)
+{
+    std::ifstream in (inPath);
+    std::ofstream out (outPath);
+    if (! in || ! out)
+        return 1;
+    out.precision (17);
+    GraphicSolver solver;
+    std::string line;
+    int count = 0;
+    while (std::getline (in, line))
+    {
+        if (line.empty())
+            continue;
+        std::stringstream ss (line);
+        std::string layoutStr, modeStr, gainsStr;
+        double fs = 48000.0;
+        ss >> layoutStr >> modeStr >> fs >> gainsStr;
+        const auto layout = layoutStr == "10" ? LayoutId::Octave10 : (layoutStr == "15" ? LayoutId::TwoThirds15 : LayoutId::Third31);
+        const auto mode = modeStr == "classic" ? BandMode::Classic : (modeStr == "musical" ? BandMode::Musical : BandMode::Precision);
+        const auto gains = parseList (gainsStr);
+        std::array<double, kMaxBands> sliders {};
+        for (std::size_t b = 0; b < gains.size() && b < sliders.size(); ++b)
+            sliders[b] = gains[b];
+        const auto set = solver.solve (layout, mode, sliders.data(), 1.0, fs);
+        out << "{\"iterations\": " << set.iterations << ", \"maxCentreErrorDb\": " << set.maxCentreErrorDb
+            << ", \"clamped\": " << (set.clamped ? "true" : "false") << ", \"gainDb\": [";
+        for (int b = 0; b < set.numBands; ++b)
+            out << set.gainDb[(std::size_t) b] << (b + 1 < set.numBands ? ", " : "");
+        out << "], \"q\": [";
+        for (int b = 0; b < set.numBands; ++b)
+            out << set.q[(std::size_t) b] << (b + 1 < set.numBands ? ", " : "");
+        out << "]}\n";
+        ++count;
+    }
+    std::printf ("solved %d settings\n", count);
+    return out ? 0 : 1;
+}
+
 int main (int argc, char** argv)
 {
+    if (argc == 4 && std::string (argv[1]) == "--batch")
+        return runBatch (argv[2], argv[3]);
     if (argc < 2)
     {
         std::printf ("usage: zygote_eq_render <out-prefix> [--fs Hz] [--len n] [--layout 10|15|31] [--mode classic|precision|musical]\n"

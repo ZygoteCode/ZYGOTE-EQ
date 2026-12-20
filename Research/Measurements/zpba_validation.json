@@ -1,0 +1,591 @@
+{
+  "audioPath": [
+    {
+      "fs": 44100.0,
+      "layout": 31,
+      "mode": "classic",
+      "pass": "-",
+      "maxDeviationDb": 1.6426769722244217e-07
+    },
+    {
+      "fs": 44100.0,
+      "layout": 31,
+      "mode": "precision",
+      "pass": "-",
+      "maxDeviationDb": 2.2540200950160738e-07
+    },
+    {
+      "fs": 44100.0,
+      "layout": 31,
+      "mode": "precision",
+      "pass": "--hp 40,18",
+      "maxDeviationDb": 5.824398385811946e-07
+    },
+    {
+      "fs": 44100.0,
+      "layout": 31,
+      "mode": "precision",
+      "pass": "--lp 12000,24",
+      "maxDeviationDb": 7.446928386656282e-05
+    },
+    {
+      "fs": 44100.0,
+      "layout": 31,
+      "mode": "musical",
+      "pass": "-",
+      "maxDeviationDb": 1.4412308662059559e-06
+    },
+    {
+      "fs": 44100.0,
+      "layout": 15,
+      "mode": "classic",
+      "pass": "-",
+      "maxDeviationDb": 3.6141443349180236e-07
+    },
+    {
+      "fs": 44100.0,
+      "layout": 15,
+      "mode": "precision",
+      "pass": "-",
+      "maxDeviationDb": 2.4187889735571844e-07
+    },
+    {
+      "fs": 44100.0,
+      "layout": 15,
+      "mode": "precision",
+      "pass": "--hp 40,18",
+      "maxDeviationDb": 7.613458095079295e-07
+    },
+    {
+      "fs": 44100.0,
+      "layout": 15,
+      "mode": "precision",
+      "pass": "--lp 12000,24",
+      "maxDeviationDb": 0.00022111329987950512
+    },
+    {
+      "fs": 44100.0,
+      "layout": 15,
+      "mode": "musical",
+      "pass": "-",
+      "maxDeviationDb": 6.091127335849933e-07
+    },
+    {
+      "fs": 44100.0,
+      "layout": 10,
+      "mode": "classic",
+      "pass": "-",
+      "maxDeviationDb": 1.499061887955122e-07
+    },
+    {
+      "fs": 44100.0,
+      "layout": 10,
+      "mode": "precision",
+      "pass": "-",
+      "maxDeviationDb": 1.8603631524172215e-07
+    },
+    {
+      "fs": 44100.0,
+      "layout": 10,
+      "mode": "precision",
+      "pass": "--hp 40,18",
+      "maxDeviationDb": 4.0214977943264785e-06
+    },
+    {
+      "fs": 44100.0,
+      "layout": 10,
+      "mode": "precision",
+      "pass": "--lp 12000,24",
+      "maxDeviationDb": 0.0001568565857397175
+    },
+    {
+      "fs": 44100.0,
+      "layout": 10,
+      "mode": "musical",
+      "pass": "-",
+      "maxDeviationDb": 8.641055568858746e-07
+    },
+    {
+      "fs": 48000.0,
+      "layout": 31,
+      "mode": "classic",
+      "pass": "-",
+      "maxDeviationDb": 3.8090854048711265e-07
+    },
+    {
+      "fs": 48000.0,
+      "layout": 31,
+      "mode": "precision",
+      "pass": "-",
+      "maxDeviationDb": 2.880845064723303e-07
+    },
+    {
+      "fs": 48000.0,
+      "layout": 31,
+      "mode": "precision",
+      "pass": "--hp 40,18",
+      "maxDeviationDb": 2.7583450545876076e-07
+    },
+    {
+      "fs": 48000.0,
+      "layout": 31,
+      "mode": "precision",
+      "pass": "--lp 12000,24",
+      "maxDeviationDb": 7.693979489431513e-05
+    },
+    {
+      "fs": 48000.0,
+      "layout": 31,
+      "mode": "musical",
+      "pass": "-",
+      "maxDeviationDb": 4.784756244546884e-07
+    },
+    {
+      "fs": 48000.0,
+      "layout": 15,
+      "mode": "classic",
+      "pass": "-",
+      "maxDeviationDb": 2.7621894016505166e-07
+    },
+    {
+      "fs": 48000.0,
+      "layout": 15,
+      "mode": "precision",
+      "pass": "-",
+      "maxDeviationDb": 2.2063793592153047e-07
+    },
+    {
+      "fs": 48000.0,
+      "layout": 15,
+      "mode": "precision",
+      "pass": "--hp 40,18",
+      "maxDeviationDb": 6.5964169237986425e-06
+    },
+    {
+      "fs": 48000.0,
+      "layout": 15,
+      "mode": "precision",
+      "pass": "--lp 12000,24",
+      "maxDeviationDb": 0.00012414080450895426
+    },
+    {
+      "fs": 48000.0,
+      "layout": 15,
+      "mode": "musical",
+      "pass": "-",
+      "maxDeviationDb": 7.095361467257533e-07
+    },
+    {
+      "fs": 48000.0,
+      "layout": 10,
+      "mode": "classic",
+      "pass": "-",
+      "maxDeviationDb": 6.172654813951794e-07
+    },
+    {
+      "fs": 48000.0,
+      "layout": 10,
+      "mode": "precision",
+      "pass": "-",
+      "maxDeviationDb": 4.169287191047033e-07
+    },
+    {
+      "fs": 48000.0,
+      "layout": 10,
+      "mode": "precision",
+      "pass": "--hp 40,18",
+      "maxDeviationDb": 2.1627364432674767e-06
+    },
+    {
+      "fs": 48000.0,
+      "layout": 10,
+      "mode": "precision",
+      "pass": "--lp 12000,24",
+      "maxDeviationDb": 0.0003334708338158521
+    },
+    {
+      "fs": 48000.0,
+      "layout": 10,
+      "mode": "musical",
+      "pass": "-",
+      "maxDeviationDb": 2.046965885682539e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 31,
+      "mode": "classic",
+      "pass": "-",
+      "maxDeviationDb": 1.9043248489225562e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 31,
+      "mode": "precision",
+      "pass": "-",
+      "maxDeviationDb": 1.3524525199759552e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 31,
+      "mode": "precision",
+      "pass": "--hp 40,18",
+      "maxDeviationDb": 2.8130104112733534e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 31,
+      "mode": "precision",
+      "pass": "--lp 12000,24",
+      "maxDeviationDb": 2.668705614183864e-05
+    },
+    {
+      "fs": 96000.0,
+      "layout": 31,
+      "mode": "musical",
+      "pass": "-",
+      "maxDeviationDb": 4.0584020766232243e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 15,
+      "mode": "classic",
+      "pass": "-",
+      "maxDeviationDb": 7.329735733918596e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 15,
+      "mode": "precision",
+      "pass": "-",
+      "maxDeviationDb": 6.840859434475988e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 15,
+      "mode": "precision",
+      "pass": "--hp 40,18",
+      "maxDeviationDb": 2.9222572450748885e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 15,
+      "mode": "precision",
+      "pass": "--lp 12000,24",
+      "maxDeviationDb": 4.4530968565936746e-05
+    },
+    {
+      "fs": 96000.0,
+      "layout": 15,
+      "mode": "musical",
+      "pass": "-",
+      "maxDeviationDb": 2.710733095767637e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 10,
+      "mode": "classic",
+      "pass": "-",
+      "maxDeviationDb": 6.057693875405334e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 10,
+      "mode": "precision",
+      "pass": "-",
+      "maxDeviationDb": 6.654117044035956e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 10,
+      "mode": "precision",
+      "pass": "--hp 40,18",
+      "maxDeviationDb": 7.06452659038348e-07
+    },
+    {
+      "fs": 96000.0,
+      "layout": 10,
+      "mode": "precision",
+      "pass": "--lp 12000,24",
+      "maxDeviationDb": 5.3931466105439085e-05
+    },
+    {
+      "fs": 96000.0,
+      "layout": 10,
+      "mode": "musical",
+      "pass": "-",
+      "maxDeviationDb": 3.1582194548462894e-07
+    }
+  ],
+  "randomSettings": {
+    "31/44100/precision": {
+      "centreMax": 0.004420947470861414,
+      "centreP95": 0.003245860797359914,
+      "midMax": 1.4367077922187743,
+      "midP95": 1.2050140839417183,
+      "overshootMax": 0.7108670558517556,
+      "maxFilterGain": 26.155723397642028,
+      "clamped": 0,
+      "count": 300
+    },
+    "31/44100/classic": {
+      "centreMax": 6.494419592292626,
+      "centreP95": 6.060883575492019,
+      "midMax": 4.245415445036216,
+      "midP95": 3.4861306577708646,
+      "overshootMax": 6.132135332433421,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "31/44100/musical": {
+      "centreMax": 8.657992378022612,
+      "centreP95": 7.598912647630904,
+      "midMax": 6.661683996788584,
+      "midP95": 5.820772461001379,
+      "overshootMax": 8.032240843451742,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "31/48000/precision": {
+      "centreMax": 0.004561493423844126,
+      "centreP95": 0.0031219824797660512,
+      "midMax": 1.5482747383711732,
+      "midP95": 1.045193811067947,
+      "overshootMax": 0.7428695318818184,
+      "maxFilterGain": 25.803074739786684,
+      "clamped": 0,
+      "count": 300
+    },
+    "31/48000/classic": {
+      "centreMax": 6.975521292661807,
+      "centreP95": 6.000239379087314,
+      "midMax": 3.9466112475129402,
+      "midP95": 3.304234219650823,
+      "overshootMax": 5.781661196376708,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "31/48000/musical": {
+      "centreMax": 8.120295911128824,
+      "centreP95": 7.553173818708666,
+      "midMax": 6.849559258794411,
+      "midP95": 5.7807198705901595,
+      "overshootMax": 8.014481379853411,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "31/96000/precision": {
+      "centreMax": 0.004464295596013912,
+      "centreP95": 0.0026903176279331922,
+      "midMax": 1.2119482748011432,
+      "midP95": 0.9644059454862174,
+      "overshootMax": 0.6930006063302141,
+      "maxFilterGain": 25.20275488602795,
+      "clamped": 0,
+      "count": 300
+    },
+    "31/96000/classic": {
+      "centreMax": 6.6611568064966855,
+      "centreP95": 5.7331297436272095,
+      "midMax": 4.0685366209044815,
+      "midP95": 3.2233090929085115,
+      "overshootMax": 5.761628102803899,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "31/96000/musical": {
+      "centreMax": 8.3100772841854,
+      "centreP95": 7.349951373988644,
+      "midMax": 6.633525218220079,
+      "midP95": 5.738773099454427,
+      "overshootMax": 7.461859945644639,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "15/44100/precision": {
+      "centreMax": 0.004554511702457464,
+      "centreP95": 0.0026087328306005244,
+      "midMax": 1.2321875508335123,
+      "midP95": 0.9299023536609058,
+      "overshootMax": 0.8238426370160341,
+      "maxFilterGain": 26.15227822409689,
+      "clamped": 0,
+      "count": 300
+    },
+    "15/44100/classic": {
+      "centreMax": 6.116934696522907,
+      "centreP95": 5.313098846349711,
+      "midMax": 3.287188289929946,
+      "midP95": 2.8007991043280773,
+      "overshootMax": 5.094266592291854,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "15/44100/musical": {
+      "centreMax": 7.2608588779469265,
+      "centreP95": 6.735477722901074,
+      "midMax": 5.910153042923772,
+      "midP95": 5.02862466407582,
+      "overshootMax": 7.093364921204486,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "15/48000/precision": {
+      "centreMax": 0.004542297737819112,
+      "centreP95": 0.0026817698010222395,
+      "midMax": 1.243277685375555,
+      "midP95": 0.9147754548703187,
+      "overshootMax": 0.8580455056923566,
+      "maxFilterGain": 24.891753856348508,
+      "clamped": 0,
+      "count": 300
+    },
+    "15/48000/classic": {
+      "centreMax": 5.912013384160566,
+      "centreP95": 5.23567784212597,
+      "midMax": 3.1843852444675234,
+      "midP95": 2.5686009140902404,
+      "overshootMax": 5.702376784210843,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "15/48000/musical": {
+      "centreMax": 7.066251380093924,
+      "centreP95": 6.543785517189428,
+      "midMax": 5.9645676344160865,
+      "midP95": 5.001864426124742,
+      "overshootMax": 7.066251380093924,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "15/96000/precision": {
+      "centreMax": 0.0047763137909413445,
+      "centreP95": 0.0025453161128727872,
+      "midMax": 1.1750062124226552,
+      "midP95": 0.8975902549502309,
+      "overshootMax": 0.835326961626766,
+      "maxFilterGain": 25.687103850804174,
+      "clamped": 0,
+      "count": 300
+    },
+    "15/96000/classic": {
+      "centreMax": 6.048584423531292,
+      "centreP95": 5.28949927757676,
+      "midMax": 3.090126181632875,
+      "midP95": 2.63240506914808,
+      "overshootMax": 5.313208608658247,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "15/96000/musical": {
+      "centreMax": 7.110456047641507,
+      "centreP95": 6.693066060248525,
+      "midMax": 5.676452127196189,
+      "midP95": 4.7967267456407185,
+      "overshootMax": 6.752055109140491,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "10/44100/precision": {
+      "centreMax": 0.0046599835338305695,
+      "centreP95": 0.0026160595438736727,
+      "midMax": 1.1254150124872453,
+      "midP95": 0.9647118849347628,
+      "overshootMax": 0.9675082556781263,
+      "maxFilterGain": 26.270052287291016,
+      "clamped": 0,
+      "count": 300
+    },
+    "10/44100/classic": {
+      "centreMax": 5.937034442880575,
+      "centreP95": 4.929197216451558,
+      "midMax": 3.0364120587011865,
+      "midP95": 2.237552934321976,
+      "overshootMax": 4.976451655216811,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "10/44100/musical": {
+      "centreMax": 6.599063603376956,
+      "centreP95": 6.167359932132106,
+      "midMax": 5.151710394955469,
+      "midP95": 4.605775604970669,
+      "overshootMax": 6.120231704939195,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "10/48000/precision": {
+      "centreMax": 0.004437558277360587,
+      "centreP95": 0.0025626951429534193,
+      "midMax": 1.2955648449845079,
+      "midP95": 0.9600857348437737,
+      "overshootMax": 0.8878512853986251,
+      "maxFilterGain": 26.464100495643162,
+      "clamped": 0,
+      "count": 300
+    },
+    "10/48000/classic": {
+      "centreMax": 5.3892670263134965,
+      "centreP95": 4.823067713894467,
+      "midMax": 2.6265772924384096,
+      "midP95": 2.1965728847742243,
+      "overshootMax": 5.1851453266824095,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "10/48000/musical": {
+      "centreMax": 6.491297148894709,
+      "centreP95": 6.093607270608769,
+      "midMax": 5.01290069349489,
+      "midP95": 4.423724236166084,
+      "overshootMax": 6.167074173027208,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "10/96000/precision": {
+      "centreMax": 0.004949278655554501,
+      "centreP95": 0.0030048485251939383,
+      "midMax": 1.1394233056892107,
+      "midP95": 0.9577127423934005,
+      "overshootMax": 0.9097055800750731,
+      "maxFilterGain": 25.192350124447998,
+      "clamped": 0,
+      "count": 300
+    },
+    "10/96000/classic": {
+      "centreMax": 5.206963328366501,
+      "centreP95": 4.725361187274266,
+      "midMax": 2.492437599780557,
+      "midP95": 2.107204289965206,
+      "overshootMax": 4.888033146360282,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    },
+    "10/96000/musical": {
+      "centreMax": 6.118385402734817,
+      "centreP95": 5.780812048951859,
+      "midMax": 4.9873042433243615,
+      "midP95": 4.32743959328933,
+      "overshootMax": 5.8177961364398065,
+      "maxFilterGain": 12.0,
+      "clamped": 0,
+      "count": 300
+    }
+  }
+}

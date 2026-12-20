@@ -25,8 +25,9 @@ tilt, "smile", curve casuali lisce e ruvide.
    con Jacobiano esatto converge allo stesso errore (`zpba_convergence.py`), quindi il limite non è la convergenza.
    `zpba_where.py`: l'errore massimo sta a 15.8–19.9 kHz a 48 kHz e scende a 0.75 dB a 96 kHz → causa: il cramping
    della trasformata bilineare vicino a Nyquist.
-3. **Campana "matched"** (poli per mappatura z = exp(sT) dei poli analogici, numeratore scelto per avere il modulo
-   analogico esatto a DC, f0 e Nyquist; schema di M. Vicanek 2016) — `matched_bell.py`. Errore massimo rispetto al
+3. **Campana "matched"** (poli per mappatura z = exp(sT) dei poli analogici come in M. Vicanek 2016; numeratore scelto
+   per avere il modulo analogico esatto a DC, f0 e Nyquist — variante: la campana di Vicanek impone invece il massimo a
+   f0 e lascia libero il guadagno a Nyquist) — `matched_bell.py`. Errore massimo rispetto al
    prototipo analogico a 48 kHz: 1 kHz 0.002 dB (bilineare 0.018), 8 kHz 0.16 dB (1.20), 15.8 kHz Q 4.3 0.47 dB
    (4.74), 20 kHz Q 2.9 1.28 dB (8.31). Un caso falliva (taglio stretto a 20 kHz, 44.1 kHz: numeratore non
    realizzabile). Correzione: i tagli si ottengono invertendo il boost di pari ampiezza (H_cut = 1/H_boost, esatto
@@ -46,3 +47,33 @@ tilt, "smile", curve casuali lisce e ruvide.
 Decisioni: campane matched con tagli per inversione; modalità Precision = soluzione ai centri con Newton esatto e
 banda 1.4×; misura dell'overshoot come criterio "nessuna sorpresa" tra i centri. Il confronto con la letteratura
 (ACGE di Välimäki & Liski 2017, Abel & Berners 2004) va completato quando arrivano le note di ricerca.
+
+## 2026-12-20 — Core C++, plugin, GUI, validazione (M2–M5)
+
+- **Valutazione del modulo**: i primi test della campana matched davano scarti fino a 1.5·10⁻³ dB a 25 Hz. Causa: la
+  formula classica |H|² in cos w / cos 2w somma termini O(1) per ottenere valori ~10⁻¹² (cancellazione), non il filtro.
+  Passaggio alla forma "phi" (somme prima dei quadrati) e calcolo di 1 + a1 + a2 senza cancellazione nel progetto.
+- **SVF**: la ricerca sui filtri segnala che le forme dirette possono crescere sotto commutazione di coefficienti
+  stabili (una coppia ×5.2 per passo); il percorso audio usa SVF trapezoidali con una mappatura derivata da qualsiasi
+  biquad stabile (identica alla TDF-II entro 10⁻⁹ relativo, limitata sotto commutazione nei test).
+- **Solver C++** (Newton, Jacobiano esatto, passo smorzato): errore max ai centri ≤ 0.0047 dB e overshoot ≤ 0.82 dB
+  sulla batteria ±12 dB, 31/15/10 bande, 44.1/48/96 kHz; 69 µs per soluzione a 31 bande.
+- **Attribuzione corretta**: la campana di Vicanek impone il massimo a f0 (derivata nulla) e lascia libero il guadagno
+  a Nyquist; la nostra è una variante con vincolo a Nyquist. Misurato lo spostamento del massimo: fino a 214 cent a
+  44.1 kHz (Q 1, 20 kHz), 28 cent a 96 kHz, eccesso di picco ≤ 0.33 dB; documentato in FILTER_DESIGN §2.3.
+- **Ricerca completata** (4 note): confronto con la letteratura — ACGE 0.41/0.98 dB, SGE 0.81 dB su 10 000 casi,
+  parallelo 0.64–0.66 dB — misurati anche ai punti medi. Precedente commerciale brevettato: Rane Perfect-Q
+  (US 7,266,205), stato non verificato. Correzione: Abel & Berners 2004 è un articolo ICMC, non AES.
+- **Validazione indipendente** (`validate_cpp.py`): percorso audio = modello Python entro 0.00033 dB su 45
+  configurazioni; 300 impostazioni casuali ±12 dB per riga: Precision ai centri ≤ 0.005 dB, ai punti medi ≤ 1.55 dB,
+  overshoot ≤ 0.97 dB; Classic ai centri fino a 6.98 dB, Musical fino a 8.66 dB.
+- **Centri contro punti medi** (`zpba_midpoints.py`): pesare i punti medi riduce poco il loro errore (1.115 → 0.831 dB
+  con peso 1) e alza quello ai centri (0 → 0.584 dB). Scelta: esattezza allo slider, compromesso dichiarato.
+- **Plugin e GUI**: 70 parametri, stato versionato, undo/redo; GUI con il tema e il LookAndFeel di ZYGOTE COMP,
+  display della risposta calcolato dallo stesso EqDesign dell'audio, fader con selezione multipla, analizzatore interno,
+  barra di stato con rapporto di stabilità. Test d'undo: l'APVTS scrive i parametri nell'albero con un timer del
+  message thread; nel test si forza il flush con `copyState()`.
+- **Bug di test**: un test del crossfade elaborava 24000 campioni a blocchi di 256 scrivendo oltre la fine del buffer
+  (heap corruption); corretto il test.
+- **CPU** (Ryzen 5 3600, un core): 31 bande Precision stereo 1.45 % a 48 kHz, 3.05 % a 96 kHz; con automazione
+  continua 3.29 % / 5.48 %.

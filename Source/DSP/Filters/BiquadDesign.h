@@ -21,12 +21,15 @@ namespace design
         at the frequency ratio x = f / f0. Gain A^2 at x = 1, unity at DC and at infinity. */
     double analogPeakingMagnitudeSquared (double x, double q, double gainDb) noexcept;
 
-    /** "Matched" peaking filter (docs/FILTER_DESIGN.md section 2.3), after the matched
-        second-order design of M. Vicanek (2016):
-          - poles: impulse-invariant mapping z = exp(s T) of the analog poles (exact pole frequency and
-            damping, no frequency warping);
-          - numerator: chosen so that |H| equals the analog magnitude exactly at DC, at f0 and at
-            Nyquist (closed form);
+    /** "Matched" peaking filter (docs/FILTER_DESIGN.md section 2.3). A Nyquist-matched variant of
+        the matched second-order designs of M. Vicanek (2016):
+          - poles: impulse-invariant mapping z = exp(s T) of the analog poles, as in Vicanek (exact pole
+            frequency and damping, no frequency warping);
+          - numerator: closed form chosen so that |H| equals the analog magnitude exactly at DC, at f0
+            and at Nyquist (Vicanek's peaking design instead places the extremum at f0 and leaves the
+            Nyquist gain free); consequence, measured: near Nyquist the maximum can sit below f0 (up to
+            214 cents for Q 1 at 20 kHz / 44.1 kHz, 28 cents at 96 kHz) and exceed the nominal gain by
+            up to 0.33 dB, while the gain at f0 stays exact;
           - cuts are designed as the exact inverse of the boost of equal size (H_cut = 1 / H_boost, as
             in the analog prototype), which keeps the numerator realisable near Nyquist.
         Unlike the bilinear design it does not squeeze bells towards Nyquist (measured: 15.8 kHz,
