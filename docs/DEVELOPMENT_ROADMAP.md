@@ -8,10 +8,11 @@
 | M4 VST3 | parametri, automazione, stato, undo/redo, test d'host VST3 | completata |
 | M5 GUI | display della risposta, fader, analizzatore, preset browser, meter, barra di stato | completata (prima versione) |
 | — | **v0.1.0** | rilascio |
-| M6 Funzioni avanzate | Phase Engine (fase lineare, fase mista dopo verifica brevettuale), Adaptive Spectral EQ, Resonance Detection, Spectral Problem Finder, Spectral Audition, A/B/C con allineamento di loudness, Intelligent Gain Compensation, loudness BS.1770 | completata nella 0.2.0, tranne la fase mista (nella libreria, non offerta: brevetti) e il percorso del rilevatore sull'inviluppo dei parziali |
+| M6 Funzioni avanzate | Phase Engine (fase lineare, fase mista dopo verifica brevettuale), Adaptive Spectral EQ, Resonance Detection, Spectral Problem Finder, Spectral Audition, A/B/C con allineamento di loudness, Intelligent Gain Compensation, loudness BS.1770 | completata nella 0.2.0 (percorso del rilevatore sull'inviluppo dei parziali nella 0.3.0), tranne la fase mista (nella libreria, non offerta: brevetti) |
 | M7 Preset | libreria di ≥ 150 preset verificati attraverso il DSP | completata: 165 preset in 8 categorie (`PRESET_DESIGN.md` §4), test `[factory]` |
 | — | **v0.2.0** | rilascio |
-| M8 Validazione finale | THD/IMD, test d'ascolto, prove in DAW, pluginval (download da approvare), documentazione completa | da fare |
+| M8 Validazione finale | THD/IMD, test d'ascolto, prove in DAW, pluginval (download da approvare), documentazione completa | parte automatica completata nella 0.3.0 (THD+N, caos, blocchi, sample rate, host VST3, rilevatore su melodia pulita); test d'ascolto, prove in DAW e validatori da eseguire con l'utente (`LISTENING_TESTS.md`) |
+| — | **v0.3.0** | rilascio |
 
 Punti aperti trasversali: verifica di freedom-to-operate (non un parere legale; rivendicazioni e scadenze non lette)
 su US 7,266,205 (precedente commerciale della compensazione dell'interazione), US 11889280, US 12114137 e US 5572443

@@ -3,6 +3,27 @@
 All notable changes to ZYGOTE EQ are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-20
+
+Final validation, automated part (M8), and the missing resonance-detection path.
+
+### Added
+- Resonance detector: a second path on the envelope of the partials, for resonances that show only through the partials
+  of clean tonal material. Each harmonic's strongest peak is compared with a line through the other partials of its
+  frame; residuals accumulate in a 1/48-octave map with the pitch classes of the notes that put them there. A clean
+  sawtooth melody through a +9 dB, Q 8 resonance at 315 Hz now gives 308.7 Hz, Q 7.7, confidence 0.80. Melodies without a
+  resonance stay at 0.30. The analysis page marks these candidates "via partials".
+- Validation tests: THD+N of the signal path (-145 to -157 dB in minimum and linear phase, at 100 Hz / 1 kHz / 10 kHz and
+  0 / -20 / -60 dBFS; -109 dB for an adaptive band in its knee); a chaos run with every parameter at random, random block
+  sizes, phase and quality switches, NaN/Inf input and four sample rates (output finite and bounded, no allocation).
+- Protocol for listening tests (ABX with level matching, MUSHRA) and for tests in DAWs and plug-in validators
+  (`docs/LISTENING_TESTS.md`).
+
+### Known limitations
+- Listening tests, DAW tests and plug-in validators have not been run yet (protocol provided).
+- Detector and problem-finder thresholds are design proposals, not yet calibrated on labelled real recordings.
+- Mixed phase is implemented in the DSP library but not offered until its patent situation is checked.
+- Binaries are not code-signed.
 ## [0.2.0] - 2026-12-20
 
 The advanced features of the specification, integrated into the plugin.

@@ -10,7 +10,8 @@
 | Validazione indipendente | `Research/Python/zeq/validate_cpp.py` | percorso audio contro modello Python indipendente; accuratezza ZPBA su impostazioni casuali, metriche ai centri, ai punti medi e di overshoot |
 
 Eseguire tutto: `.\scripts\build.ps1` (build Release + ctest). Stato alla 0.1.0: 45 test superati; alla 0.2.0: 90 voci ctest superate (71 casi DSP con 2.0 milioni di asserzioni, 15 casi di integrazione plugin, 4 casi
-d'host VST3, compreso il test della latenza della fase lineare riportata tramite l'interfaccia VST3).
+d'host VST3, compreso il test della latenza della fase lineare riportata tramite l'interfaccia VST3); alla 0.3.0: 94 voci
+(con THD+N, caos e la prova del rilevatore sulla melodia pulita).
 
 ## 2. Criteri di accettazione della 0.1.0
 
@@ -30,11 +31,20 @@ d'host VST3, compreso il test della latenza della fase lineare riportata tramite
 - Prove sintetiche del rilevatore di risonanze del report di ricerca superate per le risonanze eccitate a banda larga
   (f̂ ±1 %, Q̂ ±20 %, C ≥ 0.8; nessuna indicazione forte su melodie, vibrato, silenzio, rumore; ±20 dB identici).
 
-## 4. Cosa non è ancora validato
+## 4. Validazione finale automatica (M8, 0.3.0)
 
-- Test d'ascolto (A/B in doppio cieco con allineamento di loudness) e valutazione da parte di tecnici di mix/mastering:
-  pianificati, non eseguiti.
-- Prove in DAW reali oltre all'host VST3 di JUCE (pluginval o il validatore Steinberg non sono stati eseguiti:
-  richiedono un download da approvare).
-- THD/IMD con segnali ad alto livello (l'equalizzatore è lineare a parametri fermi; le bande adattive no).
-- Soglie di rilevatore e problem finder su un corpus reale etichettato (AUC); percorso sull'inviluppo dei parziali.
+- **Distorsione**: THD+N tra −145 e −157 dB in fase minima e lineare a 100 Hz, 1 kHz e 10 kHz, a 0, −20 e −60 dBFS (pavimento
+  del float); banda adattiva nel ginocchio −109 dB (`MEASUREMENTS.md` §5).
+- **Caos**: ogni parametro a caso, blocchi casuali, cambi di fase e qualità, campioni non validi, quattro sample rate:
+  uscita finita e limitata, nessuna allocazione.
+- **Rilevatore di risonanze**: tutte le sette prove sintetiche del report coperte, compresa la melodia pulita attraverso
+  la risonanza (percorso sull'inviluppo dei parziali); la prova sul corpus reale resta da fare.
+- Indipendenza dai blocchi, sample rate 44.1–192 kHz, host VST3 con latenza della fase lineare: vedi §3.
+
+## 5. Cosa non è ancora validato
+
+- Test d'ascolto (ABX in doppio cieco con allineamento di loudness, preferenze MUSHRA) e valutazione da parte di tecnici
+  di mix/mastering: protocollo in `LISTENING_TESTS.md`, non eseguiti.
+- Prove in DAW reali oltre all'host VST3 di JUCE e validatori automatici (pluginval, validatore Steinberg: richiedono un
+  download da approvare): elenco delle prove in `LISTENING_TESTS.md` §3.
+- Soglie di rilevatore e problem finder su un corpus reale etichettato (AUC).

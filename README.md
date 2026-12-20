@@ -19,7 +19,7 @@ for the band filter gains (Newton iterations with an exact Jacobian on the real 
 response hits every slider. Measured on the same random settings, Precision mode stays within **0.005 dB** at every band
 centre, at 44.1, 48 and 96 kHz, for all three layouts.
 
-## Features (v0.2.0)
+## Features (v0.3.0)
 
 **Equalizer**
 
@@ -40,9 +40,10 @@ centre, at 44.1, 48 and 96 kHz, for all three layouts.
 - **Adaptive Spectral EQ**: four bands that act only while a measurable condition holds — the band's level relative to its
   spectral neighbourhood (independent of the input gain) or an absolute level — with threshold, range, cut or boost,
   attack, release and sensitivity; their live action is drawn on the response display.
-- **Resonance detection with confidence**: a deterministic detector separates fixed resonances from note partials
-  (harmonic model, masked long-term spectrum, five confidence sub-scores shown to the user); one click turns a resonance
-  into an adaptive band.
+- **Resonance detection with confidence**: a deterministic detector separates fixed resonances from note partials. It finds
+  them in broadband content (harmonic model, masked long-term spectrum, five confidence sub-scores shown to the user) and,
+  in clean tonal material, through the partials that pass through them more loudly than their neighbours, consistently
+  across notes; one click turns a resonance into an adaptive band.
 - **Spectral problem finder**: compares the input's long-term spectrum with the programme's own spectral trend (never with
   a "correct" curve) and explains each finding — mud, boxiness, harshness, sibilance, thin or dull balance, rumble —
   with its measured size and a starting move you can apply and undo.
@@ -78,7 +79,9 @@ centre, at 44.1, 48 and 96 kHz, for all three layouts.
 | CPU, 31 bands Precision, stereo (Ryzen 5 3600, one core, 48 / 96 kHz) | minimum phase 1.67 / 3.17 %; linear phase High 0.96 / 2.71 %; everything on 2.16 / 5.10 % |
 | One ZPBA solve, 31 bands / one linear-phase FIR design (High) | 72 µs / 2.3 ms (service thread) |
 | Latency | 0 samples (minimum phase); N/2 + 256 samples (linear phase) |
+| THD+N of the signal path (100 Hz / 1 kHz / 10 kHz, 0 / -20 / -60 dBFS, minimum and linear phase) | -145 to -157 dB: the noise floor of 32-bit float; an adaptive band in its knee -109 dB |
 | Resonance detector, pink noise through a +9 dB, Q 8 resonance at 315 Hz (10 s) | f within 0.12 %, Q within 18 %, confidence 0.86; melodies without a resonance stay below 0.52 |
+| Resonance detector, clean sawtooth melody through the same resonance, no noise | found through the partials: 308.7 Hz, Q 7.7, confidence 0.80 |
 | Factory presets (165), each solved at 44.1/48/96 kHz | stable sections; Precision centre error < 0.05 dB; peak ≤ 18 dB; pink-noise level change within ±6 dB unless the preset warns about it |
 
 Design trade-offs, stated openly: Precision mode is exact at the slider frequencies; between band centres the response is
@@ -89,7 +92,7 @@ comparison: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md), [docs/PHASE_BEHAVIOUR.
 
 ## Installation (Windows 10/11 x64)
 
-1. Download `ZYGOTE-EQ-v0.2.0-windows-x64-VST3.zip` from [Releases](https://github.com/ZygoteCode/ZYGOTE-EQ/releases).
+1. Download `ZYGOTE-EQ-v0.3.0-windows-x64-VST3.zip` from [Releases](https://github.com/ZygoteCode/ZYGOTE-EQ/releases).
 2. Copy the whole `ZYGOTE EQ.vst3` folder to `C:\Program Files\Common Files\VST3\` (administrator rights required).
 3. Rescan plug-ins in your host: **ZYGOTE EQ** by **ZygoteCode**, category Fx | EQ.
 
@@ -131,10 +134,10 @@ docs/              architecture, mathematics, filter design, phase, measurements
 
 ## Roadmap
 
-Next: final validation (THD/IMD, block-size and long-run stress tests in hosts, listening tests, a range of DAWs and
-plug-in validators), a second resonance-detection path on the envelope of note partials, calibration of the detector and
-problem-finder thresholds on labelled real recordings, and mixed phase once its patent situation is checked. See
-[docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
+The automated part of the final validation is done (distortion, chaos run, block sizes, sample rates, VST3 host). Still to do,
+with people and software the project has not run: listening tests, tests in a range of DAWs and plug-in validators (protocol
+in [docs/LISTENING_TESTS.md](docs/LISTENING_TESTS.md)), calibration of the detector and problem-finder thresholds on labelled
+real recordings, and mixed phase once its patent situation is checked. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Prior art and references
 

@@ -206,8 +206,8 @@ il confronto va letto come indicativo.
 - Validazione d'ascolto della funzione proportional-Q del modo Musical e della scelta "esatto ai centri".
 - Motore di stabilità esteso (analisi dei picchi tra bande, avvisi configurabili).
 - Fase mista: implementata nella libreria (`PHASE_BEHAVIOUR.md` §3), non offerta fino alla verifica brevettuale.
-- Rilevatore di risonanze: un secondo percorso sull'inviluppo dei parziali, per le risonanze visibili solo attraverso i
-  parziali di materiale tonale pulito (§9.4), e la calibrazione delle soglie su un corpus reale etichettato.
+- Rilevatore di risonanze e problem finder: calibrazione delle soglie su un corpus reale etichettato (AUC come in
+  van Waterschoot e Moonen); il percorso sull'inviluppo dei parziali è implementato dalla 0.3.0 (§9.4, punto 8).
 
 ## 9. Funzioni avanzate (M6, nel plugin dalla 0.2.0)
 
@@ -295,13 +295,27 @@ melodia si muovono con le note e sono spiegati da una serie armonica, una risona
 7. **Un candidato per risonanza**: la struttura fine dello spettro a lungo termine può lasciare più massimi locali (e
    tracce) sulla stessa collina; un candidato entro metà della larghezza di banda (almeno 1/24 d'ottava) di uno più forte è
    la stessa risonanza e viene scartato (su un segnale reale una risonanza dava quattro candidati a 2.47–2.54 kHz).
+8. **Secondo percorso, sull'inviluppo dei parziali** (0.3.0), per le risonanze che si vedono solo attraverso i parziali di
+   materiale tonale pulito, invisibili allo spettro residuo: in ogni trama tonale stabile, per ogni armonica di ogni F0
+   si prende il picco spiegato più forte (i lobi laterali della finestra, a 13–30 Hz dal parziale e decine di dB sotto,
+   entravano altrimenti come falsi parziali e davano candidati fasulli a 1.2–3 kHz su una melodia pulita); lo si confronta
+   con la retta ai minimi quadrati dei parziali della stessa trama entro un'ottava (esclusi quelli entro 1/6 d'ottava); lo
+   scarto (dB) si accumula in una mappa a 1/48 d'ottava con integratore di 20 s di trame tonali, insieme alla classe di
+   altezza della nota. Una risonanza fissa appare come eccesso coerente di note diverse alla stessa frequenza. Picchi della
+   mappa (lisciata su ±1/24 d'ottava) con scarto medio E ≥ 3 dB: S_prom = logistica((E − 3 dB)/1 dB), S_pers = min(1,
+   campioni/8) (circa 0.35 s di trame con un parziale nella banda), S_xnote = min(1, classi entro ±1/8 d'ottava/3),
+   S_stab = S_harm = 1; Q dalla larghezza a metà altezza, taglio suggerito −min(E, 12 dB). I due percorsi condividono la
+   regola di un candidato per risonanza; l'interfaccia indica i candidati trovati "via partials".
 
 Differenze dichiarate rispetto alla proposta di ricerca: la mediana su ±1/3 d'ottava è sostituita dal pavimento a
 fianchi (la mediana si alzava sulle gonne della risonanza e sottostimava P e Q); la stabilità è relativa alla banda
 invece che in cent assoluti (una risonanza larga ha un massimo che ondeggia entro la propria larghezza); il sesto
 sotto-punteggio (coerenza del decadimento con 27.3·B dB/s) non è implementato, perché richiede interruzioni
-dell'eccitazione; **una risonanza visibile solo attraverso i parziali di materiale tonale pulito**, senza contenuto a
-banda larga, **non viene rilevata** da questa versione (serve un secondo percorso sull'inviluppo dei parziali).
+dell'eccitazione. Il limite della 0.2.0 — una risonanza visibile solo attraverso i parziali di materiale tonale pulito non
+veniva rilevata — è coperto dalla 0.3.0 con il percorso del punto 8; la prova del report (melodia a dente di sega
+attraverso la risonanza, senza rumore) dà 308.7 Hz (−2.0 %), Q 7.7 e confidenza 0.80, mentre le melodie senza risonanza
+restano a 0.30. Con un'ottava di note la risonanza è campionata da pochi parziali: f̂ è meno precisa che con il percorso
+residuo (±1 % nella prova sul rumore rosa).
 
 ### 9.5 Spectral Problem Finder
 

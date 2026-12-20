@@ -137,3 +137,18 @@ banda 1.4×; misura dell'overshoot come criterio "nessuna sorpresa" tra i centri
   20 Hz, fuori dalle bande modellate.
 - **GUI**: riga di elaborazione, A/B/C, pagine ADAPTIVE e ANALYSIS, loudness, sovrapposizioni dal vivo sul display;
   verificata con lo strumento di snapshot (le combo troncate del pannello adattivo sono state spostate in una riga propria).
+
+## 2026-12-20 — Validazione finale automatica (M8, v0.3.0)
+
+- **Percorso sull'inviluppo dei parziali** del rilevatore di risonanze: la prova del report che mancava (melodia pulita
+  attraverso la risonanza) ora passa (308.7 Hz, Q 7.7, C = 0.80). Primo tentativo con falsi candidati a 1.2–3 kHz su una
+  melodia senza risonanza: i lobi laterali della finestra, entro la tolleranza armonica, entravano come parziali a −92 dB
+  e abbassavano la retta di riferimento; si usa solo il picco più forte per armonica. Soglie iniziali (20 campioni,
+  classi entro 1/12 d'ottava) troppo severe per una melodia di un'ottava, che campiona la risonanza con tre parziali:
+  portate a 8 campioni e 1/8 d'ottava (le gonne di una campana Q 8), dichiarate come proposte.
+- **THD+N**: −145…−157 dB in entrambe le fasi (pavimento del float); banda adattiva nel ginocchio −109 dB, molto meglio
+  della stima a priori (−65 dB) fatta sull'ondulazione del rivelatore.
+- **Caos**: il primo giro segnalava allocazioni a tutte le sample rate; erano le asserzioni di Catch2 dentro l'ambito
+  contato, non il DSP. Con `-s` e un'asserzione per campione il test produceva milioni di righe XML e restava fermo
+  sull'uscita: un'asserzione per blocco, fuori dall'ambito contato.
+- **Protocollo** delle prove d'ascolto e in DAW scritto (`LISTENING_TESTS.md`): restano da eseguire con l'utente.

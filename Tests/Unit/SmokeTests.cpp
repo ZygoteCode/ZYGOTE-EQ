@@ -6,5 +6,5 @@
 
 TEST_CASE ("DSP library reports its version", "[smoke]")
 {
-    CHECK (std::string (zygote::eq::dsp::dspVersion()) == "0.2.0");
+    CHECK (std::string (zygote::eq::dsp::dspVersion()) == "0.3.0");
 }

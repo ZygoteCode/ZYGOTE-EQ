@@ -95,7 +95,24 @@ Esempio di ritardo di gruppo in `PHASE_BEHAVIOUR.md` (massimo 7.69 ms a 22.6 Hz 
 L'equalizzatore è lineare e tempo-invariante a parametri fermi: non genera armoniche oltre l'arrotondamento numerico.
 Verifiche: passaggio bit-esatto a curva piatta e in bypass; silenzio in ingresso → silenzio esatto in uscita (nessun
 ciclo limite né rumore di denormali); nessuna uscita non finita con rumore bianco a fondo scala e impostazioni estreme a
-tutte le sample rate. Misure THD/IMD con segnali ad alto livello sono previste nel rapporto di validazione finale.
+tutte le sample rate.
+
+**THD+N** (test `[thd]`: seno, 3 s, ultimo secondo, residuo dopo aver tolto continua e fondamentale con finestra di un
+numero intero di periodi; curva vocale degli snapshot con passa-alto 35 Hz, 48 kHz, uscita float):
+
+| fase | 100 Hz (0 / −20 / −60 dBFS) | 1 kHz | 10 kHz |
+|---|---|---|---|
+| minima | −149.3 / −149.1 / −147.4 dB | −150.8 / −148.5 / −148.0 dB | −153.5 / −149.4 / −150.9 dB |
+| lineare (High) | −148.4 / −150.0 / −147.3 dB | −153.7 / −149.3 / −144.9 dB | −157.4 / −147.3 / −146.9 dB |
+
+Cioè il pavimento di rumore della rappresentazione float a 32 bit (2⁻²⁴ ≈ −144 dB): nessuna distorsione misurabile. Una
+banda adattiva è un processore dinamico e modula il guadagno per costruzione; con un tono fermo nella parte più ripida del
+suo ginocchio (1 kHz, assoluta, soglia −24 dBFS, range 9 dB, banda a −21 dBFS: guadagno −4.5 dB) THD+N vale −109.0 dB:
+l'ondulazione residua del rivelatore a 2f è trascurabile.
+
+**Caos** (test `[chaos]`): 6 s di audio a 44.1, 96, 48 e 192 kHz con ogni parametro cambiato a caso, blocchi casuali da
+1 a 2048 campioni, cambi di fase e di qualità, audition, campioni NaN e infiniti in ingresso: uscita sempre finita e
+limitata, nessuna allocazione nel processore.
 
 ## 6. Prestazioni
 
@@ -151,6 +168,7 @@ Test in `Tests/Unit` (modelli in `MATHEMATICAL_MODEL.md` §9, fase lineare in `P
 | Risonanze: melodia a dente di sega sulle 12 classi, 12 s | candidati | C massima 0.30 (nessun suggerimento) |
 | Risonanze: stessa melodia + rumore rosa, attraverso la risonanza | candidati | risonanza C = 0.65 (suggerimento), candidato successivo 0.046 |
 | Risonanze: melodia con vibrato ±50 cent; silenzio; rumore rosa senza risonanza | candidati | C massima 0.52; nessuno; nessuno ≥ 0.6 |
+| Risonanze (0.3.0): melodia pulita attraverso la risonanza, senza rumore (prova del report) | candidato via parziali | 308.7 Hz (−2.0 %), Q 7.7 (−4 %), C = 0.80; altri ≤ 0.29 |
 | Risonanze: ±20 dB di guadagno d'ingresso | candidati | identici |
 | Problem finder | rumore rosa; mud (+8 dB Q 1 a 250 Hz); rumble; thin; dull; −20 dB | nessun risultato sopra 0.5; mud a +5.6 dB; rumble, thin, dull trovati; identico |
 

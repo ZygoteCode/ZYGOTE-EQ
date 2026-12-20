@@ -1,4 +1,4 @@
-# Manuale d'uso — ZYGOTE EQ 0.2.0
+# Manuale d'uso — ZYGOTE EQ 0.3.0
 
 ZYGOTE EQ è un equalizzatore grafico a 10, 15 o 31 bande. I testi dell'interfaccia sono in inglese; qui sono riportati
 tra virgolette o in maiuscolo come appaiono.
@@ -102,8 +102,10 @@ livello misurato; il display disegna la curva della banda mentre agisce.
 
 - **ANALYSE RESONANCES** accende il rilevatore di risonanze: elenca frequenza, Q, prominenza, confidenza e taglio
   suggerito; passando col mouse si vedono i cinque sotto-punteggi. Un suggerimento appare dal 60 %, un'indicazione forte
-  dall'80 %. I parziali delle note non sono riportati come risonanze; servono alcuni secondi di materiale con contenuto a
-  banda larga (respiri, consonanti, transienti, stanza). ADAPT mette una banda adattiva sulla risonanza.
+  dall'80 %. I parziali delle note non sono riportati come risonanze. Una risonanza si trova in due modi: nel contenuto a
+  banda larga (respiri, consonanti, transienti, stanza) oppure, su materiale tonale pulito, perché le note che passano
+  nella sua regione escono più forti dei loro parziali vicini (indicato con "via partials"); servono alcuni secondi di
+  materiale. ADAPT mette una banda adattiva sulla risonanza.
 - **FIND PROBLEMS** confronta lo spettro a lungo termine con la tendenza del programma stesso ed elenca le regioni che se ne
   scostano (dopo 3 s): titolo, intervallo, scarto misurato e confidenza; il tooltip spiega cosa si sente di solito e cosa
   provare. APPLY applica una mossa di partenza sui fader (metà dello scarto, al massimo 4 dB; per il rumble un passa-alto
@@ -122,9 +124,8 @@ Mostra il comportamento reale della curva corrente: scarto dagli slider ai centr
 risposta, avvisi (boost oltre +15 dB, target più fine della risoluzione). A destra modo di fase, latenza in campioni e
 millisecondi e sample rate.
 
-## 15. Limiti della versione 0.2.0
+## 15. Limiti della versione 0.3.0
 
-La fase mista non è offerta (verifica brevettuale in sospeso). Il rilevatore di risonanze non vede una risonanza che si
-manifesta solo attraverso i parziali di materiale tonale pulito; le soglie di rilevatore e problem finder sono proposte di
+La fase mista non è offerta (verifica brevettuale in sospeso). Le soglie di rilevatore e problem finder sono proposte di
 progetto non ancora calibrate su materiale reale etichettato. Non sono stati fatti test d'ascolto formali né prove in una
 serie di DAW. Vedere `DEVELOPMENT_ROADMAP.md`.
