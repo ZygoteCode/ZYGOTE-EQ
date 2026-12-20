@@ -200,6 +200,94 @@ il confronto va letto come indicativo.
 
 ## 8. Punti aperti
 
-- Verifica dello stato del brevetto US 7,266,205 prima di qualsiasi rivendicazione commerciale.
+- Verifica di freedom-to-operate (non svolta: rivendicazioni e scadenze non lette) su US 7,266,205 (Rane Perfect-Q) e, per
+  le funzioni future, US 11889280, US 12114137 e US 5572443 (miscela o passaggio tra fase minima e lineare) e
+  US 6,625,629 (partizionamento della convoluzione), elencati nel report di ricerca (RESEARCH.md).
 - Validazione d'ascolto della funzione proportional-Q del modo Musical e della scelta "esatto ai centri".
 - Motore di stabilità esteso (analisi dei picchi tra bande, avvisi configurabili) e fase lineare/mista (M6).
+
+## 9. Componenti delle funzioni avanzate (M6)
+
+I modelli che seguono sono implementati e testati in `Source/DSP` (opzione CMake `-DZYGOTE_EQ_M6=ON`) ma **non sono
+ancora collegati al plugin**: nessun parametro o controllo della GUI li usa in v0.1.0. Le scelte vengono dal report di
+ricerca (`RESEARCH.md`); le soglie marcate come proposte vanno calibrate su materiale reale.
+
+### 9.1 Banda adattiva (Adaptive Spectral EQ)
+
+Una banda agisce solo finché vale una condizione misurabile: il livello nella sua banda supera (taglio) o scende sotto
+(boost) una soglia, in dBFS (assoluta) o rispetto all'intorno spettrale (relativa).
+
+- Rivelatore: L = 10 log10 della media quadratica di BP_{f,Q}(x), con inviluppo di potenza a un polo su 8·Q/f secondi
+  (circa otto cicli della larghezza di banda, limitato a 5–500 ms: il rumore filtrato in banda fluttua come
+  1/√(B·T)). In modo relativo L_rel = L − media di potenza delle due bande di fianco a f·2^(±1/2) con lo stesso Q:
+  bande a Q costante lasciano passare la stessa potenza di rumore rosa, quindi 0 dB significa "nessun eccesso" e la
+  soglia non dipende dal guadagno d'ingresso.
+- Guadagno: taglio g = −range·clamp((L − T)/W, 0, 1), boost g = +range·clamp((T − L)/W, 0, 1), con ginocchio
+  W = 6 dB / sensitivity; balistica in dB, attacco τ ≥ max(utente, Q/(π f)), rilascio ≥ 4 volte l'attacco.
+- Audio in forma parallela: y = x + (10^(g/20) − 1)·BP_{f,Q}(x). I coefficienti del passa-banda non cambiano mai
+  mentre la banda lavora; si muove solo il guadagno in avanti, quindi la struttura è stabile per costruzione qualunque
+  sia la modulazione (proposta della nota di ricerca sulle bande adattive).
+
+### 9.2 Compensazione del guadagno
+
+Prevede la variazione di livello della curva corrente su uno spettro e restituisce il guadagno opposto, così che A/B e
+bypass non siano falsati dal volume:
+
+    ΔL = 10·log10( Σ_b w_b |H_b|² / Σ_b w_b ),   compensazione = −ΔL
+
+sulle 31 bande a terzi d'ottava 20 Hz–20 kHz, con |H_b|² mediato su 8 punti per banda dalla risposta esatta
+dell'EqDesign. Pesi: modo **Curve** w_b = W_b·S_b con S_b potenza di banda di uno spettro di riferimento a densità
+f^−1.5 (circa −4.5 dB/ottava) con passa-alto del secondo ordine a 60 Hz; modo **Program** w_b = W_b·P_b con P_b potenza
+a lungo termine dell'*ingresso* in banda b (banco di filtri a terzi d'ottava, media su 5 s, congelata sotto −70 dBFS,
+bande calibrate su rumore rosa): misura il programma reale ma solo dal lato ingresso, quindi senza anello di
+retroazione. W_b è la risposta di potenza del K-weighting al centro di banda (orientamento alla loudness) oppure 1
+(RMS). Il risultato dipende solo dal progetto, dalle impostazioni e dalla storia dell'ingresso.
+
+### 9.3 Loudness ITU-R BS.1770-5
+
+K-weighting a due stadi calcolato a ogni frequenza di campionamento dal prototipo analogico usato da libebur128
+(shelf f0 = 1681.974 Hz, G = 3.9998 dB, Q = 0.70718; passa-alto RLB f0 = 38.135 Hz, Q = 0.50033), che riproduce i
+coefficienti a 48 kHz stampati nella norma. Blocco: L = −0.691 + 10·log10(Σ_i G_i z_i), G = 1 per sinistro e destro.
+Sotto-blocchi da 100 ms alimentano momentary (400 ms), short-term (3 s) e integrated (blocchi da 400 ms ogni 100 ms,
+gate assoluto −70 LUFS, gate relativo −10 LU, esatto tramite un istogramma a 0.01 LU delle energie dei blocchi).
+
+### 9.4 Rilevatore di risonanze
+
+Gira fuori dal thread audio sul flusso dell'analizzatore e produce candidati con una confidenza i cui sotto-punteggi
+sono tutti mostrabili all'utente. Principio: **un picco spettrale non è di per sé un problema**; i parziali di una
+melodia si muovono con le note e sono spiegati da una serie armonica, una risonanza resta ferma.
+
+1. **Fronte**: finestra Blackman-Harris a 4 termini (−92 dB), N ≈ fs/5.9 Hz (8192 a 44.1/48 kHz), zero-padding 2×,
+   hop N/4.
+2. **Modello armonico per trama**: i picchi dello spettro istantaneo (≥ 6 dB sopra la mediana su ±1/2 ottava dei
+   livelli a 1/24 d'ottava) alimentano un setaccio armonico polifonico greedy: fino a 3 F0 in 40–1000 Hz, ciascuna
+   votata da almeno 4 picchi ≥ 12 dB sopra il pavimento entro min(30 cent, F0/8) dalle sue armoniche (m ≤ 64); a ogni
+   giro si considerano i 32 picchi più forti *non ancora spiegati*, così la nota più debole di una transizione o di
+   un bicordo non resta esclusa; F0 raffinata ai minimi quadrati, F0 = Σ m·f / Σ m².
+3. **Spettro residuo a lungo termine**: i lobi principali dei parziali spiegati vengono mascherati e una media di
+   potenza (τ = 1.5 s) si aggiorna solo fuori dalla maschera e solo nelle **trame stabili** (stesso insieme di F0,
+   entro 70 cent, delle due trame vicine, oppure nessuna F0 in tutte e tre; l'analisi lavora con una trama di
+   ritardo). Tiene ciò che il modello armonico non spiega — colorazione del rumore e risonanze fisse eccitate da
+   contenuto a banda larga — e lascia fuori i parziali e gli schizzi delle transizioni tra note.
+4. **Candidati**: massimi locali del residuo ≥ 6 dB sopra il suo pavimento (mediane dei due fianchi a 1/4–1/2 ottava,
+   loro media ma al massimo 3 dB sotto il fianco più alto: le gonne della risonanza restano fuori dal suo pavimento, una
+   pendenza viene interpolata, un precipizio spettrale come il bordo di un passa-basso non diventa un picco) e non più
+   di 60 dB sotto il massimo dello spettro non mascherato. Frequenza con interpolazione quadratica in dB; larghezza B a
+   metà dell'altezza del picco sul pavimento (in dB), cioè la banda ai punti di guadagno medio che definisce il Q delle
+   campane, con la larghezza della finestra alla stessa profondità tolta in quadratura; Q = f/B.
+5. **Evidenza e tracking**: un candidato conta in una trama solo se è *acceso* (lo spettro istantaneo attorno a lui è
+   entro 10 dB dal suo livello a lungo termine). Tracce entro 25 cent; conferma dopo 3 rilevazioni consecutive,
+   spegnimento dopo 5 mancanze a attività recente esaurita.
+6. **Confidenza** C = S_prom · S_pers · S_stab · S_harm · S_xnote, con S_prom = logistica((P − 4.5 dB)/1.5 dB),
+   S_pers = quota delle trame attive degli ultimi 10 s in cui la traccia era accesa, S_stab = exp(−(σ_Hz/(B/4))²)
+   (stabilità relativa alla larghezza della risonanza stessa), S_harm = 1 − quota delle rilevazioni su cui sedeva un
+   parziale spiegato, S_xnote = min(1, classi di F0 distinte/3) quando le trame tonali sono almeno il 20% della vita
+   della traccia, 1 altrimenti. Suggerimento a C ≥ 0.6, indicazione forte a C ≥ 0.8; taglio suggerito
+   −min(P − 3 dB, 12 dB) con Q limitato a 2–30.
+
+Differenze dichiarate rispetto alla proposta di ricerca: la mediana su ±1/3 d'ottava è sostituita dal pavimento a
+fianchi (la mediana si alzava sulle gonne della risonanza e sottostimava P e Q); la stabilità è relativa alla banda
+invece che in cent assoluti (una risonanza larga ha un massimo che ondeggia entro la propria larghezza); il sesto
+sotto-punteggio (coerenza del decadimento con 27.3·B dB/s) non è implementato, perché richiede interruzioni
+dell'eccitazione; **una risonanza visibile solo attraverso i parziali di materiale tonale pulito**, senza contenuto a
+banda larga, **non viene rilevata** da questa versione (serve un secondo percorso sull'inviluppo dei parziali).

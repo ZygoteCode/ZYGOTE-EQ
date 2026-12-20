@@ -28,6 +28,7 @@ endif()
 option(ZYGOTE_EQ_BUILD_PLUGIN "Build the JUCE VST3/Standalone plugin" ON)
 option(ZYGOTE_EQ_BUILD_TESTS  "Build the automated tests" ON)
 option(ZYGOTE_EQ_BUILD_TOOLS  "Build the offline command-line tools" ON)
+option(ZYGOTE_EQ_M6          "Build the M6 components under development" OFF)
 option(ZYGOTE_EQ_COPY_PLUGIN  "Copy the VST3 into the system VST3 folder after building (needs admin rights)" OFF)
 
 set(ZYGOTE_JUCE_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/External/JUCE"   CACHE PATH "JUCE source directory")

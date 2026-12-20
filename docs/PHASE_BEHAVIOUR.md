@@ -49,8 +49,9 @@ Cifre di riferimento dalle note (da verificare nell'implementazione):
   pre-ringing da 20.4 a 5.9 ms al costo di 11.5 ms di dispersione del ritardo di gruppo; mescolare direttamente due
   risposte impulsive crea invece notch fino a −84.6 dB;
 - latenze di riferimento: un prodotto commerciale documenta 3,072–66,560 campioni a 44.1 kHz per la fase lineare;
-- **attenzione:** le note segnalano brevetti statunitensi recenti sulla miscelazione di risposte a fase minima e
-  lineare: prima di rilasciare la fase mista va fatta una verifica di freedom-to-operate.
+- **attenzione:** il report di ricerca elenca brevetti statunitensi da far esaminare (rivendicazioni e scadenze non lette)
+  sulla miscela o sul passaggio tra fase minima e lineare (US 11889280, US 12114137, US 5572443) e sul partizionamento
+  della convoluzione (US 6,625,629): prima di rilasciare queste modalità va fatta una verifica di freedom-to-operate.
 
 Nessuna modalità è "migliore" in assoluto: la scelta dipende dal materiale e dal contesto, e i compromessi verranno
 pubblicati con misure (ritardo di gruppo, energia di pre-ringing, latenza, CPU).

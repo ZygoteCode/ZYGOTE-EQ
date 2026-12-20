@@ -6,6 +6,7 @@
     .\scripts\build.ps1                      # Release build + tests
     .\scripts\build.ps1 -Config Debug
     .\scripts\build.ps1 -Target zygote_eq_tests -NoTests
+    .\scripts\build.ps1 -M6                  # DSP library + tests with the next-milestone components (build\m6)
 #>
 param(
     [ValidateSet('Debug', 'Release', 'RelWithDebInfo')]
@@ -13,7 +14,8 @@ param(
     [string] $Target = '',
     [switch] $Clean,
     [switch] $NoTests,
-    [switch] $Fresh
+    [switch] $Fresh,
+    [switch] $M6
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -39,11 +41,12 @@ if (-not $env:VCToolsInstallDir) {
 }
 $env:PATH = "$ninjaDir;$cmakeDir;$env:PATH"
 
-$build = Join-Path $root ("build\" + $Config.ToLower())
+$build = Join-Path $root ("build\" + $(if ($M6) { 'm6' } else { $Config.ToLower() }))
 if ($Clean -and (Test-Path $build)) { Remove-Item -Recurse -Force $build }
 
 $configureArgs = @('-S', $root, '-B', $build, '-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$Config")
 if ($Fresh) { $configureArgs += '--fresh' }
+if ($M6) { $configureArgs += @('-DZYGOTE_EQ_M6=ON', '-DZYGOTE_EQ_BUILD_PLUGIN=OFF', '-DZYGOTE_EQ_BUILD_TOOLS=OFF') }
 & $cmake @configureArgs
 if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
 

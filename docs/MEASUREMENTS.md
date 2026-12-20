@@ -111,10 +111,41 @@ tutte le sample rate. Misure THD/IMD con segnali ad alto livello sono previste n
 
 Una soluzione ZPBA a 31 bande richiede 69 µs.
 
-## 7. Come riprodurre
+## 7. Preset di fabbrica
+
+Il test `[factory]` carica ognuno dei 165 preset nel processore e ne risolve il progetto a 44.1, 48 e 96 kHz:
+tutte le sezioni stabili; in Precision nessuna soluzione al limite ed errore ai centri < 0.05 dB; picco della risposta
+≤ 18 dB tra 20 Hz e 20 kHz; variazione di livello su spettro rosa entro ±6 dB, salvo i preset che lo dichiarano nelle
+avvertenze (uno solo la supera: Narrow Band, −8.4 dB). Risultato: 24 644 asserzioni superate (dettagli in
+`PRESET_DESIGN.md`).
+
+## 8. Componenti M6 (non ancora nel plugin)
+
+Test in `Tests/Unit`, build con `-DZYGOTE_EQ_M6=ON` (modelli in `MATHEMATICAL_MODEL.md` §9):
+
+| componente | verifica | risultato |
+|---|---|---|
+| K-weighting BS.1770 | coefficienti a 48 kHz contro la norma | scarto < 10⁻¹² |
+| Loudness | casi EBU Tech 3341 1, 2, 3, 4, 5, 9 e 12 | entro ±0.1 LU |
+| Convoluzione partizionata | contro la convoluzione diretta | scarto < 10⁻¹⁰, nessuna allocazione in `process()` |
+| FIR fase lineare | simmetria e modulo sulla griglia FFT | simmetrica, modulo esatto |
+| FIR fase mista | modulo conservato per ogni α; α = 1 contro l'IIR a fase minima | energia d'errore relativa < 10⁻⁴ |
+| Banda adattiva (relativa, taglio) | rumore rosa / rosa con risonanza | 0 dB / −4.11 dB; indipendente dal livello d'ingresso; limitata sotto modulazione; passaggio esatto se disattivata |
+| Compensazione del guadagno | modo Program sul programma, modo Curve sul suo spettro di riferimento | errore 0.040 dB / 0.011 dB |
+| Risonanze: rumore rosa con risonanza +9 dB, Q 8, 315 Hz (10 s) | f̂, Q̂, C | 315.4 Hz (+0.12 %), Q̂ 9.45 (+18 %), C = 0.86 |
+| Risonanze: melodia a dente di sega sulle 12 classi, 12 s | candidati | C massima 0.30 (nessun suggerimento) |
+| Risonanze: stessa melodia + rumore rosa, attraverso la risonanza | candidati | risonanza C = 0.65 (suggerimento), candidato successivo 0.046 |
+| Risonanze: melodia con vibrato ±50 cent; silenzio; rumore rosa senza risonanza | candidati | C massima 0.52; nessuno; nessuno ≥ 0.6 |
+| Risonanze: ±20 dB di guadagno d'ingresso | candidati | identici |
+
+I segnali delle prove sulle risonanze sono sintetici; le soglie vanno fissate su un corpus reale etichettato (modi di
+stanza, ring di rullante, formanti nasali), come previsto dal report di ricerca.
+
+## 9. Come riprodurre
 
 ```powershell
 .\scripts\build.ps1
+.\scripts\build.ps1 -M6        # componenti M6 e loro test (build\m6)
 .\.venv\Scripts\python.exe -I Research\Python\zeq\validate_cpp.py --random 300
 .\.venv\Scripts\python.exe -I Research\Python\zeq\zpba_midpoints.py
 .\.venv\Scripts\python.exe -I Research\Python\zeq\matched_bell.py
