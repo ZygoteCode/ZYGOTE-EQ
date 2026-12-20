@@ -77,3 +77,35 @@ banda 1.4×; misura dell'overshoot come criterio "nessuna sorpresa" tra i centri
   (heap corruption); corretto il test.
 - **CPU** (Ryzen 5 3600, un core): 31 bande Precision stereo 1.45 % a 48 kHz, 3.05 % a 96 kHz; con automazione
   continua 3.29 % / 5.48 %.
+
+## 2026-12-20 — Preset (M7), componenti M6, v0.1.0
+
+- **Preset**: 165 in 8 categorie, scritti come curve fisiche (`factory_presets.py`); nessuno ha fallito i controlli C++.
+  Nei modi Musical e Classic le descrizioni riportano la risposta sommata misurata (le bande vicine si sommano fino a
+  1.2–2.5×); guadagno d'uscita solo dove il contenuto cambia davvero. Framework: zeri interi e `-0.0` nei JSON
+  normalizzati; il test `[factory]` ora richiede almeno 150 preset (prima accettava qualunque numero).
+- **Loudness BS.1770-5**: K-weighting dal prototipo analogico di libebur128 (scarto < 10⁻¹² dai coefficienti della
+  norma a 48 kHz); casi EBU Tech 3341 1–5, 9 e 12 entro ±0.1 LU.
+- **Fase**: convoluzione partizionata uniforme (uguale alla diretta entro 10⁻¹⁰); FIR lineare e misto dal cepstro
+  reale (α = 1 coincide con l'IIR a fase minima, energia d'errore relativa < 10⁻⁴).
+- **Banda adattiva**: con un inviluppo di 5 ms il rumore rosa faceva scattare −1.7 dB (il rumore in banda stretta
+  fluttua come 1/√(B·T)); con la media su 8·Q/f il rosa dà 0 dB e una risonanza −4.11 dB.
+- **Compensazione del guadagno**: il banco bilineare a terzi d'ottava legge poco vicino a Nyquist (0.61 dB d'errore in
+  modo Program); calibrazione per banda su rumore rosa → 0.040 dB.
+- **Rilevatore di risonanze**, iterazioni guidate da un dump diagnostico (test nascosto `[.diag]`):
+  1. picchi istantanei con tracking: le fluttuazioni del rumore frammentano le tracce entro 25 cent, nessun
+     rilevamento nel rumore rosa → spettro a lungo termine;
+  2. la media semplice accumula i parziali della melodia (decadono di 2.9 dB/s, la melodia torna ogni 6 s) e li fa
+     sembrare risonanze → maschera dei parziali spiegati, media aggiornata solo fuori maschera;
+  3. falsi a 133/212/273 Hz: il setaccio guardava solo i 32 picchi più forti e la nota nuova di una transizione
+     restava esclusa; corretto, ma le trame di transizione (parziali troncati) sporcavano ancora la media → evidenza
+     solo da trame stabili, con una trama di ritardo;
+  4. Q sovrastimato (11.5 contro 8): la larghezza a −3 dB non è la banda ai punti di guadagno medio che definisce il Q
+     delle campane e la mediana su ±1/3 d'ottava saliva sulle gonne → larghezza a metà altezza e pavimento ai fianchi;
+  5. falsi appena sotto il taglio a 10 kHz della melodia di prova (il fianco alto vuoto abbassava il pavimento) →
+     media dei fianchi ma al massimo 3 dB sotto il più alto;
+  6. stabilità relativa alla banda (il massimo di una risonanza larga ondeggia entro la sua larghezza).
+  Esito sulle prove sintetiche del report: rumore rosa f̂ +0.12 %, Q̂ +18 %, C = 0.86; melodie senza risonanza
+  C ≤ 0.52; melodia più rumore attraverso la risonanza 0.65 contro 0.046 del candidato successivo. Limite aperto: una
+  risonanza visibile solo attraverso i parziali di materiale tonale pulito non viene rilevata.
+- **v0.1.0**: build Release e 47 test superati (DSP, integrazione, 165 preset, host VST3); 53 test nella build M6.
