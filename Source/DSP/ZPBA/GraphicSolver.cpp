@@ -84,7 +84,14 @@ namespace
 
 void GraphicSolver::solvePrecision (const BandLayout& layout, const double* sliders, double fs, BandFilterSet& out) noexcept
 {
-    const int n = layout.numBands;
+    // Bands whose centre lies above 0.46 fs cannot be realised (only possible below the supported
+    // 44.1 kHz, where the 20 kHz band sits at 0.452 fs): they are left out of the system and kept flat.
+    int n = 0;
+    while (n < layout.numBands && layout.centreHz[(std::size_t) n] < 0.46 * fs)
+        ++n;
+    for (int b = n; b < layout.numBands; ++b)
+        out.gainDb[(std::size_t) b] = 0.0;
+
     std::array<double, kMaxBands> target {};
     bool allZero = true;
     for (int i = 0; i < n; ++i)

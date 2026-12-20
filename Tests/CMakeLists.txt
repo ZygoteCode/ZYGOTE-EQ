@@ -13,11 +13,15 @@ add_executable(zygote_eq_tests
     Unit/ZpbaTests.cpp
     Unit/SvfTests.cpp
     Unit/ProcessorTests.cpp
+    Unit/RobustnessTests.cpp
 )
 target_include_directories(zygote_eq_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(zygote_eq_tests PRIVATE zygote_eq_dsp Catch2::Catch2WithMain)
 zygote_apply_compiler_options(zygote_eq_tests)
 set_target_properties(zygote_eq_tests PROPERTIES FOLDER "ZYGOTE EQ/Tests")
+if (ZYGOTE_EQ_M6)
+    target_sources(zygote_eq_tests PRIVATE Unit/LoudnessTests.cpp Unit/PhaseEngineTests.cpp Unit/FirDesignerTests.cpp Unit/AdaptiveTests.cpp Unit/GainCompensationTests.cpp Unit/ResonanceTests.cpp)
+endif()
 catch_discover_tests(zygote_eq_tests DISCOVERY_MODE PRE_TEST)
 
 # ------------------------------------------------------------------------------
