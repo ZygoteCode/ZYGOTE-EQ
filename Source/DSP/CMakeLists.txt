@@ -1,0 +1,14 @@
+# zygote_eq_dsp: every piece of signal processing lives here, independent of JUCE and of any GUI.
+# The plugin, the offline renderer and the tests all link this one library.
+
+add_library(zygote_eq_dsp STATIC
+    Core/DspInfo.cpp
+    Core/Fft.cpp
+    Filters/BiquadDesign.cpp
+    ZPBA/BandLayout.cpp
+)
+
+target_include_directories(zygote_eq_dsp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_compile_features(zygote_eq_dsp PUBLIC cxx_std_20)
+zygote_apply_compiler_options(zygote_eq_dsp)
+set_target_properties(zygote_eq_dsp PROPERTIES FOLDER "ZYGOTE EQ")

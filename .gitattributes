@@ -1,0 +1,7 @@
+# Normalise line endings in the repository; check out with the platform's native endings.
+* text=auto
+
+*.png binary
+*.wav binary
+*.zip binary
+*.npy binary
