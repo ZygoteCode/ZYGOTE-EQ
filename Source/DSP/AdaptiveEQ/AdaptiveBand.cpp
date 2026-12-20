@@ -58,8 +58,11 @@ void AdaptiveBand::design() noexcept
     aEnv = onePoleCoefficient (std::clamp (8.0 * settings.q / settings.frequency, 0.005, 0.5), fs);
     // Detector: magnitude-matched band-passes (band shape kept up to Nyquist, phase irrelevant for a level).
     detBand.setCoefficients (design::bandPassMatched (settings.frequency, settings.q, fs));
-    detLow.setCoefficients (design::bandPassMatched (settings.frequency * std::sqrt (0.5), settings.q, fs));
-    detHigh.setCoefficients (design::bandPassMatched (std::min (settings.frequency * std::sqrt (2.0), 0.45 * fs), settings.q, fs));
+    // Flanks spaced by at least the band's own -3 dB bandwidth (2 asinh(1 / 2Q) / ln 2 octaves).
+    const double bandwidthOctaves = 2.0 * std::asinh (1.0 / (2.0 * settings.q)) / std::log (2.0);
+    const double spacing = std::pow (2.0, std::max (0.5, bandwidthOctaves));
+    detLow.setCoefficients (design::bandPassMatched (std::max (5.0, settings.frequency / spacing), settings.q, fs));
+    detHigh.setCoefficients (design::bandPassMatched (std::min (settings.frequency * spacing, 0.45 * fs), settings.q, fs));
     // Audio: exactly 1 at f0 (zero phase), so the parallel form reaches exactly the gain at f0.
     const auto svf = SvfCoefficients::fromBiquad (audioBandPass (settings.frequency, settings.q, fs));
     for (auto& b : audioBand)

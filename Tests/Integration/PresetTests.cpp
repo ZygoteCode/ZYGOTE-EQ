@@ -1,9 +1,12 @@
+#include "DSP/EqProcessor.h"
+#include "DSP/Filters/BiquadDesign.h"
 #include "DSP/ZPBA/EqDesign.h"
 #include "PluginProcessor/PluginProcessor.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <random>
 #include <set>
 
 using namespace zygote::eq;
@@ -178,4 +181,152 @@ TEST_CASE ("Presets never change the session settings (bypass, phase mode, gain 
     CHECK (s.getRawParameterValue ("gainComp")->load() == 2.0f);
     CHECK (s.getRawParameterValue ("gainCompWeight")->load() == 0.0f);
     CHECK (s.getRawParameterValue ("a2_on")->load() == 0.0f); // adaptive bands belong to the curve: reset to default
+}
+
+namespace
+{
+/** Mean adaptive gain of band k (dB) over the last second of a 4-second run of `signal` through a
+    processor with only band k of `p` enabled; `sidechain` (optional) feeds the sidechain input. */
+double adaptiveGainOn (dsp::EqParameters p, int k, const std::vector<float>& signal, const std::vector<float>* sidechain,
+                       bool antiphase = false)
+{
+    for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
+        p.adaptive[(size_t) b].enabled = b == k;
+    for (auto& set : p.gains)
+        set.fill (0.0); // the adaptive band alone
+    p.hpOn = p.lpOn = false;
+    dsp::EqProcessor eq;
+    eq.setParameters (p);
+    eq.prepare (48000.0, 480, 2);
+    std::vector<float> l = signal, r = signal;
+    if (antiphase) // a pure side signal, for bands on the side route
+        for (auto& v : r)
+            v = -v;
+    double sum = 0.0;
+    int count = 0;
+    for (size_t s = 0; s < l.size(); s += 480)
+    {
+        float* ch[2] = { l.data() + s, r.data() + s };
+        if (sidechain != nullptr)
+        {
+            const float* sc[2] = { sidechain->data() + s, sidechain->data() + s };
+            eq.process (ch, 2, 480, sc, 2);
+        }
+        else
+            eq.process (ch, 2, 480);
+        if (s >= l.size() * 3 / 4)
+        {
+            sum += eq.getBlockTelemetry().adaptiveGainDb[(size_t) k];
+            ++count;
+        }
+    }
+    return sum / count;
+}
+
+/** Pink noise at a low level (band levels well below -40 dBFS) plus a sine at f with amplitude a. */
+std::vector<float> toneOnQuietPink (double f, double amplitude, unsigned seed)
+{
+    std::mt19937 rng (seed);
+    std::uniform_real_distribution<double> u (-1.0, 1.0);
+    std::vector<float> v (48000 * 4);
+    double b0 = 0, b1 = 0, b2 = 0;
+    for (size_t n = 0; n < v.size(); ++n)
+    {
+        const double w = u (rng);
+        b0 = 0.99765 * b0 + w * 0.0990460;
+        b1 = 0.96300 * b1 + w * 0.2965164;
+        b2 = 0.57000 * b2 + w * 1.0526913;
+        v[n] = (float) (0.002 * (b0 + b1 + b2 + w * 0.1848) + amplitude * std::sin (dsp::kTwoPi * f * (double) n / 48000.0));
+    }
+    return v;
+}
+
+std::vector<float> pinkThrough (const dsp::BiquadCoefficients& colour, unsigned seed)
+{
+    std::mt19937 rng (seed);
+    std::uniform_real_distribution<double> u (-1.0, 1.0);
+    dsp::Biquad f;
+    f.setCoefficients (colour);
+    std::vector<float> v (48000 * 4);
+    double b0 = 0, b1 = 0, b2 = 0;
+    for (auto& x : v)
+    {
+        const double w = u (rng);
+        b0 = 0.99765 * b0 + w * 0.0990460;
+        b1 = 0.96300 * b1 + w * 0.2965164;
+        b2 = 0.57000 * b2 + w * 1.0526913;
+        x = (float) f.process (0.05 * (b0 + b1 + b2 + w * 0.1848));
+    }
+    return v;
+}
+} // namespace
+
+TEST_CASE ("Adaptive factory presets act on their target and stay neutral on neutral material", "[presets][factory][adaptive]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    TempPresetFolder folder;
+    ZygoteEqProcessor proc;
+    auto& pm = proc.getPresetManager();
+    params::ParameterReader reader (proc.getValueTreeState());
+    const auto neutral = pinkThrough (dsp::BiquadCoefficients::identity(), 5u);
+    int adaptivePresets = 0;
+    for (int i = 0; i < (int) pm.getPresets().size(); ++i)
+    {
+        if (! pm.getPresets()[(size_t) i].factory)
+            continue;
+        REQUIRE (pm.load (i));
+        const auto p = reader.read();
+        bool any = false;
+        for (int k = 0; k < dsp::kNumAdaptiveBands; ++k)
+        {
+            const auto& a = p.adaptive[(size_t) k];
+            if (! a.enabled)
+                continue;
+            any = true;
+            INFO ("preset " << pm.getPresets()[(size_t) i].name << ", band " << k + 1 << " at " << a.frequency << " Hz");
+            if (a.sidechain)
+            {
+                // Without a sidechain the band never acts; a loud tone at its frequency in the sidechain triggers it.
+                CHECK (adaptiveGainOn (p, k, neutral, nullptr) == 0.0);
+                std::vector<float> tone (neutral.size());
+                for (size_t n = 0; n < tone.size(); ++n)
+                    tone[n] = (float) (0.5 * std::sin (dsp::kTwoPi * a.frequency * (double) n / 48000.0));
+                CHECK (adaptiveGainOn (p, k, neutral, &tone) < -0.5 * a.rangeDb);
+                continue;
+            }
+            const bool side = a.stereo == dsp::StereoMode::Side;
+            if (! a.relative)
+            {
+                // Absolute: a tone at the band frequency (|BP(f0)| = 1, band level = a^2 / 2) 9 dB beyond the
+                // threshold triggers the band; 12 dB on the other side it stays at 0 dB.
+                auto amplitudeFor = [] (double levelDb) { return std::sqrt (2.0 * std::pow (10.0, levelDb / 10.0)); };
+                const double sign = a.boost ? -1.0 : 1.0;
+                const double onTarget = adaptiveGainOn (p, k, toneOnQuietPink (a.frequency, amplitudeFor (a.thresholdDb + 9.0 * sign), 7u),
+                                                        nullptr, side);
+                const double onNeutral = adaptiveGainOn (p, k, toneOnQuietPink (a.frequency, amplitudeFor (a.thresholdDb - 12.0 * sign), 8u),
+                                                         nullptr, side);
+                UNSCOPED_INFO ("absolute: beyond the threshold " << onTarget << " dB, below it " << onNeutral << " dB");
+                CHECK (std::abs (onTarget) > 0.5 * a.rangeDb);
+                CHECK (std::abs (onNeutral) < 0.05 * a.rangeDb);
+                continue;
+            }
+            const double onNeutral = adaptiveGainOn (p, k, neutral, nullptr, side);
+            // Relative: a resonance (cut bands) or a hole (boost bands) of 12 dB with the band's Q.
+            const auto colour = dsp::design::peakingMatched (a.frequency, a.q, a.boost ? -12.0 : 12.0, 48000.0);
+            const double onTarget = adaptiveGainOn (p, k, pinkThrough (colour, 6u), nullptr, side);
+            UNSCOPED_INFO ("relative: on pink noise " << onNeutral << " dB, on the target " << onTarget << " dB");
+            if (a.boost)
+            {
+                CHECK (onTarget > 0.4 * a.rangeDb);
+                CHECK (onNeutral < 0.15 * a.rangeDb);
+            }
+            else
+            {
+                CHECK (onTarget < -0.4 * a.rangeDb);
+                CHECK (onNeutral > -0.15 * a.rangeDb);
+            }
+        }        adaptivePresets += any ? 1 : 0;
+    }
+    UNSCOPED_INFO ("factory presets with adaptive bands: " << adaptivePresets);
+    CHECK (adaptivePresets >= 20);
 }

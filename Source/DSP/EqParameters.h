@@ -64,7 +64,7 @@ struct AdaptiveSettings
     bool enabled = false;
     double frequency = 1000.0;
     double q = 4.0;
-    double thresholdDb = 6.0;     // relative: dB above the neighbourhood; absolute: dBFS
+    double thresholdDb = 3.0;     // relative: dB above the neighbourhood; absolute: dBFS
     double rangeDb = 6.0;         // 0 .. 24
     bool boost = false;           // false: cut above the threshold; true: boost below it
     bool relative = true;

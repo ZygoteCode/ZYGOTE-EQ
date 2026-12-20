@@ -12,9 +12,13 @@ namespace zygote::eq::dsp
 
     It acts only while a measurable condition holds: the level in its band exceeds (cut) or falls
     below (boost) a threshold, measured either in dBFS (absolute) or relative to the spectral
-    neighbourhood (relative: band level minus the power mean of two flank bands at f 2^(+-1/2) with
-    the same Q; constant-Q bands pass equal power on pink noise, so 0 dB means "no excess" and the
-    trigger does not depend on the input gain).
+    neighbourhood (relative: band level minus the power mean of two flank bands at f 2^(+-s) with the
+    same Q, s = max(1/2, BW) octaves, BW the -3 dB bandwidth of the band: the flanks are adjacent
+    constant-Q bands and never overlap the band itself, so wide bands keep their contrast; constant-Q
+    bands pass equal power on pink noise, so 0 dB means "no excess" and the trigger does not depend on
+    the input gain). Measured contrast (docs/MEASUREMENTS.md): a resonance of +12 dB with the band's Q
+    reads about +3.5 to +4.2 dB for Q up to 3 and +6 dB at Q 6; pink noise reads 0 dB with a spread of
+    about +-1.5 dB.
 
       detector    L = 10 log10(mean square of BP_f,Q(x)), one-pole power envelope over 8 Q / f seconds
                   (about 8 cycles of the bandwidth, 5 .. 500 ms: band-limited noise fluctuates as 1/sqrt(B T))

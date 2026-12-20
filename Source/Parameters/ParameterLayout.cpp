@@ -159,7 +159,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         auto qRange = logRange (0.5f, 20.0f);
         p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { adaptiveId (b, adaptive::q), 2 }, n + "Q", qRange, 4.0f, qAttr));
         p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { adaptiveId (b, adaptive::thresh), 2 }, n + "Threshold",
-                                                                  juce::NormalisableRange<float> (-60.0f, 24.0f, 0.1f), 6.0f, dbAttr));
+                                                                  juce::NormalisableRange<float> (-60.0f, 24.0f, 0.1f), 3.0f, dbAttr));
         p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { adaptiveId (b, adaptive::range), 2 }, n + "Range",
                                                                   juce::NormalisableRange<float> (0.0f, 24.0f, 0.1f), 6.0f, dbAttr));
         p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { adaptiveId (b, adaptive::dir), 2 }, n + "Direction",

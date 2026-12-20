@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from zeq_presets import Preset, bell, high_shelf, low_shelf, tilt, write_all  # noqa: E402
+from zeq_presets import Adaptive, Preset, bell, high_shelf, low_shelf, tilt, write_all  # noqa: E402
 
 VOC, SING, POD, INST = "Vocal", "Singing", "Podcast & Broadcast", "Instruments"
 MIX, MAST, CRE, TECH = "Mixing", "Mastering", "Creative", "Technical"
@@ -1669,6 +1669,242 @@ PRESETS = [
                     "with a measurement.",
            curve=[high_shelf(6000, -2.0, 2.0)]),
 ]
+
+# ================================================================================ Adaptive presets
+# Adaptive bands act only while their condition holds. Two detection modes (docs/MATHEMATICAL_MODEL.md):
+# - relative: the band against two adjacent bands of the same Q (0 dB = no excess, independent of the
+#   input level). Its contrast is limited (measured: a +12 dB resonance with the band's Q reads about
+#   +3.5 to +4 dB for Q up to 3 and +6 dB at Q 6, while noise-like material spreads by about +-1.5 dB),
+#   so it suits narrow, strong resonances: these presets use Q >= 3, a 2 dB threshold and a 3 dB knee.
+# - absolute: the band level in dBFS against the threshold, the classic dynamic EQ and de-esser
+#   behaviour. The threshold depends on the recording level: the value in a preset is a starting point
+#   and the warnings say to set it (the detector read-out on the ADAPTIVE page shows the band level).
+# A band reaches exactly its range at its centre frequency. LISTEN and the delta button tune it.
+SET_THRESHOLD = ("The threshold is absolute (dBFS) and only a starting point: set it so the band acts on the "
+                 "problem only, watching the detector read-out on the ADAPTIVE page.")
+ADAPTIVE_PRESETS = [
+    Preset("De-Esser - Male Voice", VOC,
+           description="A dynamic cut centred at 5.5 kHz (Q 2.5) that acts while that band's level exceeds -30 dBFS, "
+                       "as strong sibilants do in a voice recorded at a usual level; it reaches at most -6 dB at "
+                       "5.5 kHz. Fast attack (1 ms) and a 60 ms release follow single consonants. The region where "
+                       "sibilance sits differs from voice to voice (roughly 4 to 7 kHz for many male voices).",
+           use_case="Spoken or sung male voice with sharp 's' and 'sh' sounds",
+           source_type="Male voice",
+           expected="Sibilants reduced only while they occur; the rest of the voice untouched",
+           warnings=SET_THRESHOLD + " Tune the frequency with LISTEN: a band below the sibilance makes the voice lisp.",
+           adaptive=[Adaptive(5500, q=2.5, thresh=-30.0, range=6.0, relative=False, attack=1.0, release=60.0, sens=1.5)]),
+    Preset("De-Esser - Female Voice", VOC,
+           description="A dynamic cut centred at 7.5 kHz (Q 2.5), acting while that band exceeds -30 dBFS; at most "
+                       "-6 dB at 7.5 kHz, 1 ms attack, 60 ms release. Sibilance of higher voices often sits higher "
+                       "(roughly 6 to 9 kHz) than that of male voices.",
+           use_case="Spoken or sung female voice with sharp sibilants",
+           source_type="Female voice",
+           expected="Sibilants softened only while they occur",
+           warnings=SET_THRESHOLD + " With heavy settings the voice can sound dull on every 's'.",
+           adaptive=[Adaptive(7500, q=2.5, thresh=-30.0, range=6.0, relative=False, attack=1.0, release=60.0, sens=1.5)]),
+    Preset("Vocal Clarity + De-Ess", VOC,
+           description="A static clarity curve (about -2 dB at 250 Hz, one octave wide, and a broad +2 dB lift near "
+                       "3.5 kHz) with a de-esser at 6.5 kHz (Q 2) that cuts up to 6 dB while that band exceeds -30 dBFS, "
+                       "so the presence lift does not make sibilants harsher.",
+           use_case="Lead voice that needs clarity without extra sibilance",
+           source_type="Voice",
+           expected="Clearer articulation; sibilants held back while they occur",
+           warnings=SET_THRESHOLD,
+           curve=[bell(250, -2.0, 1.0), bell(3500, 2.0, 1.4)], hp=(80, 18),
+           adaptive=[Adaptive(6500, q=2.0, thresh=-30.0, range=6.0, relative=False, attack=1.0, release=70.0, sens=1.5)]),
+    Preset("De-Esser - Gentle Wide", SING,
+           description="A wide (Q 1.2), gentle sibilance control at 6.5 kHz: up to -4 dB while that band exceeds "
+                       "-28 dBFS, with a softer knee (sensitivity 0.75) and a 90 ms release for a less audible action "
+                       "on sustained singing.",
+           use_case="Sung vocals where a narrow de-esser is too audible",
+           source_type="Singing voice",
+           expected="A smoother top end on bright passages without obvious ducking",
+           warnings=SET_THRESHOLD,
+           adaptive=[Adaptive(6500, q=1.2, thresh=-28.0, range=4.0, relative=False, attack=2.0, release=90.0, sens=0.75)]),
+    Preset("Singer Harshness Tamer", SING,
+           description="A dynamic cut at 3 kHz (Q 2), the region often called harsh or piercing in loud sung notes: up "
+                       "to -4 dB while that band exceeds -24 dBFS (5 ms attack, 120 ms release). Quiet passages are "
+                       "left as they are.",
+           use_case="Belted or loud sung notes that turn piercing",
+           source_type="Singing voice",
+           expected="Loud notes less piercing; quiet singing unchanged",
+           warnings=SET_THRESHOLD,
+           adaptive=[Adaptive(3000, q=2.0, thresh=-24.0, range=4.0, relative=False, attack=5.0, release=120.0)]),
+    Preset("Nasal Resonance Control", SING,
+           description="A narrow dynamic cut at 1 kHz (Q 4), a region often associated with a nasal tone: up to -4 dB "
+                       "while the band stands 2 dB above its adjacent bands (relative detection, independent of the "
+                       "level). A static cut would thin the voice on every note; this one acts on the notes that ring.",
+           use_case="Voices or instruments with a recurring nasal or honky resonance",
+           source_type="Voice",
+           expected="Less honk on the notes that excite it",
+           warnings="Find the actual frequency with the resonance detector (ANALYSIS) and set it here.",
+           adaptive=[Adaptive(1000, q=4.0, thresh=2.0, range=4.0, attack=5.0, release=150.0, sens=2.0)]),
+    Preset("Podcast Sibilance Control", POD,
+           description="A gentle speech curve (high-pass at 70 Hz, about -1.5 dB at 300 Hz, +1.5 dB near 4 kHz) with a "
+                       "de-esser at 6 kHz (Q 2) that cuts up to 6 dB while that band exceeds -30 dBFS (1 ms attack, "
+                       "80 ms release).",
+           use_case="Podcast and voice-over speech",
+           source_type="Spoken voice",
+           expected="Intelligible speech with controlled sibilants",
+           warnings=SET_THRESHOLD,
+           curve=[bell(300, -1.5, 1.2), bell(4000, 1.5, 1.5)], hp=(70, 18),
+           adaptive=[Adaptive(6000, q=2.0, thresh=-30.0, range=6.0, relative=False, attack=1.0, release=80.0, sens=1.5)]),
+    Preset("Broadcast Dynamic Mud Control", POD,
+           description="A broad dynamic cut at 300 Hz (Q 1.5): up to -4 dB while the low mids exceed -24 dBFS, as they "
+                       "do when a speaker leans into the microphone (proximity effect). 10 ms attack and 200 ms release "
+                       "keep the action smooth.",
+           use_case="Speech with a varying distance to the microphone",
+           source_type="Spoken voice",
+           expected="A steadier low-mid balance as the speaker moves",
+           warnings=SET_THRESHOLD,
+           hp=(60, 12),
+           adaptive=[Adaptive(300, q=1.5, thresh=-24.0, range=4.0, relative=False, attack=10.0, release=200.0)]),
+    Preset("Room Boom Control", POD,
+           description="A narrow dynamic cut at 120 Hz (Q 4) for a room resonance (a mode) that makes some words or "
+                       "notes boom: up to -6 dB while that band stands 2 dB above its adjacent bands. The frequency of "
+                       "a room mode depends on the room's dimensions: find it with the resonance detector.",
+           use_case="Voice or instruments recorded in a small room with a booming note",
+           source_type="Room recordings",
+           expected="The booming frequency tamed while it is excited",
+           warnings="Set the frequency to the measured resonance; 120 Hz is only a common starting point.",
+           adaptive=[Adaptive(120, q=4.0, thresh=2.0, range=6.0, attack=5.0, release=150.0, sens=2.0)]),
+    Preset("Acoustic Guitar Boom Control", INST,
+           description="A dynamic cut at 110 Hz (Q 3), around the body resonance that close-miked acoustic guitars "
+                       "often boom at: up to -6 dB while that band stands 2 dB above its adjacent bands, with a gentle "
+                       "high-pass at 60 Hz.",
+           use_case="Close-miked or piezo acoustic guitar",
+           source_type="Acoustic guitar",
+           expected="Low notes and strums without the body boom",
+           hp=(60, 12),
+           adaptive=[Adaptive(110, q=3.0, thresh=2.0, range=6.0, attack=5.0, release=150.0, sens=2.0)]),
+    Preset("Drum Ring Control", INST,
+           description="A narrow dynamic cut at 220 Hz (Q 6) for a snare or tom that rings after each hit: up to -6 dB "
+                       "while the ring stands 2 dB above its adjacent bands, with a 200 ms release so the cut follows "
+                       "the decay. Drum tuning sets the actual ring frequency.",
+           use_case="Snare or toms with a sustained ring",
+           source_type="Drums",
+           expected="Shorter ring, attack of the hit preserved",
+           warnings="Tune the frequency with LISTEN on the ring itself.",
+           adaptive=[Adaptive(220, q=6.0, thresh=2.0, range=6.0, attack=5.0, release=200.0, sens=2.0)]),
+    Preset("Electric Guitar Fizz Control", INST,
+           description="A wide dynamic cut at 5 kHz (Q 1.5) for the fizz of distorted guitars: up to -4 dB while that "
+                       "band exceeds -30 dBFS, so quieter palm-muted parts keep their bite and loud sustained chords lose "
+                       "the fizz.",
+           use_case="Distorted electric guitars",
+           source_type="Electric guitar",
+           expected="Less fizz on loud sustained chords",
+           warnings=SET_THRESHOLD,
+           adaptive=[Adaptive(5000, q=1.5, thresh=-30.0, range=4.0, relative=False, attack=5.0, release=120.0)]),
+    Preset("Piano Low-Mid Resonance", INST,
+           description="A dynamic cut at 250 Hz (Q 4) for the low-mid notes of a piano that build up in a small room or "
+                       "a close microphone: up to -4 dB while the band stands 2 dB above its adjacent bands.",
+           use_case="Upright or close-miked piano",
+           source_type="Piano",
+           expected="An even low-mid balance across the keyboard",
+           adaptive=[Adaptive(250, q=4.0, thresh=2.0, range=4.0, attack=10.0, release=200.0, sens=2.0)]),
+    Preset("Mix Bus Harshness Control", MIX,
+           description="A broad, gentle dynamic cut at 3.2 kHz (Q 1.5): up to -3 dB while that band exceeds -24 dBFS, "
+                       "with 10 ms attack and 200 ms release, for loud dense sections that turn harsh while quieter ones "
+                       "stay as they are.",
+           use_case="Mix bus or group bus",
+           source_type="Full mix",
+           expected="Loud sections less harsh, quiet ones untouched",
+           warnings=SET_THRESHOLD,
+           adaptive=[Adaptive(3200, q=1.5, thresh=-24.0, range=3.0, relative=False, attack=10.0, release=200.0, sens=0.75)]),
+    Preset("Mix Bus Low-End Boom Control", MIX,
+           description="A broad dynamic cut at 90 Hz (Q 1.2): up to -3 dB while the low end exceeds -18 dBFS (bass notes "
+                       "or kicks that boom), 10 ms attack, 200 ms release.",
+           use_case="Mix bus with an uneven low end",
+           source_type="Full mix",
+           expected="Booming notes held back, the rest of the low end kept",
+           warnings=SET_THRESHOLD,
+           adaptive=[Adaptive(90, q=1.2, thresh=-18.0, range=3.0, relative=False, attack=10.0, release=200.0, sens=0.75)]),
+    Preset("De-Esser - Mid Only (Stereo Bus)", MIX,
+           description="A de-esser at 7 kHz (Q 2) on the mid signal only: it detects and cuts the centre of a stereo bus, "
+                       "where a lead voice usually sits, so wide cymbals and reverbs in the sides are not ducked by the "
+                       "voice's sibilants. Up to -5 dB while the mid band exceeds -30 dBFS.",
+           use_case="Stereo vocal bus, or a mix with a centred lead voice",
+           source_type="Stereo bus",
+           expected="Sibilants of the centred voice reduced; the sides untouched",
+           warnings=SET_THRESHOLD,
+           adaptive=[Adaptive(7000, q=2.0, thresh=-30.0, range=5.0, relative=False, attack=1.0, release=70.0, sens=1.5,
+                              stereo="Mid")]),
+    Preset("Sidechain Vocal Unmasking", MIX,
+           description="For a music or instrument bus with the lead vocal routed to the sidechain input: a broad "
+                       "cut at 3 kHz (Q 1) of up to 4 dB while the vocal's own 3 kHz band is above -30 dBFS, so the "
+                       "music makes room in the presence region only while the singer sings.",
+           use_case="Music bed or instrument bus under a lead vocal",
+           source_type="Music bus with vocal sidechain",
+           expected="The vocal stays clear without a static cut in the music",
+           warnings="Needs the vocal on the sidechain input. The threshold is absolute: set it just below the "
+                    "vocal's typical level in that band (the detector read-out shows it).",
+           adaptive=[Adaptive(3000, q=1.0, thresh=-30.0, range=4.0, relative=False, attack=10.0, release=150.0,
+                              sidechain=True)]),
+    Preset("Sidechain Kick Over Bass", MIX,
+           description="For a bass track with the kick drum routed to the sidechain input: a cut at 60 Hz (Q 1.5) of "
+                       "up to 6 dB while the kick's 60 Hz band is above -24 dBFS (1 ms attack, 100 ms release), so the "
+                       "kick's low end is not masked by the bass on every hit.",
+           use_case="Bass guitar or synth bass under a kick drum",
+           source_type="Bass with kick sidechain",
+           expected="A clearer kick; the bass dips only while the kick sounds",
+           warnings="Needs the kick on the sidechain input; set the absolute threshold to the kick's level.",
+           adaptive=[Adaptive(60, q=1.5, thresh=-24.0, range=6.0, relative=False, attack=1.0, release=100.0,
+                              sidechain=True)]),
+    Preset("Mastering Dynamic Harshness", MAST,
+           description="A subtle, wide dynamic cut at 3.5 kHz (Q 1.2): at most -2 dB while that band exceeds -20 dBFS, "
+                       "with a soft knee and a slow release (250 ms), so harsh peaks of a loud master are eased without "
+                       "a static tonal change.",
+           use_case="Final stereo mix that gets harsh in loud passages",
+           source_type="Stereo master",
+           expected="Harsh passages eased; tonal balance otherwise unchanged",
+           warnings=SET_THRESHOLD,
+           adaptive=[Adaptive(3500, q=1.2, thresh=-20.0, range=2.0, relative=False, attack=10.0, release=250.0, sens=0.5)]),
+    Preset("Mastering Dynamic Sibilance (Mid)", MAST,
+           description="A gentle de-esser for a finished mix on the mid signal: 7 kHz, Q 2, at most -2.5 dB while the "
+                       "mid band exceeds -26 dBFS. The sides, where cymbals and reverbs often spread, are not touched.",
+           use_case="Masters with prominent sibilance in the lead voice",
+           source_type="Stereo master",
+           expected="Sibilance eased without dulling the stereo top end",
+           warnings=SET_THRESHOLD,
+           adaptive=[Adaptive(7000, q=2.0, thresh=-26.0, range=2.5, relative=False, attack=1.0, release=80.0, sens=1.0,
+                              stereo="Mid")]),
+    Preset("Mastering Side Low-End Control", MAST,
+           description="A wide dynamic cut at 100 Hz (Q 0.8) on the side signal: up to -4 dB while the low end of the "
+                       "sides exceeds -30 dBFS, keeping low frequencies mostly in the centre (a common practice for mono "
+                       "compatibility and for vinyl) without a static side high-pass.",
+           use_case="Stereo masters with wide, uneven low end",
+           source_type="Stereo master",
+           expected="A steadier, more centred low end",
+           warnings=SET_THRESHOLD,
+           adaptive=[Adaptive(100, q=0.8, thresh=-30.0, range=4.0, relative=False, attack=10.0, release=250.0,
+                              stereo="Side")]),
+    Preset("Feedback Ring Guard", TECH,
+           description="A very narrow (Q 12), deep dynamic cut at 2.5 kHz for a known ring frequency of a live speech "
+                       "system: up to -9 dB while that band stands 3 dB above its adjacent bands, as a ringing tone "
+                       "does, with a 2 ms attack and a 300 ms release.",
+           use_case="Live speech reinforcement with one known ring frequency",
+           source_type="Live microphone",
+           expected="The ring caught as it starts, speech otherwise unchanged",
+           warnings="It protects one frequency only: set it to the ring frequency found while ringing out the system "
+                    "(the resonance detector can find it). It is not a substitute for proper gain structure.",
+           adaptive=[Adaptive(2500, q=12.0, thresh=3.0, range=9.0, attack=2.0, release=300.0, sens=2.0)]),
+    Preset("Dynamic Air Boost", CRE,
+           description="An adaptive boost: a wide band at 12 kHz (Q 1) lifts by up to 3 dB only while that band falls "
+                       "more than 1.5 dB below its adjacent bands, so dull passages get air and bright ones are left alone.",
+           use_case="Material whose top end varies from dull to bright",
+           source_type="Voice, instruments or mix",
+           expected="More consistent air across passages",
+           adaptive=[Adaptive(12000, q=1.0, thresh=-1.5, range=3.0, boost=True, attack=20.0, release=300.0, sens=2.0)]),
+    Preset("Dynamic Presence Boost", CRE,
+           description="An adaptive boost at 3 kHz (Q 1.2): up to 3 dB only while the presence band drops more than 1.5 dB "
+                       "below its adjacent bands (for example when a singer turns away from the microphone), with slow "
+                       "ballistics.",
+           use_case="Voices or instruments whose presence comes and goes",
+           source_type="Voice or instruments",
+           expected="Steadier presence without boosting passages that already have it",
+           adaptive=[Adaptive(3000, q=1.2, thresh=-1.5, range=3.0, boost=True, attack=20.0, release=300.0, sens=2.0)]),
+]
+PRESETS += ADAPTIVE_PRESETS
 
 if __name__ == "__main__":
     write_all(PRESETS)
