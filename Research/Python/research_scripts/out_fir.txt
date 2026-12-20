@@ -1,0 +1,71 @@
+
+======== F. Linear-phase FIR (window method on analog target), max |dB error| 20 Hz-20 kHz, fs=48k ========
+case                      window  L=  512  L= 1024  L= 2048  L= 4096  L= 8192  L=16384  L=32768
+latency L (ms @48k)                  10.7     21.3     42.7     85.3    170.7    341.3    682.7
+peak     f0=    25 Q=4.32 g=+12  rect       9.34     7.09     4.75     2.51     0.97     0.14     0.00
+peak     f0=    25 Q=4.32 g=+12  hann       9.82     9.22     7.39     5.15     2.96     1.32     0.45
+peak     f0=    25 Q=4.32 g=+12  kaiser8    9.97     9.38     7.80     5.64     3.42     1.65     0.61
+peak     f0=    25 Q=4.32 g=-12  rect      10.38     8.41     5.68     2.50     0.57     0.05     0.00
+peak     f0=    25 Q=4.32 g=-12  hann      10.71    10.29     8.79     6.46     3.68     1.52     0.47
+peak     f0=    25 Q=4.32 g=-12  kaiser8   10.81    10.40     9.17     7.05     4.35     1.98     0.67
+peak     f0=  31.5 Q=4.32 g=+12  rect       9.17     6.23     4.33     1.90     0.58     0.06     0.00
+peak     f0=  31.5 Q=4.32 g=+12  hann       9.66     8.69     6.66     4.39     2.33     0.95     0.30
+peak     f0=  31.5 Q=4.32 g=+12  kaiser8    9.78     8.98     7.12     4.88     2.76     1.22     0.42
+peak     f0=    63 Q=1.41 g=+12  rect       2.77     1.63     0.20     0.01     0.00     0.00     0.00
+peak     f0=    63 Q=1.41 g=+12  hann       5.44     3.13     1.41     0.48     0.14     0.04     0.01
+peak     f0=    63 Q=1.41 g=+12  kaiser8    5.86     3.62     1.76     0.66     0.20     0.05     0.01
+peak     f0=   100 Q=4.32 g=+12  rect       4.75     2.51     0.97     0.14     0.00     0.00     0.00
+peak     f0=   100 Q=4.32 g=+12  hann       7.38     5.15     2.96     1.32     0.45     0.12     0.03
+peak     f0=   100 Q=4.32 g=+12  kaiser8    7.80     5.64     3.42     1.65     0.61     0.18     0.05
+peak     f0=  1000 Q=4.32 g=+12  rect       0.06     0.00     0.00     0.00     0.00     0.00     0.00
+peak     f0=  1000 Q=4.32 g=+12  hann       0.96     0.30     0.08     0.02     0.01     0.00     0.00
+peak     f0=  1000 Q=4.32 g=+12  kaiser8    1.23     0.42     0.12     0.03     0.01     0.00     0.00
+lowshelf f0=    60 Q=0.707 g= +6  rect       0.27     0.01     0.00     0.00     0.00     0.00     0.00
+lowshelf f0=    60 Q=0.707 g= +6  hann       0.89     0.35     0.11     0.03     0.01     0.00     0.00
+lowshelf f0=    60 Q=0.707 g= +6  kaiser8    1.12     0.45     0.16     0.04     0.01     0.00     0.00
+hp       f0=    20 Q=0.707 g= +0  rect       2.90     1.15     0.09     0.00     0.00     0.00     0.00
+hp       f0=    20 Q=0.707 g= +0  hann       1.96     2.02     1.04     0.34     0.09     0.02     0.01
+hp       f0=    20 Q=0.707 g= +0  kaiser8    1.78     2.00     1.25     0.47     0.13     0.03     0.01
+
+======== G. Pre-ringing of ideal linear-phase (zero-phase) bells, fs=48k: span before main peak where |h| > peak-X dB ========
+peak f0=   50 Q= 1.0 g=+12: pre-ring span >-40dB    0.00 ms, >-60dB   12.75 ms, >-80dB   41.58 ms; pre-energy fraction  -23.1 dB
+peak f0=   50 Q=4.32 g=+12: pre-ring span >-40dB    0.00 ms, >-60dB   11.52 ms, >-80dB  110.65 ms; pre-energy fraction  -29.4 dB
+peak f0=  100 Q=4.32 g=+12: pre-ring span >-40dB    0.00 ms, >-60dB   20.44 ms, >-80dB   70.54 ms; pre-energy fraction  -26.4 dB
+peak f0=  100 Q=4.32 g=-12: pre-ring span >-40dB    0.00 ms, >-60dB    4.81 ms, >-80dB   25.71 ms; pre-energy fraction  -35.1 dB
+peak f0= 1000 Q=4.32 g=+12: pre-ring span >-40dB    2.02 ms, >-60dB    7.02 ms, >-80dB   12.56 ms; pre-energy fraction  -16.9 dB
+peak f0= 1000 Q= 1.0 g=+12: pre-ring span >-40dB    1.08 ms, >-60dB    2.17 ms, >-80dB    3.67 ms; pre-energy fraction  -12.1 dB
+peak f0= 5000 Q=4.32 g=+12: pre-ring span >-40dB    1.00 ms, >-60dB    2.10 ms, >-80dB    3.21 ms; pre-energy fraction  -11.8 dB
+
+======== H. Fractional-phase (cepstral) family: alpha=0 linear(zero)-phase .. 1 minimum-phase, analog bell target, fs=48k ========
+peak f0=  100 Q=4.32 g=+12 alpha=0.00: peak at n=   0, pre-energy   -26.4 dB, pre-ring >-60dB   20.44 ms, group-delay spread 20-20k   0.000 ms, mag err 1.9e-14 dB
+peak f0=  100 Q=4.32 g=+12 alpha=0.25: peak at n=   0, pre-energy   -28.7 dB, pre-ring >-60dB   15.31 ms, group-delay spread 20-20k   5.726 ms, mag err 1.9e-14 dB
+peak f0=  100 Q=4.32 g=+12 alpha=0.50: peak at n=   0, pre-energy   -32.0 dB, pre-ring >-60dB    5.90 ms, group-delay spread 20-20k  11.453 ms, mag err 1.7e-14 dB
+peak f0=  100 Q=4.32 g=+12 alpha=0.75: peak at n=   0, pre-energy   -37.8 dB, pre-ring >-60dB    0.08 ms, group-delay spread 20-20k  17.179 ms, mag err 1.7e-14 dB
+peak f0=  100 Q=4.32 g=+12 alpha=1.00: peak at n=   0, pre-energy  -300.0 dB, pre-ring >-60dB    0.00 ms, group-delay spread 20-20k  22.905 ms, mag err 1.7e-14 dB
+peak f0= 1000 Q= 1.0 g=+12 alpha=0.00: peak at n=   0, pre-energy   -12.1 dB, pre-ring >-60dB    2.17 ms, group-delay spread 20-20k   0.000 ms, mag err 1.5e-14 dB
+peak f0= 1000 Q= 1.0 g=+12 alpha=0.25: peak at n=   0, pre-energy   -14.4 dB, pre-ring >-60dB    2.10 ms, group-delay spread 20-20k   0.180 ms, mag err 1.7e-14 dB
+peak f0= 1000 Q= 1.0 g=+12 alpha=0.50: peak at n=   0, pre-energy   -17.8 dB, pre-ring >-60dB    1.65 ms, group-delay spread 20-20k   0.360 ms, mag err 1.8e-14 dB
+peak f0= 1000 Q= 1.0 g=+12 alpha=0.75: peak at n=   0, pre-energy   -23.7 dB, pre-ring >-60dB    1.17 ms, group-delay spread 20-20k   0.539 ms, mag err 1.7e-14 dB
+peak f0= 1000 Q= 1.0 g=+12 alpha=1.00: peak at n=   0, pre-energy  -299.1 dB, pre-ring >-60dB    0.00 ms, group-delay spread 20-20k   0.719 ms, mag err 1.7e-14 dB
+peak f0=   60 Q= 2.0 g=-12 alpha=0.00: peak at n=   0, pre-energy   -34.0 dB, pre-ring >-60dB    1.71 ms, group-delay spread 20-20k   0.000 ms, mag err 2.8e-14 dB
+peak f0=   60 Q= 2.0 g=-12 alpha=0.25: peak at n=   0, pre-energy   -36.9 dB, pre-ring >-60dB    1.12 ms, group-delay spread 20-20k   4.641 ms, mag err 3.2e-14 dB
+peak f0=   60 Q= 2.0 g=-12 alpha=0.50: peak at n=   0, pre-energy   -40.9 dB, pre-ring >-60dB    0.00 ms, group-delay spread 20-20k   9.283 ms, mag err 2.7e-14 dB
+peak f0=   60 Q= 2.0 g=-12 alpha=0.75: peak at n=   0, pre-energy   -47.5 dB, pre-ring >-60dB    0.00 ms, group-delay spread 20-20k  13.924 ms, mag err 2.3e-14 dB
+peak f0=   60 Q= 2.0 g=-12 alpha=1.00: peak at n=   0, pre-energy  -300.0 dB, pre-ring >-60dB    0.00 ms, group-delay spread 20-20k  18.565 ms, mag err 2.5e-14 dB
+
+======== I. Minimum phase from magnitude via real cepstrum: error vs FFT size (RBJ bell 30 Hz Q4.32 +12 dB, fs=48k, true min-phase = the IIR) ========
+pole radius r = 0.99977223, 1/(1-r) = 4390 samples; IIR |h| falls below 1e-6*max after n = 31336 samples
+FFT size     4096: max phase err  26.5475 deg, max IR err 7.40e-04 (rel), magnitude err between bins 7.268e+00 dB
+FFT size     8192: max phase err  11.8387 deg, max IR err 3.81e-04 (rel), magnitude err between bins 2.635e+00 dB
+FFT size    16384: max phase err   4.6211 deg, max IR err 6.50e-05 (rel), magnitude err between bins 7.399e-01 dB
+FFT size    65536: max phase err   0.0054 deg, max IR err 8.23e-08 (rel), magnitude err between bins 8.216e-04 dB
+FFT size   262144: max phase err   0.0000 deg, max IR err 2.23e-14 (rel), magnitude err between bins 6.691e-10 dB
+FFT size  1048576: max phase err   0.0000 deg, max IR err 2.55e-14 (rel), magnitude err between bins 7.675e-10 dB
+
+======== J. Uniformly partitioned overlap-save cost model (approximate flops/sample): 2 real FFTs of size 2B (~2.5*2B*log2(2B) each) + P=ceil(N/B) complex MACs on B+1 bins (8 flops) ========
+N=  4097: B=32:    1124  B=64:     598  B=128:     346  B=256:     227  B=512:     172  B=1024:     150  B=2048:     144 | direct-form 8194 flops/sample
+N=  8193: B=32:    2180  B=64:    1118  B=128:     604  B=256:     355  B=512:     236  B=1024:     182  B=2048:     160 | direct-form 16386 flops/sample
+N= 16385: B=32:    4292  B=64:    2158  B=128:    1120  B=256:     612  B=512:     365  B=1024:     246  B=2048:     192 | direct-form 32770 flops/sample
+N= 32769: B=32:    8516  B=64:    4238  B=128:    2152  B=256:    1126  B=512:     621  B=1024:     374  B=2048:     256 | direct-form 65538 flops/sample
+N= 65537: B=32:   16964  B=64:    8398  B=128:    4216  B=256:    2154  B=512:    1134  B=1024:     631  B=2048:     384 | direct-form 131074 flops/sample
+done part 2

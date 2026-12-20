@@ -44,6 +44,100 @@ BiquadCoefficients peakingBilinear (double f0, double q, double gainDb, double f
                       1.0 + alpha / A, -2.0 * p.cosW0, 1.0 - alpha / A);
 }
 
+double analogPeakingMagnitudeSquared (double x, double q, double gainDb) noexcept
+{
+    const double A = std::pow (10.0, clampGain (gainDb) / 40.0);
+    const double qq = clampQ (q);
+    const double d = 1.0 - x * x;
+    const double num = d * d + (A * x / qq) * (A * x / qq);
+    const double den = d * d + (x / (A * qq)) * (x / (A * qq));
+    return num / den;
+}
+
+namespace
+{
+    /** Matched boost (gainDb >= 0). Returns false if the closed form is not realisable. */
+    bool matchedBoost (double f0, double q, double gainDb, double fs, BiquadCoefficients& out) noexcept
+    {
+        const double qq = clampQ (q);
+        const double f = std::min (clampFrequency (f0, fs), 0.49 * fs);
+        const double A = std::pow (10.0, gainDb / 40.0);
+        const double w0 = kTwoPi * f / fs;
+
+        // Poles: analog denominator s^2 + s w0/(A Q) + w0^2, damping zeta = 1 / (2 A Q).
+        const double zeta = 1.0 / (2.0 * A * qq);
+        const double decay = std::exp (-zeta * w0);
+        double a1, sumA; // sumA = 1 + a1 + a2 = |1 - p|^2, formed without cancellation
+        if (zeta <= 1.0)
+        {
+            const double theta = w0 * std::sqrt (1.0 - zeta * zeta);
+            a1 = -2.0 * decay * std::cos (theta);
+            const double oneMinusD = -std::expm1 (-zeta * w0);
+            const double sh = std::sin (0.5 * theta);
+            sumA = oneMinusD * oneMinusD + 4.0 * decay * sh * sh;
+        }
+        else
+        {
+            const double root = std::sqrt (zeta * zeta - 1.0);
+            a1 = -2.0 * decay * std::cosh (w0 * root);
+            // Two real poles r1, r2: 1 + a1 + a2 = (1 - r1)(1 - r2).
+            sumA = std::expm1 (-(zeta - root) * w0) * std::expm1 (-(zeta + root) * w0);
+        }
+        const double a2 = decay * decay;
+
+        // |H|^2 = (B0 phi0 + B1 phi1 + B2 phi2) / (A0 phi0 + A1 phi1 + A2 phi2),
+        // phi0 = 1 - sin^2(w/2), phi1 = sin^2(w/2), phi2 = 4 phi0 phi1.
+        const double A0 = sumA * sumA;
+        const double A1 = (1.0 - a1 + a2) * (1.0 - a1 + a2);
+        const double A2 = -4.0 * a2;
+        const double s = std::sin (0.5 * w0);
+        const double phi1 = s * s, phi0 = 1.0 - phi1;
+        if (! (phi1 > 1.0e-300) || ! (phi0 > 1.0e-300))
+            return false;
+
+        const double B0 = A0;                                                     // analog DC gain 1
+        const double nyquistGain = analogPeakingMagnitudeSquared (0.5 * fs / f, qq, gainDb);
+        const double B1 = A1 * nyquistGain;                                       // analog gain at Nyquist
+        const double G = A * A * A * A;                                           // |H(f0)|^2
+        // B2 = (G (A0 phi0 + A1 phi1 + A2 phi2) - B0 phi0 - B1 phi1) / phi2, rearranged so that no
+        // small difference is divided by the small phi2 at low frequencies:
+        const double B2 = A0 * (G - 1.0) / (4.0 * phi1) + A1 * (G - nyquistGain) / (4.0 * phi0) + G * A2;
+
+        const double r0 = std::sqrt (B0), r1 = std::sqrt (B1);
+        const double W = 0.5 * (r0 + r1);
+        const double disc = W * W + B2;
+        if (! (disc >= 0.0) || ! std::isfinite (disc))
+            return false;
+        const double b0 = 0.5 * (W + std::sqrt (disc));
+        if (! (b0 > 0.0))
+            return false;
+        const double b1 = 0.5 * (r0 - r1);
+        const double b2 = -B2 / (4.0 * b0);
+        out = { b0, b1, b2, a1, a2 };
+        return out.isFinite();
+    }
+} // namespace
+
+BiquadCoefficients peakingMatched (double f0, double q, double gainDb, double fs) noexcept
+{
+    const double g = clampGain (gainDb);
+    if (g == 0.0)
+        return BiquadCoefficients::identity();
+
+    BiquadCoefficients boost;
+    if (! matchedBoost (f0, q, std::abs (g), fs, boost))
+        return peakingBilinear (f0, q, g, fs);
+    if (g > 0.0)
+        return boost;
+
+    // Cut = exact inverse of the boost: numerator and denominator swap, normalised by b0.
+    const double inv = 1.0 / boost.b0;
+    BiquadCoefficients cut { inv, boost.a1 * inv, boost.a2 * inv, boost.b1 * inv, boost.b2 * inv };
+    if (! cut.isStable (0.0) || ! cut.isFinite())
+        return peakingBilinear (f0, q, g, fs);
+    return cut;
+}
+
 BiquadCoefficients lowShelfBilinear (double f0, double q, double gainDb, double fs) noexcept
 {
     const auto p = prewarp (f0, fs);

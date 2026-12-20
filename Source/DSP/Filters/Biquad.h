@@ -33,18 +33,32 @@ struct BiquadCoefficients
         return (b0 + b1 * z1 + b2 * z2) / (1.0 + a1 * z1 + a2 * z2);
     }
 
-    /** |H|^2 from cos w and cos 2w (no complex arithmetic; used on dense design grids):
-        |N|^2 = b0^2 + b1^2 + b2^2 + 2 (b0 b1 + b1 b2) cos w + 2 b0 b2 cos 2w, same for D. */
-    [[nodiscard]] double magnitudeSquared (double cosW, double cos2W) const noexcept
+    /** s = sin^2(w/2), the frequency variable of magnitudeSquared(). */
+    [[nodiscard]] static double sinHalfSquared (double w) noexcept
     {
-        const double num = b0 * b0 + b1 * b1 + b2 * b2 + 2.0 * (b0 * b1 + b1 * b2) * cosW + 2.0 * b0 * b2 * cos2W;
-        const double den = 1.0 + a1 * a1 + a2 * a2 + 2.0 * (a1 + a1 * a2) * cosW + 2.0 * a2 * cos2W;
+        const double s = std::sin (0.5 * w);
+        return s * s;
+    }
+
+    /** |H|^2 in the "phi" form (no complex arithmetic; used on dense design grids):
+            |N|^2 = (b0 + b1 + b2)^2 phi0 + (b0 - b1 + b2)^2 phi1 - 4 b0 b2 phi2,
+            phi1 = s = sin^2(w/2), phi0 = 1 - s, phi2 = 4 phi0 phi1, same for D with (1, a1, a2).
+        Algebraically equal to the textbook cos w / cos 2w expansion, but the sums are formed before
+        squaring, so low-frequency sections (coefficients near (1, -2, 1)) keep full relative
+        precision: the expansion loses about four digits for a 25 Hz bell at 44.1 kHz. */
+    [[nodiscard]] double magnitudeSquared (double s) const noexcept
+    {
+        const double p0 = 1.0 - s, p2 = 4.0 * p0 * s;
+        const double nSum = b0 + b1 + b2, nDiff = b0 - b1 + b2;
+        const double dSum = 1.0 + a1 + a2, dDiff = 1.0 - a1 + a2;
+        const double num = nSum * nSum * p0 + nDiff * nDiff * s - 4.0 * b0 * b2 * p2;
+        const double den = dSum * dSum * p0 + dDiff * dDiff * s - 4.0 * a2 * p2;
         return num / den;
     }
 
-    [[nodiscard]] double magnitudeDb (double cosW, double cos2W) const noexcept
+    [[nodiscard]] double magnitudeDb (double s) const noexcept
     {
-        return 10.0 * std::log10 (std::max (magnitudeSquared (cosW, cos2W), 1.0e-30));
+        return 10.0 * std::log10 (std::max (magnitudeSquared (s), 1.0e-30));
     }
 };
 

@@ -5,7 +5,11 @@ add_library(zygote_eq_dsp STATIC
     Core/DspInfo.cpp
     Core/Fft.cpp
     Filters/BiquadDesign.cpp
+    Filters/PassFilters.cpp
     ZPBA/BandLayout.cpp
+    ZPBA/GraphicSolver.cpp
+    ZPBA/EqDesign.cpp
+    EqProcessor.cpp
 )
 
 target_include_directories(zygote_eq_dsp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")

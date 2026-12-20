@@ -16,6 +16,25 @@ namespace design
         frequencies defined by Q (Cookbook convention). Boost and cut are exact reciprocals. */
     BiquadCoefficients peakingBilinear (double f0, double q, double gainDb, double fs) noexcept;
 
+    /** Squared magnitude of the analog peaking prototype
+            H(s) = (s^2 + s A/Q + 1) / (s^2 + s/(A Q) + 1),   A = 10^(gainDb/40),  s = j f/f0
+        at the frequency ratio x = f / f0. Gain A^2 at x = 1, unity at DC and at infinity. */
+    double analogPeakingMagnitudeSquared (double x, double q, double gainDb) noexcept;
+
+    /** "Matched" peaking filter (docs/FILTER_DESIGN.md section 2.3), after the matched
+        second-order design of M. Vicanek (2016):
+          - poles: impulse-invariant mapping z = exp(s T) of the analog poles (exact pole frequency and
+            damping, no frequency warping);
+          - numerator: chosen so that |H| equals the analog magnitude exactly at DC, at f0 and at
+            Nyquist (closed form);
+          - cuts are designed as the exact inverse of the boost of equal size (H_cut = 1 / H_boost, as
+            in the analog prototype), which keeps the numerator realisable near Nyquist.
+        Unlike the bilinear design it does not squeeze bells towards Nyquist (measured: 15.8 kHz,
+        Q 4.3, +12 dB at 48 kHz deviates 0.47 dB from the analog bell instead of 4.7 dB). If the
+        closed form is not realisable (never observed on the validated grid) the bilinear design is
+        returned. f0 is limited to 0.49 fs. */
+    BiquadCoefficients peakingMatched (double f0, double q, double gainDb, double fs) noexcept;
+
     /** Shelves with the Cookbook "Q" parameter (Q = 1/sqrt(2): no overshoot). */
     BiquadCoefficients lowShelfBilinear (double f0, double q, double gainDb, double fs) noexcept;
     BiquadCoefficients highShelfBilinear (double f0, double q, double gainDb, double fs) noexcept;

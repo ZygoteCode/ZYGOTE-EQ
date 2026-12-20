@@ -9,6 +9,10 @@ add_executable(zygote_eq_tests
     Unit/FftTests.cpp
     Unit/FilterTests.cpp
     Unit/LayoutTests.cpp
+    Unit/MatchedFilterTests.cpp
+    Unit/ZpbaTests.cpp
+    Unit/SvfTests.cpp
+    Unit/ProcessorTests.cpp
 )
 target_include_directories(zygote_eq_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(zygote_eq_tests PRIVATE zygote_eq_dsp Catch2::Catch2WithMain)

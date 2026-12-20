@@ -113,7 +113,7 @@ TEST_CASE ("Closed-form magnitude agrees with the complex response and with a fi
     for (double f : { 30.0, 700.0, 2500.0, 9000.0, 21000.0 })
     {
         const double w = kTwoPi * f / fs;
-        CHECK (c.magnitudeSquared (std::cos (w), std::cos (2.0 * w)) == Approx (std::norm (c.response (w))).epsilon (1.0e-12));
+        CHECK (c.magnitudeSquared (BiquadCoefficients::sinHalfSquared (w)) == Approx (std::norm (c.response (w))).epsilon (1.0e-12));
     }
     CHECK (measuredSineGainDb (c, 2500.0, fs) == Approx (7.5).margin (0.01));
     CHECK (measuredSineGainDb (c, 300.0, fs) == Approx (gainDbAt (c, 300.0, fs)).margin (0.01));

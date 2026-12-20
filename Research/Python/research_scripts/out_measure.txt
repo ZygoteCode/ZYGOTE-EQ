@@ -1,0 +1,86 @@
+
+======== A1. Simper SVF vs RBJ biquad (float64 impulse responses) ========
+peak      f0=  1000 Q=  1.0 g=  12: max|h_svf-h_rbj| = 1.03e-15
+peak      f0=    50 Q= 4.32 g= -12: max|h_svf-h_rbj| = 1.17e-14
+lowshelf  f0=   200 Q=0.707 g=   9: max|h_svf-h_rbj| = 1.16e-14
+highshelf f0=  6000 Q=0.707 g=  -6: max|h_svf-h_rbj| = 1.11e-16
+hp        f0=    30 Q=0.707 g=   0: max|h_svf-h_rbj| = 2.16e-14
+lp        f0= 15000 Q=0.707 g=   0: max|h_svf-h_rbj| = 4.16e-17
+
+======== A2. Orfanidis / Vicanek design verification at fs=48k ========
+Orfanidis f0=1000 Q=1.0 g=12: |H(0)|=1.000000 |H(pi)|=1.003242 (G1 target 1.003242, analog 1.003242) |H(w0)|dB=12.0000 (target 12) peak at 1000.0 Hz; BW@GB = 0.13089 rad (target w0/Q=0.13090)
+Vicanek   f0=1000 Q=1.0 g=12: |H(0)|=1.000000 |H(w0)|dB=12.0000 extremum at 1000.0 Hz; |H(pi)|dB=0.046 vs analog 0.028; pole radii [0.9677 0.9677], zero radii [0.8776 0.8776]
+Orfanidis f0=10000 Q=1.0 g=12: |H(0)|=1.000000 |H(pi)|=1.375243 (G1 target 1.375243, analog 1.375243) |H(w0)|dB=12.0000 (target 12) peak at 10000.0 Hz; BW@GB = 1.30898 rad (target w0/Q=1.30900)
+Vicanek   f0=10000 Q=1.0 g=12: |H(0)|=1.000000 |H(w0)|dB=12.0000 extremum at 10000.0 Hz; |H(pi)|dB=3.985 vs analog 2.768; pole radii [0.7203 0.7203], zero radii [0.3371 0.1684]
+Orfanidis f0=16000 Q=2.0 g=-12: |H(0)|=1.000000 |H(pi)|=0.669439 (G1 target 0.669439, analog 0.669439) |H(w0)|dB=-12.0000 (target -12) peak at 16000.0 Hz; BW@GB = 1.04719 rad (target w0/Q=1.04720)
+Vicanek   f0=16000 Q=2.0 g=-12: |H(0)|=1.000000 |H(w0)|dB=-12.0000 extremum at 16000.0 Hz; |H(pi)|dB=-5.937 vs analog -3.486; pole radii [0.3518 0.3518], zero radii [0.7543 0.7543]
+Orfanidis f0=19000 Q=3.0 g=12: |H(0)|=1.000000 |H(pi)|=1.629819 (G1 target 1.629819, analog 1.629819) |H(w0)|dB=12.0000 (target 12) peak at 19000.0 Hz; BW@GB = 0.82902 rad (target w0/Q=0.82903)
+Vicanek   f0=19000 Q=3.0 g=12: |H(0)|=1.000000 |H(w0)|dB=12.0000 extremum at 19000.0 Hz; |H(pi)|dB=6.041 vs analog 4.243; pole radii [0.8124 0.8124], zero radii [0.4507 0.4507]
+Vicanek LP f0=1000 Q=0.707: |H(0)|=1.000000, |H(w0)|=0.70700 (target Q=0.707); HP |H(w0)|=0.70700
+Vicanek LP f0=15000 Q=0.707: |H(0)|=1.000000, |H(w0)|=0.70700 (target Q=0.707); HP |H(w0)|=0.70700
+Vicanek LP f0=15000 Q=3.0: |H(0)|=1.000000, |H(w0)|=3.00000 (target Q=3.0); HP |H(w0)|=3.00000
+
+======== B. Magnitude deviation from analog prototype (dB), 20 Hz .. min(20k, 0.9999*fs/2) ========
+kind  fs     f0     Q    gain | RBJ maxdev@f (dev@20k) | Orfanidis maxdev | Vicanek maxdev
+peak  44100   1000  1.0  +12 |   -0.05@  6842 ( -0.04) |   -0.02@  7293 ( -0.01) |   +0.02@ 20000 ( +0.02)
+peak  44100   5000  1.0  +12 |   -1.11@ 14060 ( -0.96) |   -0.26@ 14529 ( -0.13) |   +0.34@ 20000 ( +0.34)
+peak  44100  10000  1.0  +12 |   -3.82@ 18250 ( -3.70) |   +0.75@  5475 ( -0.41) |   +0.84@ 20000 ( +0.84)
+peak  44100  10000  0.5  +12 |   -6.52@ 20000 ( -6.52) |   +6.68@  2304 ( +1.26) |   +0.96@ 20000 ( +0.96)
+peak  44100  15000  1.0  +12 |   -7.48@ 20000 ( -7.48) |   +4.01@  7144 ( +0.19) |   +0.75@ 20000 ( +0.75)
+peak  44100  15000  2.0  +12 |   -5.76@ 17814 ( -4.88) |   +0.88@ 10109 ( -0.62) |   +0.72@ 20000 ( +0.72)
+peak  44100  18000  2.0  -12 |   +8.43@ 20000 ( +8.43) |   -2.52@ 12077 ( +0.05) |   -1.25@ 20000 ( -1.25)
+peak  48000   1000  1.0  +12 |   -0.04@  7156 ( -0.04) |   -0.02@  7628 ( -0.01) |   +0.01@ 20000 ( +0.01)
+peak  48000   5000  1.0  +12 |   -0.95@ 14782 ( -0.87) |   -0.23@ 15302 ( -0.17) |   +0.22@ 20000 ( +0.22)
+peak  48000  10000  1.0  +12 |   -3.30@ 19288 ( -3.28) |   +0.61@  5523 ( -0.47) |   +0.53@ 20000 ( +0.53)
+peak  48000  10000  0.5  +12 |   -5.28@ 20000 ( -5.28) |   +1.60@  3561 ( -0.28) |   +0.63@ 20000 ( +0.63)
+peak  48000  15000  1.0  +12 |   -6.07@ 20000 ( -6.07) |   +1.41@  7828 ( -0.33) |   +0.41@ 20000 ( +0.41)
+peak  48000  15000  2.0  +12 |   -4.83@ 18187 ( -4.38) |   +0.71@ 10197 ( -0.56) |   +0.37@ 20000 ( +0.37)
+peak  48000  18000  2.0  -12 |   +6.70@ 20000 ( +6.70) |   -1.03@ 11932 ( +0.27) |   -0.76@ 20000 ( -0.76)
+peak  96000   1000  1.0  +12 |   -0.01@ 10232 ( -0.01) |   -0.00@ 10964 ( -0.00) |   +0.00@ 20000 ( +0.00)
+peak  96000   5000  1.0  +12 |   -0.26@ 20000 ( -0.26) |   -0.08@ 20000 ( -0.08) |   +0.01@ 20000 ( +0.01)
+peak  96000  10000  1.0  +12 |   -0.85@ 20000 ( -0.85) |   -0.14@ 20000 ( -0.14) |   +0.02@ 20000 ( +0.02)
+peak  96000  10000  0.5  +12 |   -0.97@ 20000 ( -0.97) |   +0.41@  3916 ( +0.07) |   +0.03@ 20000 ( +0.03)
+peak  96000  15000  1.0  +12 |   -1.09@ 20000 ( -1.09) |   +0.31@  8432 ( +0.02) |   +0.01@ 20000 ( +0.01)
+peak  96000  15000  2.0  +12 |   -1.17@ 20000 ( -1.17) |   +0.13@ 10501 ( -0.10) |   +0.01@ 20000 ( +0.01)
+peak  96000  18000  2.0  -12 |   +1.04@ 14757 ( +1.01) |   -0.19@ 12567 ( +0.00) |   -0.02@ 20000 ( -0.02)
+lp    44100  10000 0.707 | RBJ  -23.54@ 20000 (-23.54) | VicMatched   +1.52@ 20000 | VicSimple   -1.26@ 18062
+lp    44100  15000 0.707 | RBJ  -16.72@ 20000 (-16.72) | VicMatched   +1.01@ 20000 | VicSimple   -1.15@ 17876
+lp    44100  18000 0.707 | RBJ   -8.43@ 20000 ( -8.43) | VicMatched   +0.47@ 20000 | VicSimple   -1.03@ 17661
+hshelf  44100   8000 0.707  +6 | RBJ maxdev   +0.47@ 12224 (dev@20k  +0.16)
+hshelf  44100  12000 0.707  +6 | RBJ maxdev   +1.03@ 16454 (dev@20k  +0.72)
+lp    48000  10000 0.707 | RBJ  -15.18@ 20000 (-15.18) | VicMatched   +0.91@ 20000 | VicSimple   -1.27@ 19657
+lp    48000  15000 0.707 | RBJ   -9.79@ 20000 ( -9.79) | VicMatched   +0.61@ 20000 | VicSimple   -1.19@ 19522
+lp    48000  18000 0.707 | RBJ   -4.25@ 20000 ( -4.25) | VicMatched   +0.29@ 20000 | VicSimple   -1.09@ 19321
+hshelf  48000   8000 0.707  +6 | RBJ maxdev   +0.40@ 12416 (dev@20k  +0.16)
+hshelf  48000  12000 0.707  +6 | RBJ maxdev   +0.88@ 16915 (dev@20k  +0.69)
+
+======== C. float32 structures vs float64 reference: SNR (dB) of output error, white noise input ========
+fs= 48000 peak     f0=   30 Q= 4.32 g=+12: DF1:  55.6  DF2:  61.0  TDF2:  58.3  SVF: 109.1  SVF64: 232.7  TDF2_64: 234.1 | DF coef-only f32 err at f0: -0.0024 dB; pole radius 1-r: f64 2.278e-04 f32 2.278e-04
+fs= 48000 peak     f0= 1000 Q=  1.0 g=+12: DF1: 111.8  DF2: 115.6  TDF2: 114.6  SVF: 136.7  SVF64: 284.8  TDF2_64: 286.3 | DF coef-only f32 err at f0: -0.0000 dB; pole radius 1-r: f64 3.219e-02 f32 3.219e-02
+fs= 48000 hp       f0=   20 Q=0.707 g= +0: DF1:  65.8  DF2:  68.1  TDF2:  71.9  SVF: 141.8  SVF64: 240.3  TDF2_64: 238.6 | DF coef-only f32 err at f0: -0.0001 dB; pole radius 1-r: f64 1.850e-03 f32 1.850e-03
+fs= 48000 lowshelf f0=   40 Q=0.707 g= +9: DF1:  67.8  DF2:  69.6  TDF2:  69.4  SVF: 126.3  SVF64: 241.2  TDF2_64: 245.0 | DF coef-only f32 err at f0: +0.0046 dB; pole radius 1-r: f64 2.854e-03 f32 2.854e-03
+fs=192000 peak     f0=   30 Q= 4.32 g=+12: DF1:  36.8  DF2:  43.3  TDF2:  41.5  SVF: 107.4  SVF64: 215.2  TDF2_64: 218.7 | DF coef-only f32 err at f0: -1.3213 dB; pole radius 1-r: f64 5.695e-05 f32 5.695e-05
+fs=192000 peak     f0= 1000 Q=  1.0 g=+12: DF1:  92.3  DF2:  95.2  TDF2:  94.2  SVF: 129.6  SVF64: 268.2  TDF2_64: 268.0 | DF coef-only f32 err at f0: -0.0000 dB; pole radius 1-r: f64 8.166e-03 f32 8.166e-03
+fs=192000 hp       f0=   20 Q=0.707 g= +0: DF1:  50.4  DF2:  48.4  TDF2:  52.4  SVF: 129.9  SVF64: 226.2  TDF2_64: 223.7 | DF coef-only f32 err at f0: -0.0279 dB; pole radius 1-r: f64 4.628e-04 f32 4.628e-04
+fs=192000 lowshelf f0=   40 Q=0.707 g= +9: DF1:  51.4  DF2:  54.6  TDF2:  56.5  SVF: 123.6  SVF64: 221.7  TDF2_64: 229.0 | DF coef-only f32 err at f0: -0.0224 dB; pole radius 1-r: f64 7.142e-04 f32 7.142e-04
+
+======== D. Butterworth section Qs (analog prototype) ========
+order 1 (6 dB/oct): Q = [] + 1st-order section
+order 2 (12 dB/oct): Q = [0.7071]
+order 3 (18 dB/oct): Q = [1.0] + 1st-order section
+order 4 (24 dB/oct): Q = [0.5412, 1.3066]
+order 5 (30 dB/oct): Q = [0.618, 1.618] + 1st-order section
+order 6 (36 dB/oct): Q = [0.5176, 0.7071, 1.9319]
+order 7 (42 dB/oct): Q = [0.555, 0.8019, 2.247] + 1st-order section
+order 8 (48 dB/oct): Q = [0.5098, 0.6013, 0.9, 2.5629]
+
+======== E. Period-2 coefficient switching: spectral radius of A2*A1 (direct form vs TPT SVF), fs=48k ========
+C:\Users\nmjuk\AppData\Local\Temp\claude\s\517150729825\scratchpad\zeq_measure.py:291: RuntimeWarning: overflow encountered in matmul
+  v = (A_df(f1, q1, 48000) if n % 2 == 0 else A_df(f2, q2, 48000)) @ v
+C:\Users\nmjuk\AppData\Local\Temp\claude\s\517150729825\scratchpad\zeq_measure.py:291: RuntimeWarning: invalid value encountered in matmul
+  v = (A_df(f1, q1, 48000) if n % 2 == 0 else A_df(f2, q2, 48000)) @ v
+direct form worst rho(A2A1) = 5.2092 for (f1,Q1,f2,Q2)=(np.float64(19961.74), np.float64(26.58), np.float64(105.09), np.float64(7.12))
+TPT SVF     worst rho(A2A1) = 0.999864 for (np.float64(22.69), np.float64(24.64), np.float64(31.68), np.float64(27.26))
+TPT SVF max spectral norm ||A|| over samples = 1.000000
+after 2000 alternating steps: |state| direct form = nan, SVF = 2.870e-05
+done part 1
