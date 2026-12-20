@@ -204,13 +204,16 @@ il confronto va letto come indicativo.
   le funzioni future, US 11889280, US 12114137 e US 5572443 (miscela o passaggio tra fase minima e lineare) e
   US 6,625,629 (partizionamento della convoluzione), elencati nel report di ricerca (RESEARCH.md).
 - Validazione d'ascolto della funzione proportional-Q del modo Musical e della scelta "esatto ai centri".
-- Motore di stabilità esteso (analisi dei picchi tra bande, avvisi configurabili) e fase lineare/mista (M6).
+- Motore di stabilità esteso (analisi dei picchi tra bande, avvisi configurabili).
+- Fase mista: implementata nella libreria (`PHASE_BEHAVIOUR.md` §3), non offerta fino alla verifica brevettuale.
+- Rilevatore di risonanze: un secondo percorso sull'inviluppo dei parziali, per le risonanze visibili solo attraverso i
+  parziali di materiale tonale pulito (§9.4), e la calibrazione delle soglie su un corpus reale etichettato.
 
-## 9. Componenti delle funzioni avanzate (M6)
+## 9. Funzioni avanzate (M6, nel plugin dalla 0.2.0)
 
-I modelli che seguono sono implementati e testati in `Source/DSP` (opzione CMake `-DZYGOTE_EQ_M6=ON`) ma **non sono
-ancora collegati al plugin**: nessun parametro o controllo della GUI li usa in v0.1.0. Le scelte vengono dal report di
-ricerca (`RESEARCH.md`); le soglie marcate come proposte vanno calibrate su materiale reale.
+I modelli che seguono sono implementati in `Source/DSP`, testati e collegati al plugin dalla 0.2.0 (parametri,
+processore, interfaccia). La fase lineare è descritta in `PHASE_BEHAVIOUR.md`. Le scelte vengono dal report di ricerca
+(`RESEARCH.md`); le soglie marcate come proposte vanno calibrate su materiale reale.
 
 ### 9.1 Banda adattiva (Adaptive Spectral EQ)
 
@@ -226,7 +229,12 @@ Una banda agisce solo finché vale una condizione misurabile: il livello nella s
   W = 6 dB / sensitivity; balistica in dB, attacco τ ≥ max(utente, Q/(π f)), rilascio ≥ 4 volte l'attacco.
 - Audio in forma parallela: y = x + (10^(g/20) − 1)·BP_{f,Q}(x). I coefficienti del passa-banda non cambiano mai
   mentre la banda lavora; si muove solo il guadagno in avanti, quindi la struttura è stabile per costruzione qualunque
-  sia la modulazione (proposta della nota di ricerca sulle bande adattive).
+  sia la modulazione (proposta della nota di ricerca sulle bande adattive). Il passa-banda audio è una SVF trapezoidale:
+  quando l'utente sposta frequenza o Q (valori smussati 20 ms nel dominio logaritmico) i filtri si riprogettano senza
+  azzerare gli stati.
+- Nel plugin: quattro bande in serie dopo l'equalizzatore grafico, ciascuna con il rivelatore sul proprio ingresso (mono),
+  sempre IIR anche in fase lineare; una banda spenta torna a 0 dB esatti (aggancio sotto 10⁻⁴ dB) e smette di essere
+  calcolata finché non viene riaccesa (stati azzerati al risveglio).
 
 ### 9.2 Compensazione del guadagno
 
@@ -284,6 +292,9 @@ melodia si muovono con le note e sono spiegati da una serie armonica, una risona
    parziale spiegato, S_xnote = min(1, classi di F0 distinte/3) quando le trame tonali sono almeno il 20% della vita
    della traccia, 1 altrimenti. Suggerimento a C ≥ 0.6, indicazione forte a C ≥ 0.8; taglio suggerito
    −min(P − 3 dB, 12 dB) con Q limitato a 2–30.
+7. **Un candidato per risonanza**: la struttura fine dello spettro a lungo termine può lasciare più massimi locali (e
+   tracce) sulla stessa collina; un candidato entro metà della larghezza di banda (almeno 1/24 d'ottava) di uno più forte è
+   la stessa risonanza e viene scartato (su un segnale reale una risonanza dava quattro candidati a 2.47–2.54 kHz).
 
 Differenze dichiarate rispetto alla proposta di ricerca: la mediana su ±1/3 d'ottava è sostituita dal pavimento a
 fianchi (la mediana si alzava sulle gonne della risonanza e sottostimava P e Q); la stabilità è relativa alla banda
@@ -291,3 +302,32 @@ invece che in cent assoluti (una risonanza larga ha un massimo che ondeggia entr
 sotto-punteggio (coerenza del decadimento con 27.3·B dB/s) non è implementato, perché richiede interruzioni
 dell'eccitazione; **una risonanza visibile solo attraverso i parziali di materiale tonale pulito**, senza contenuto a
 banda larga, **non viene rilevata** da questa versione (serve un secondo percorso sull'inviluppo dei parziali).
+
+### 9.5 Spectral Problem Finder
+
+Confronta lo spettro a lungo termine dell'ingresso con la **tendenza del programma stesso**, mai con una curva "giusta":
+riporta le regioni che si scostano dall'inclinazione complessiva dello stesso materiale, di quanto (misurato), cosa si
+sente di solito in quella regione e una mossa di partenza. Un risultato è un motivo per ascoltare, non un verdetto (uno
+strumento basso deve essere forte nei bassi).
+
+- **Spettro**: trame di Hann di N campioni (circa 5.9 Hz per bin), hop N/2; trame sotto −70 dBFS escluse; potenza per
+  banda a terzi d'ottava (centri IEC 61260 in base 10, 20 Hz–20 kHz) con ogni bin pesato per la sua sovrapposizione con la
+  banda (con i bin interi le bande basse, larghe 1–2 bin, oscillavano di ±3 dB); media con integratore di 10 s.
+- **Tendenza**: retta di Theil–Sen dei livelli di banda (dB) contro log₂ f su 50 Hz–12.5 kHz (mediana delle pendenze a
+  coppie, intercetta mediana), robusta alle stesse regioni che deve trovare. Per ogni regione la retta si stima **senza** la
+  regione e una banda di guardia per lato, poi una seconda volta senza le bande a più di 3 dB dalla prima retta: una
+  caratteristica larga non piega la retta con cui viene misurata (una buca di −10 dB larga due ottave a 4 kHz veniva
+  altrimenti assorbita per metà, e la retta estrapolata segnalava un falso eccesso nell'ottava più alta).
+- **Scarto** D_b = L_b − retta_b; lo scarto di una regione è la media dei D_b delle sue bande.
+- **Regioni** (soglie in dB, proposte di progetto): rumble 20–40 Hz (+6), boom 50–125 (+4), mud 160–400 (+3), boxiness
+  500–1000 (+3), honk 1250–2000 (+3), harshness 2500–5000 (+3), sibilanza 6300–10000 (+4), top brillante 12500–20000 (+4);
+  carenze: thin 50–250 (−5), dull 2500–8000 (−5), mancanza d'aria 12500–20000 (−6); più le singole bande a terzi d'ottava 4
+  dB sopra entrambe le vicine (enfasi stretta, da esaminare con il rilevatore di risonanze).
+- **Confidenza**: un risultato richiede |D| ≥ soglia; confidenza = smoothstep(|D|, soglia − 1.5 dB, soglia + 2.5 dB)
+  (0.32 alla soglia, 1 a 2.5 dB oltre) × min(1, secondi analizzati / 10); nessun risultato prima di 3 s.
+- **Azione nel plugin** (solo su clic, annullabile): per il rumble passa-alto a 30 Hz, 24 dB/ottava; per le altre regioni
+  metà dello scarto misurato, al massimo 4 dB, sui fader della regione.
+
+Prove (test `[problems]`): rumore rosa senza risultati sopra 0.5 di confidenza, silenzio e meno di 3 s senza risultati;
+una campana +8 dB Q 1 a 250 Hz trovata come mud con scarto 5.6 dB; rumble (25 Hz), thin (passa-alto 250 Hz) e dull
+(−10 dB Q 0.7 a 4 kHz) trovati; risultati identici a −20 dB d'ingresso.

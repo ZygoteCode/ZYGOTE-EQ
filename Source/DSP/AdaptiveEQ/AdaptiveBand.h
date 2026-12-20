@@ -47,6 +47,8 @@ public:
     double process (int channel, double x) noexcept;
 
     [[nodiscard]] double gainDb() const noexcept { return gain; }
+    /** Disabled and back at exactly 0 dB: the caller may skip the band (and reset() it on waking). */
+    [[nodiscard]] bool isIdle() const noexcept { return ! settings.enabled && gain == 0.0; }
     [[nodiscard]] double detectorDb() const noexcept { return level; }
 
 private:

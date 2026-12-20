@@ -70,7 +70,7 @@ public:
     /** Latency of the playing response (0 when none plays). */
     [[nodiscard]] int latencySamples() const noexcept;
 
-    /** Feeds the input (always, so the histories stay warm) and writes per channel the FIR output of
+    /** Feeds the input (while linear phase is wanted or playing) and writes per channel the FIR output of
         the playing response (with slot cross-fades) into wet, and the input delayed by the playing
         latency into dry. n <= kMaxChunk. */
     void process (const double* const* in, double* const* wet, double* const* dry, int numChannels, int n) noexcept;
@@ -98,8 +98,10 @@ private:
     std::array<std::vector<double>, kMaxChannels> delay;
     int delayMask = 0, delayWrite = 0;
 
-    // Audio-thread state.
-    bool playing = false, pendingSwitch = false, fading = false;
+    // Audio-thread state. The histories are fed only while linear phase is wanted or playing; a
+    // response may take over once they hold a full FIR length (fed >= N + B).
+    bool playing = false, pendingSwitch = false, fading = false, feeding = false;
+    int fed = 0;
     LinearQuality activeQuality = LinearQuality::High, incomingQuality = LinearQuality::High;
     int activeSlot = -1, incomingSlot = -1, offeredSlot = -1, requestedQuality = -1;
     double fade = 0.0, fadeStep = 0.0;

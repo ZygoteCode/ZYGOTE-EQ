@@ -1,4 +1,4 @@
-# Manuale d'uso — ZYGOTE EQ 0.1.0
+# Manuale d'uso — ZYGOTE EQ 0.2.0
 
 ZYGOTE EQ è un equalizzatore grafico a 10, 15 o 31 bande. I testi dell'interfaccia sono in inglese; qui sono riportati
 tra virgolette o in maiuscolo come appaiono.
@@ -66,14 +66,65 @@ rinomina, duplica, elimina (nel cestino), apri cartella e descrizione del preset
 avvertenze). I preset sono punti di partenza: ascoltare sempre il risultato nel contesto. UNDO/REDO (Ctrl+Z / Ctrl+Y)
 annullano i gesti completi.
 
-## 8. Barra di stato
+## 8. Fase minima o lineare
+
+La riga sotto i modi sceglie **MIN PHASE** (filtri IIR, latenza zero) o **LINEAR** (un FIR con esattamente lo stesso
+modulo e nessuno sfasamento). QUALITY regola la lunghezza del FIR: Standard 4096, High 8192, Max 16384 tap a 48 kHz, con
+latenza di 48, 91 o 176 ms; più lungo = più preciso alle basse frequenze. La latenza è comunicata all'host, che la
+compensa. Al cambio l'uscita sfuma brevemente (10 ms giù e 10 ms su) e il passaggio avviene dopo 0.1–0.4 s, il tempo di
+preparare il FIR. La fase lineare evita la distorsione di fase ma introduce pre-ringing sui movimenti forti a bassa
+frequenza: confrontare a orecchio.
+
+## 9. Compensazione del guadagno
+
+**OFF**, **CURVE** o **PROGRAM**: compensa la variazione di livello che la curva produce, così un confronto con il
+bypass o tra curve non è deciso dal volume. CURVE la calcola su uno spettro di riferimento (−4.5 dB/ottava), PROGRAM sullo
+spettro a lungo termine del segnale in ingresso (5 s). WEIGHTING sceglie RMS (potenza) o Loudness (K-weighting
+BS.1770, più vicino alla percezione). Il valore applicato è mostrato accanto (GC … dB). Non insegue le bande adattive.
+
+## 10. Confronto A / B / C
+
+A, B e C sono tre curve indipendenti: passare da una all'altra conserva le modifiche di ciascuna (la prima volta uno slot
+nuovo parte come copia della curva corrente). COPY copia uno slot in un altro. MATCH fa ascoltare ogni curva alla loudness
+dell'ingresso (compensazione Program K-pesata), così si confronta il timbro e non il volume. Fase, compensazione e bypass
+sono impostazioni di sessione: restano uguali per i tre slot e non vengono toccati dai preset.
+
+## 11. Bande adattive (pagina ADAPTIVE)
+
+Quattro bande che agiscono solo mentre una condizione è vera. Ogni colonna: BAND n (accensione), FREQ, Q, THRESH, RANGE
+(massimo taglio o boost), ATTACK, RELEASE, SENS (sensibilità: ginocchio di 6 dB diviso per questo valore), Cut / Boost e
+Relative / Absolute. In **Relative** la soglia è in dB sopra l'intorno spettrale (mezza ottava per lato): la banda agisce
+quando la sua regione sporge rispetto alle vicine, qualunque sia il livello d'ingresso (adatta a risonanze e sibilanze).
+In **Absolute** la soglia è un livello in dBFS. La barra sotto il titolo mostra il guadagno applicato in quel momento e il
+livello misurato; il display disegna la curva della banda mentre agisce.
+
+## 12. Analisi (pagina ANALYSIS) e ascolto
+
+- **ANALYSE RESONANCES** accende il rilevatore di risonanze: elenca frequenza, Q, prominenza, confidenza e taglio
+  suggerito; passando col mouse si vedono i cinque sotto-punteggi. Un suggerimento appare dal 60 %, un'indicazione forte
+  dall'80 %. I parziali delle note non sono riportati come risonanze; servono alcuni secondi di materiale con contenuto a
+  banda larga (respiri, consonanti, transienti, stanza). ADAPT mette una banda adattiva sulla risonanza.
+- **FIND PROBLEMS** confronta lo spettro a lungo termine con la tendenza del programma stesso ed elenca le regioni che se ne
+  scostano (dopo 3 s): titolo, intervallo, scarto misurato e confidenza; il tooltip spiega cosa si sente di solito e cosa
+  provare. APPLY applica una mossa di partenza sui fader (metà dello scarto, al massimo 4 dB; per il rumble un passa-alto
+  a 30 Hz). Tutto è annullabile; nulla viene applicato senza un clic.
+- **LISTEN** su una riga, oppure **Alt + trascinamento** sul display, fa ascoltare solo quella regione dell'ingresso
+  (passa-banda a 0 dB); la barra di stato mostra LISTENING.
+
+## 13. Loudness
+
+Sotto i meter: loudness BS.1770 di ingresso e uscita, momentary (M, 400 ms), short-term (S, 3 s) e integrated (I,
+con gate), in LUFS. RESET riavvia la misura integrata.
+
+## 14. Barra di stato
 
 Mostra il comportamento reale della curva corrente: scarto dagli slider ai centri delle bande, picco e minimo della
-risposta, avvisi (boost oltre +15 dB, target più fine della risoluzione). A destra latenza (0 campioni in questa
-versione) e sample rate.
+risposta, avvisi (boost oltre +15 dB, target più fine della risoluzione). A destra modo di fase, latenza in campioni e
+millisecondi e sample rate.
 
-## 9. Limiti della versione 0.1.0
+## 15. Limiti della versione 0.2.0
 
-Solo fase minima (le modalità a fase lineare e mista arriveranno in seguito); funzioni adattive, rilevazione di
-risonanze, audition, confronto A/B/C e compensazione del guadagno non sono ancora presenti; non sono stati fatti test
-d'ascolto formali. Vedere `DEVELOPMENT_ROADMAP.md`.
+La fase mista non è offerta (verifica brevettuale in sospeso). Il rilevatore di risonanze non vede una risonanza che si
+manifesta solo attraverso i parziali di materiale tonale pulito; le soglie di rilevatore e problem finder sono proposte di
+progetto non ancora calibrate su materiale reale etichettato. Non sono stati fatti test d'ascolto formali né prove in una
+serie di DAW. Vedere `DEVELOPMENT_ROADMAP.md`.

@@ -13,46 +13,72 @@ ZYGOTE EQ è un equalizzatore grafico VST3 (più versione Standalone) in C++20 s
 | test | `Tests/` | unit, integrazione, host VST3 reale |
 | ricerca | `Research/Python` | prototipi e validazione indipendente (NumPy/SciPy) |
 
-## 2. Flusso del segnale (fase minima, v0.1.0)
+## 2. Flusso del segnale (0.2.0)
 
 ```
 ingresso ─► guadagno d'ingresso (smussato 10 ms)
-        ─► codifica stereo (Stereo / Mid / Side / Left / Right)
-        ─► catena: N bande grafiche (campane matched, ZPBA) ─► passa-alto Butterworth ─► passa-basso Butterworth
-             (sezioni SVF trapezoidali; durante un cambio strutturale due catene in crossfade)
-        ─► decodifica stereo ─► guadagno d'uscita ─► crossfade di bypass (20 ms) ─► uscita
+        ─► equalizzatore grafico, una delle due realizzazioni:
+             fase minima: codifica stereo ─► N campane matched (ZPBA) ─► passa-alto ─► passa-basso ─► decodifica
+                          (sezioni SVF trapezoidali; durante un cambio strutturale due catene in crossfade)
+             fase lineare: FIR(L), FIR(R) dello stesso modulo (convoluzione partizionata, due slot)
+                          ─► combinazione esatta per il modo stereo con gli ingressi ritardati della latenza
+        ─► 4 bande adattive in serie (forma parallela y = x + (K − 1)·BP(x), rivelatore relativo o assoluto)
+        ─► compensazione del guadagno (Curve / Program, RMS o K-pesata; smussata 250 ms)
+        ─► guadagno d'uscita ─► bypass (ingresso grezzo ritardato della latenza, crossfade 20 ms)
+        ─► audition (passa-banda 0 dB dell'ingresso allineato, dissolvenza 10 ms)
+        ─► dissolvenza di cambio fase (10 ms giù, cambio nel silenzio, 10 ms su) ─► uscita
 ```
 
-La parte non elaborata (per esempio il Side in modo Mid) passa invariata. Latenza: 0 campioni. Ingressi mono: la catena
-elabora sempre il canale unico.
+La parte non elaborata (per esempio il Side in modo Mid) passa invariata e, in fase lineare, ritardata della latenza.
+Latenza: 0 campioni in fase minima, N/2 + 256 in fase lineare (`PHASE_BEHAVIOUR.md`). Ingressi mono: si elabora sempre
+il canale unico. In fase lineare stabile la catena IIR non gira; viene riscaldata sulla storia d'ingresso prima di
+tornare a fase minima. Le bande adattive spente e a riposo non vengono calcolate.
 
 ## 3. Modello dei parametri
 
-70 parametri automatizzabili con ID stabili (`Source/Parameters/ParameterLayout.h`): layout, modo di banda, curve
-scale, musical width, tre insiemi separati di guadagni (`g10_01…`, `g15_01…`, `g31_01…`), passa-alto e passa-basso
-(accensione, frequenza, pendenza), guadagni d'ingresso e d'uscita, modo stereo, bypass. Nel callback audio i valori si
-leggono tramite puntatori atomici in cache (`ParameterReader`), senza lock.
+114 parametri automatizzabili con ID stabili (`Source/Parameters/ParameterLayout.h`): layout, modo di banda, curve scale,
+musical width, tre insiemi separati di guadagni (`g10_01…`, `g15_01…`, `g31_01…`), passa-alto e passa-basso (accensione,
+frequenza, pendenza), guadagni d'ingresso e d'uscita, modo stereo, bypass; dalla 0.2.0 modo di fase, qualità lineare,
+modo e pesatura della compensazione e 4 × 10 parametri delle bande adattive (`a1_on` … `a4_sens`). Nel callback audio i
+valori si leggono tramite puntatori atomici in cache (`ParameterReader`), senza lock.
 
-Lo stato salvato è l'albero dell'`AudioProcessorValueTreeState` con la proprietà `stateVersion` (1). Undo/redo passano
-per l'`UndoManager` dell'APVTS; l'editor apre una nuova transazione quando nessun pulsante del mouse è premuto, così ogni
-gesto completo è un passo di undo.
+**Impostazioni di sessione.** Bypass, modo di fase, qualità e compensazione del guadagno appartengono alla sessione, non
+a una curva: preset e slot A/B/C non li salvano né li cambiano. Le bande adattive invece fanno parte della curva.
 
-## 4. Contratto real-time
+Lo stato salvato è l'albero dell'`AudioProcessorValueTreeState` con la proprietà `stateVersion` (2) e un figlio `ABC`
+(slot attivo, level match, istantanee degli slot). Uno stato della versione 1 si carica con i valori predefiniti delle
+impostazioni nuove. Undo/redo passano per l'`UndoManager` dell'APVTS; l'editor apre una nuova transazione quando nessun
+pulsante del mouse è premuto, così ogni gesto completo è un passo di undo.
 
-- Nessuna allocazione, lock, I/O o logging in `process()`: buffer e catene preallocati in `prepare()`.
-- Decisioni di controllo (soluzioni ZPBA, smoothing, ricalcolo coefficienti, crossfade) ai passi di controllo su un
-  contatore globale di campioni: l'uscita non dipende da come l'host divide i blocchi.
-- Meter pubblicati con atomici (massimi accumulati con compare-exchange, letti e azzerati dalla GUI).
-- Dati per l'analizzatore tramite due ring SPSC wait-free (pre e post, mono), che scartano invece di sovrascrivere.
+## 4. Contratto real-time e thread
+
+- Nessuna allocazione, lock, I/O o logging in `process()`: buffer, catene, convolutori e progettisti preallocati in
+  `prepare()` (test: zero allocazioni con curva in movimento, passaggi di slot, audition e compensazione attive).
+- Decisioni di controllo (soluzioni ZPBA, smoothing, coefficienti, crossfade, cambi di fase) ai passi di controllo su un
+  contatore globale di campioni: l'uscita non dipende da come l'host divide i blocchi (test bit per bit).
+- **Thread di servizio** (uno per istanza, priorità bassa): progetta le risposte a fase lineare e fa girare il rilevatore
+  di risonanze e il problem finder. Passaggio delle risposte senza lock: l'audio offre uno slot fermo (atomico), il
+  servizio lo scrive e lo pubblica (atomico, release/acquire), l'audio lo abilita, aspetta il primo blocco valido e
+  dissolve; lo slot in scrittura non viene mai calcolato. Il servizio usa un proprio `GraphicSolver` e una propria FFT di
+  caricamento (`RealFft` non è rientrante). Un mutex serializza il servizio con `prepareToPlay` e con il rendering
+  offline, dove è il thread dell'host a progettare prima di ogni blocco (`isNonRealtime()`): il thread audio in tempo
+  reale non prende mai quel mutex.
+- La latenza è riportata all'host dal message thread (timer a 10 Hz che la calcola dai parametri) e in `prepareToPlay` /
+  `setStateInformation`.
+- Meter e loudness pubblicati con atomici; dati per analizzatore e analisi tramite ring SPSC wait-free che scartano
+  invece di sovrascrivere.
 - Sample rate supportate e testate: 44.1, 48, 88.2, 96, 176.4, 192 kHz.
-
-## 5. Analizzatore di spettro
+## 5. Analizzatore di spettro e analisi
 
 `dsp::SpectrumAnalyzer` gira sul thread della GUI con i campioni ricevuti dai ring: FFT di Hann (1024–32768 punti),
 hop N/4, normalizzazione a 0 dB per una sinusoide a fondo scala centrata su un bin, media esponenziale in potenza,
 traccia di picco con caduta fissa, smoothing a frazioni d'ottava (media di potenza dei bin nella banda, interpolazione
 dove la banda è più stretta di un bin), tilt di visualizzazione (0, 3 o 4.5 dB/ottava). L'analizzatore mostra il
 segnale e non partecipa al calcolo della risposta del filtro.
+
+Il rilevatore di risonanze e il problem finder (MATHEMATICAL_MODEL.md §9.4–9.5) ricevono il segnale d'ingresso (mono,
+prima dell'equalizzatore) da un ring dedicato, solo quando sono accesi, e girano sul thread di servizio; la GUI ne legge
+i risultati due volte al secondo sotto un mutex che il thread audio non usa.
 
 ## 6. Interfaccia
 
@@ -63,16 +89,23 @@ Stessa identità visiva di ZYGOTE COMP (tema grafite, manopole lavorate, Segoe U
 - riga modi: CLASSIC / PRECISION / MUSICAL, layout 10 / 15 / 31 (il cambio porta la curva nel nuovo layout campionando la
   curva target), modo stereo, visibilità di spettri pre/post, curve di banda e differenza, range verticale, impostazioni
   dell'analizzatore;
+- riga di elaborazione: fase minima / lineare e qualità, compensazione del guadagno (OFF / CURVE / PROGRAM, RMS o
+  Loudness) con il valore applicato, slot A / B / C con copia e MATCH (ogni curva ascoltata alla loudness dell'ingresso);
 - display della risposta (asse log 20 Hz–20 kHz, asse del guadagno calibrato, scala dBFS dello spettro a destra): curva
-  reale, target tratteggiato, curve delle bande, differenza target − risultato, marcatori trascinabili;
-- fader di banda: selezione multipla (Ctrl-click), movimento di gruppo con lo stesso offset, doppio clic a 0 dB, tasti
-  freccia, menu (reset, inverti, dimezza, appiattisci la selezione);
-- pannello laterale: meter IN/OUT (picco con hold, RMS), Input, Output, Scale, Width, passa-alto/basso;
+  reale (con le bande adattive come stanno agendo), target tratteggiato, curve delle bande, differenza target − risultato,
+  marcatori trascinabili, curve e rombi delle bande adattive, triangoli dei candidati di risonanza, regioni dei problemi,
+  banda in ascolto; Alt + trascinamento ascolta una regione dell'ingresso;
+- area inferiore in tre pagine: GRAPHIC (fader di banda: selezione multipla con Ctrl-click, movimento di gruppo, doppio
+  clic a 0 dB, tasti freccia, menu reset / inverti / dimezza / appiattisci), ADAPTIVE (quattro colonne con guadagno e
+  livello del rivelatore dal vivo), ANALYSIS (candidati di risonanza con i sotto-punteggi, problemi con spiegazione e
+  suggerimento; ascolto di ogni riga, risonanza → banda adattiva, problema → mossa di partenza sui fader, tutto annullabile);
+- pannello laterale: meter IN/OUT (picco con hold, RMS), loudness BS.1770 momentary / short-term / integrated di ingresso
+  e uscita con reset, Input, Output, Scale, Width, passa-alto/basso;
 - barra di stato: rapporto di stabilità della curva, latenza, sample rate.
 
 Ogni curva del display è calcolata dall'editor con lo stesso `makeDesign()` del percorso audio
 (`MATHEMATICAL_MODEL.md` §4). Accessibilità: titoli e descrizioni dei controlli, focus da tastiera, tooltip, contrasto
-del testo ≥ 7:1 sui pannelli, finestra ridimensionabile (1000×660 … 2400×1500).
+del testo ≥ 7:1 sui pannelli, finestra ridimensionabile (1100×720 … 2400×1500, predefinita 1280×860).
 
 ## 7. Preset
 

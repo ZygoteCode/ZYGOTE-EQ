@@ -378,6 +378,26 @@ void EqProcessor::startCrossfade (const StructureKey& key) noexcept
     fade = 0.0;
 }
 
+void EqProcessor::warmUpActiveChain() noexcept
+{
+    // The minimum-phase chain does not run while linear phase plays; before it is heard again it is
+    // reset and run over the recent input, like a chain built for a structural change.
+    if (fading)
+    {
+        activeChain = 1 - activeChain;
+        fading = false;
+    }
+    auto& chain = chains[(std::size_t) activeChain];
+    chain.resetState();
+    for (int i = 0; i < kPreRollSamples; ++i)
+    {
+        const int idx = (historyWrite + i) % kPreRollSamples;
+        double l = history[0][(std::size_t) idx];
+        double r = preparedChannels > 1 ? history[1][(std::size_t) idx] : 0.0;
+        chain.frame (l, r);
+    }
+}
+
 void EqProcessor::updateAdaptive (bool snapValues) noexcept
 {
     for (int k = 0; k < kNumAdaptiveBands; ++k)
@@ -458,7 +478,11 @@ void EqProcessor::controlTick() noexcept
     if (phaseFade == PhaseFade::None)
     {
         if ((wantLinear && linear.switchPending()) || (! wantLinear && phaseLinear))
+        {
             phaseFade = PhaseFade::Out;
+            if (phaseLinear && ! wantLinear)
+                warmUpActiveChain();
+        }
     }
     else if (phaseFade == PhaseFade::Out && phaseGain <= 0.0)
     {
@@ -535,10 +559,17 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
             const double x0 = xBuf[0][(std::size_t) i], x1 = xBuf[1][(std::size_t) i];
             const double u0 = uBuf[0][(std::size_t) i], u1 = uBuf[1][(std::size_t) i];
 
-            // Minimum-phase graphic equalizer.
+            // Minimum-phase graphic equalizer (not run while linear phase plays steadily).
             double l = x0, r = x1;
-            chains[(std::size_t) activeChain].frame (l, r);
-            if (fading)
+            const bool minimumNeeded = ! phaseLinear || phaseFade != PhaseFade::None;
+            if (minimumNeeded)
+                chains[(std::size_t) activeChain].frame (l, r);
+            else if (fading)
+            {
+                activeChain = 1 - activeChain; // nobody hears it: the new structure takes over at once
+                fading = false;
+            }
+            if (minimumNeeded && fading)
             {
                 double l2 = x0, r2 = x1;
                 chains[(std::size_t) (1 - activeChain)].frame (l2, r2);
@@ -580,9 +611,20 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
                 }
             }
 
-            // Adaptive bands, in series; each detects on its own (mono) input.
-            for (auto& band : adaptive)
+            // Adaptive bands, in series; each detects on its own (mono) input. Idle bands are skipped.
+            for (int k = 0; k < kNumAdaptiveBands; ++k)
             {
+                auto& band = adaptive[(std::size_t) k];
+                if (band.isIdle())
+                {
+                    adAsleep[(std::size_t) k] = true;
+                    continue;
+                }
+                if (adAsleep[(std::size_t) k])
+                {
+                    band.reset(); // waking: no stale filter or detector state
+                    adAsleep[(std::size_t) k] = false;
+                }
                 band.detect (C > 1 ? 0.5 * (l + r) : l);
                 l = band.process (0, l);
                 if (C > 1)

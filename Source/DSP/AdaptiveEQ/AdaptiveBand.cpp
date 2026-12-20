@@ -83,6 +83,8 @@ void AdaptiveBand::detect (double x) noexcept
     // Attack = moving away from 0 dB (more action), release = returning.
     const double a = std::abs (target) > std::abs (gain) ? aAttack : aRelease;
     gain = target + a * (gain - target);
+    if (target == 0.0 && std::abs (gain) < 1.0e-4)
+        gain = 0.0; // lands exactly, so a released band is an exact pass-through again
     linear = dbToAmplitude (gain);
 }
 

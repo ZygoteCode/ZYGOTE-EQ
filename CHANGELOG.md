@@ -3,6 +3,50 @@
 All notable changes to ZYGOTE EQ are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-20
+
+The advanced features of the specification, integrated into the plugin.
+
+### Added
+- **Linear phase** (Phase Mode: Minimum / Linear) with three FIR qualities (Standard / High / Max = 4096 / 8192 / 16384
+  taps at 48 kHz, the same time span at higher rates; latency N/2 + 256 samples reported to the host). The FIR is a
+  window-method realisation of the exact minimum-phase magnitude (zero-phase response from a 2x finer grid, Tukey window
+  with 25 % tapers). Measured against the design: ≤ 0.0024 dB above 200 Hz and ≤ 0.014 dB below on a musical curve at
+  every quality; 0.054 dB (High) above 200 Hz on the ±12 dB test battery.
+- Uniformly partitioned convolution with two impulse-response slots sharing one input history: a new curve takes over
+  by a 30 ms cross-fade without gap. FIR designs run on a service thread with a lock-free hand-over, or on the host thread
+  when rendering offline (deterministic renders). Stereo modes are exact in linear phase; bypass and untouched components
+  are delayed by the latency; switching phase mode fades out, switches at silence and fades in (10 + 10 ms).
+- **Adaptive Spectral EQ**: four bands (frequency, Q, threshold, range, cut/boost, relative/absolute detection, attack,
+  release, sensitivity); relative detection compares the band with its neighbourhood, independent of the input gain.
+- **Resonance detection** with confidence (prominence, persistence, stability, non-harmonicity, presence across notes),
+  suggested cut, audition and one-click conversion into an adaptive band.
+- **Spectral problem finder**: long-term third-octave spectrum against the programme's own Theil-Sen trend, with measured
+  deviation, explanation and a starting move that can be applied and undone.
+- **Spectral audition** of any region of the input (Alt + drag on the display, LISTEN in the analysis page).
+- **A/B/C comparison** with copy and level matching (each curve heard at the input's loudness).
+- **Gain compensation**: Off / Curve (reference spectrum) / Program (input's long-term spectrum), RMS or K-weighted.
+- **BS.1770 loudness meters** (momentary, short-term, integrated) for input and output, with reset.
+- Display: live adaptive band curves added to the actual response, resonance markers, problem regions, auditioned band;
+  bottom area with GRAPHIC / ADAPTIVE / ANALYSIS pages; processing row for phase, gain compensation and A/B/C.
+
+### Changed
+- 114 parameters (state version 2). Version-1 sessions load with the defaults of the new settings. Session settings
+  (bypass, phase mode, quality, gain compensation) are never stored in or changed by presets or A/B/C snapshots.
+- Default window 1280 × 860 (resizable 1100 × 720 – 2400 × 1500).
+- The separate M6 build option is gone: every component is part of the library and the plugin.
+
+### Performance
+- 31 bands Precision, stereo: 1.67 % of one core at 48 kHz (minimum phase), 0.96 % in linear phase High, 2.16 % with
+  linear phase, four adaptive bands and programme gain compensation all on (Ryzen 5 3600). Idle adaptive bands, the
+  minimum-phase chain during steady linear phase and the FIR history when linear phase is not wanted cost nothing.
+
+### Known limitations
+- Mixed phase is implemented in the DSP library but not offered until its patent situation is checked.
+- The resonance detector does not see a resonance that shows only through the partials of clean tonal material; detector
+  and problem-finder thresholds are design proposals, not yet calibrated on labelled real recordings.
+- No formal listening tests; tested in JUCE's VST3 host, not yet with plug-in validators or in a range of DAWs; binaries
+  are not code-signed.
 ## [0.1.0] - 2026-12-20
 
 First public release.

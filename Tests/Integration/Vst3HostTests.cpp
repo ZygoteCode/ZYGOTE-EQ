@@ -100,3 +100,29 @@ TEST_CASE ("Plugin state survives a host save / load cycle", "[vst3]")
     REQUIRE (restored != nullptr);
     CHECK (std::abs (restored->getValue() - 0.25f) < 1.0e-3f);
 }
+
+TEST_CASE ("Linear phase reports its latency through the VST3 interface", "[vst3][linear]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    auto plugin = loadPlugin (48000.0, 512);
+    plugin->enableAllBuses();
+    plugin->setPlayConfigDetails (2, 2, 48000.0, 512);
+    auto* phase = findParameter (*plugin, "Phase Mode");
+    REQUIRE (phase != nullptr);
+    phase->setValueNotifyingHost (1.0f); // Linear Phase (default quality High: 8192 taps)
+    plugin->prepareToPlay (48000.0, 512);
+    CHECK (plugin->getLatencySamples() == 8192 / 2 + 256);
+    juce::AudioBuffer<float> buffer (2, 512);
+    juce::MidiBuffer midi;
+    for (int b = 0; b < 40; ++b)
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 512; ++i)
+                buffer.setSample (c, i, (b == 0 && i == 0) ? 1.0f : 0.0f);
+        plugin->processBlock (buffer, midi);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 512; ++i)
+                REQUIRE (std::isfinite (buffer.getSample (c, i)));
+    }
+    plugin->releaseResources();
+}

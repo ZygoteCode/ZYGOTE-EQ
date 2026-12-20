@@ -246,6 +246,42 @@ TEST_CASE ("Linear phase accuracy per quality (measurement)", "[.measure]")
         }
         UNSCOPED_INFO ("quality " << q << " smooth/fixed: " << smooth.low << " / " << smooth.mid << " / " << smooth.high
                                   << " dB; rough: " << rough.low << " / " << rough.mid << " / " << rough.high << " dB");
+
+        // Pre-ringing of the vocal curve used for the screenshots (+2 dB 160 Hz, -3.5 dB 350 Hz, +4 dB 3.5 kHz,
+        // +3 dB 12 kHz, high-pass 35 Hz 12 dB/oct): time before the main peak where the response first exceeds
+        // -60 dB and -40 dB of the peak, and the accuracy on this curve.
+        std::array<double, kMaxBands> vocal {};
+        const auto& bl = bandLayout (LayoutId::Third31);
+        for (int b = 0; b < 31; ++b)
+        {
+            const double lf = std::log2 (bl.centreHz[(size_t) b]);
+            vocal[(size_t) b] = std::round (10.0 * (2.0 * std::exp (-0.5 * std::pow ((lf - std::log2 (160.0)) / 0.5, 2.0))
+                                                    - 3.5 * std::exp (-0.5 * std::pow ((lf - std::log2 (350.0)) / 0.45, 2.0))
+                                                    + 4.0 * std::exp (-0.5 * std::pow ((lf - std::log2 (3500.0)) / 0.6, 2.0))
+                                                    + 3.0 * std::exp (-0.5 * std::pow ((lf - std::log2 (12000.0)) / 0.5, 2.0)))) / 10.0;
+        }
+        auto pv = curve (vocal, false);
+        pv.hpOn = true;
+        pv.hpFreq = 35.0;
+        pv.hpSlope = 12;
+        LinearPhaseEngine e;
+        e.prepare (kFs, 2);
+        GraphicSolver solver;
+        e.designNow (pv, solver, static_cast<LinearQuality> (q));
+        const int latency = LinearPhaseEngine::latencyFor (kFs, static_cast<LinearQuality> (q));
+        const auto h = impulseResponse (e, latency + LinearPhaseEngine::firLength (kFs, static_cast<LinearQuality> (q)));
+        double peak = 0.0;
+        for (double v : h)
+            peak = std::max (peak, std::abs (v));
+        auto firstAbove = [&] (double db) {
+            for (size_t i = 0; i < h.size(); ++i)
+                if (std::abs (h[i]) > peak * std::pow (10.0, db / 20.0))
+                    return 1000.0 * (latency - (double) i) / kFs;
+            return 0.0;
+        };
+        const auto acc = measure (static_cast<LinearQuality> (q), pv);
+        UNSCOPED_INFO ("quality " << q << " vocal curve: pre-ringing above -60 dB " << firstAbove (-60.0) << " ms, above -40 dB "
+                                  << firstAbove (-40.0) << " ms; error " << acc.low << " / " << acc.mid << " / " << acc.high << " dB");
     }
     CHECK (true);
 }

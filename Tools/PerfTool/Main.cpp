@@ -1,5 +1,7 @@
-// zygote_eq_perf - CPU cost of the ZYGOTE EQ processing modes and of the ZPBA solve.
-// Prints the real-time factor (fraction of one core used to process audio in real time).
+// zygote_eq_perf - CPU cost of the ZYGOTE EQ processing modes, of the ZPBA solve and of the
+// linear-phase FIR design. Prints the real-time factor (fraction of one core used to process audio
+// in real time). Linear-phase designs are made on the calling thread before each block (as an offline
+// host would), so their cost is reported separately and excluded from the per-row figures.
 
 #include "DSP/EqProcessor.h"
 
@@ -17,6 +19,7 @@ double measure (const EqParameters& p, double fs, int channels, int block, doubl
     EqProcessor eq;
     eq.setParameters (p);
     eq.prepare (fs, block, channels);
+    GraphicSolver service;
     const int total = (int) (fs * seconds);
     std::vector<std::vector<float>> data ((std::size_t) channels, std::vector<float> ((std::size_t) block));
     std::mt19937 rng (1);
@@ -26,7 +29,7 @@ double measure (const EqParameters& p, double fs, int channels, int block, doubl
             x = u (rng);
     float* ptrs[2] = { data[0].data(), channels > 1 ? data[1].data() : nullptr };
     EqParameters q = p;
-    const auto start = std::chrono::steady_clock::now();
+    double elapsed = 0.0;
     for (int s = 0, i = 0; s < total; s += block, ++i)
     {
         if (automate)
@@ -34,9 +37,11 @@ double measure (const EqParameters& p, double fs, int channels, int block, doubl
             q.gains[(std::size_t) static_cast<int> (q.layout)][(std::size_t) (i % 31) % (std::size_t) bandLayout (q.layout).numBands] = (i % 24) - 12.0;
             eq.setParameters (q);
         }
+        eq.serviceLinearPhase (eq.getParameters(), service); // off the clock: the plugin does this on its service thread
+        const auto start = std::chrono::steady_clock::now();
         eq.process (ptrs, channels, block);
+        elapsed += std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
     }
-    const double elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
     return elapsed / seconds;
 }
 } // namespace
@@ -50,23 +55,34 @@ int main()
         for (auto& g : set)
             g = u (rng);
 
-    std::printf ("ZYGOTE EQ CPU cost (fraction of one core), 10 s of audio per row\n");
-    std::printf ("%-44s %10s %10s\n", "configuration", "48 kHz", "96 kHz");
+    std::printf ("ZYGOTE EQ CPU cost (fraction of one core), 10 s of audio per row, blocks of 256, best of 3 runs\n");
+    std::printf ("%-56s %10s %10s\n", "configuration", "48 kHz", "96 kHz");
     struct Row
     {
         const char* name;
         LayoutId layout;
         BandMode mode;
         bool pass;
-        int channels;
         bool automate;
+        PhaseMode phase = PhaseMode::Minimum;
+        LinearQuality quality = LinearQuality::High;
+        int adaptiveBands = 0;
+        GainCompMode gainComp = GainCompMode::Off;
     };
     const Row rows[] = {
-        { "31 bands Precision, stereo", LayoutId::Third31, BandMode::Precision, false, 2, false },
-        { "31 bands Precision + HP/LP 48 dB/oct, stereo", LayoutId::Third31, BandMode::Precision, true, 2, false },
-        { "31 bands Classic, stereo", LayoutId::Third31, BandMode::Classic, false, 2, false },
-        { "10 bands Musical, stereo", LayoutId::Octave10, BandMode::Musical, false, 2, false },
-        { "31 bands Precision, stereo, automated", LayoutId::Third31, BandMode::Precision, false, 2, true },
+        { "31 bands Precision, stereo", LayoutId::Third31, BandMode::Precision, false, false },
+        { "31 bands Precision + HP/LP 48 dB/oct, stereo", LayoutId::Third31, BandMode::Precision, true, false },
+        { "31 bands Classic, stereo", LayoutId::Third31, BandMode::Classic, false, false },
+        { "10 bands Musical, stereo", LayoutId::Octave10, BandMode::Musical, false, false },
+        { "31 bands Precision, stereo, automated", LayoutId::Third31, BandMode::Precision, false, true },
+        { "31 bands + 4 adaptive bands, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Minimum, LinearQuality::High, 4 },
+        { "31 bands + programme gain compensation, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Minimum,
+          LinearQuality::High, 0, GainCompMode::Program },
+        { "31 bands linear phase Standard, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Linear, LinearQuality::Standard },
+        { "31 bands linear phase High, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Linear, LinearQuality::High },
+        { "31 bands linear phase Max, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Linear, LinearQuality::Max },
+        { "everything: linear High + 4 adaptive + programme GC", LayoutId::Third31, BandMode::Precision, true, false, PhaseMode::Linear,
+          LinearQuality::High, 4, GainCompMode::Program },
     };
     for (const auto& r : rows)
     {
@@ -76,13 +92,27 @@ int main()
         p.hpSlope = p.lpSlope = 48;
         p.hpFreq = 40.0;
         p.lpFreq = 16000.0;
-        std::printf ("%-44s %9.2f%% %9.2f%%\n", r.name, 100.0 * measure (p, 48000.0, r.channels, 256, 10.0, r.automate),
-                     100.0 * measure (p, 96000.0, r.channels, 256, 10.0, r.automate));
+        p.phase = r.phase;
+        p.linearQuality = r.quality;
+        p.gainComp = r.gainComp;
+        for (int k = 0; k < kNumAdaptiveBands; ++k)
+        {
+            p.adaptive[(std::size_t) k].enabled = k < r.adaptiveBands;
+            p.adaptive[(std::size_t) k].frequency = 250.0 * std::pow (3.0, k);
+        }
+        // Minimum of three runs: other processes only ever add time.
+        auto best = [&] (double fs) {
+            double m = 1.0e9;
+            for (int run = 0; run < 3; ++run)
+                m = std::min (m, measure (p, fs, 2, 256, 10.0, r.automate));
+            return m;
+        };
+        std::printf ("%-56s %9.2f%% %9.2f%%\n", r.name, 100.0 * best (48000.0), 100.0 * best (96000.0));
     }
 
     GraphicSolver solver;
     const int solves = 2000;
-    const auto start = std::chrono::steady_clock::now();
+    auto start = std::chrono::steady_clock::now();
     double sink = 0.0;
     for (int i = 0; i < solves; ++i)
     {
@@ -91,5 +121,39 @@ int main()
     }
     const double us = 1.0e6 * std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count() / solves;
     std::printf ("ZPBA Precision solve, 31 bands: %.1f us per solve (checksum %.3f)\n", us, sink);
+
+    // Linear-phase design time (service thread work) per quality at 48 kHz.
+    for (int q = 0; q < kNumLinearQualities; ++q)
+    {
+        EqProcessor eq;
+        p.phase = PhaseMode::Linear;
+        p.linearQuality = static_cast<LinearQuality> (q);
+        p.adaptive = {};
+        p.gainComp = GainCompMode::Off;
+        eq.setParameters (p);
+        eq.prepare (48000.0, 256, 2);
+        GraphicSolver service;
+        std::vector<float> l (256), r (256);
+        float* ptrs[2] = { l.data(), r.data() };
+        int designs = 0;
+        double designTime = 0.0;
+        for (int i = 0; i < 400; ++i)
+        {
+            auto q2 = eq.getParameters();
+            q2.gains[2][(std::size_t) (i % 31)] = u (rng);
+            eq.setParameters (q2);
+            start = std::chrono::steady_clock::now();
+            const bool designed = eq.serviceLinearPhase (eq.getParameters(), service);
+            if (designed)
+            {
+                designTime += std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
+                ++designs;
+            }
+            eq.process (ptrs, 2, 256);
+        }
+        std::printf ("Linear-phase design (%s, %d taps at 48 kHz): %.2f ms per design (%d designs)\n",
+                     q == 0 ? "Standard" : (q == 1 ? "High" : "Max"), LinearPhaseEngine::firLength (48000.0, static_cast<LinearQuality> (q)),
+                     designs > 0 ? 1000.0 * designTime / designs : 0.0, designs);
+    }
     return 0;
 }

@@ -109,3 +109,31 @@ banda 1.4×; misura dell'overshoot come criterio "nessuna sorpresa" tra i centri
   C ≤ 0.52; melodia più rumore attraverso la risonanza 0.65 contro 0.046 del candidato successivo. Limite aperto: una
   risonanza visibile solo attraverso i parziali di materiale tonale pulito non viene rilevata.
 - **v0.1.0**: build Release e 47 test superati (DSP, integrazione, 165 preset, host VST3); 53 test nella build M6.
+
+## 2026-12-20 — Funzioni avanzate nel plugin (M6, v0.2.0)
+
+- **Fase lineare, progetto del FIR**: il campionamento in frequenza su griglia N dava 5–8 dB d'errore tra i punti anche a
+  16384 tap (aliasing temporale delle bande strette basse). Misurate griglia 2×/4×/8× e rastremature 0/25/50/100 %:
+  griglia 2× e Tukey 25 % danno 0.0016 dB (Max) e 0.054 dB (High) sopra 200 Hz sulla batteria ±12 dB, e un centesimo di dB
+  su una curva musicale a ogni qualità. Le note di ricerca davano il troncamento semplice come migliore: la misura, con
+  una rastrematura parziale, dice il contrario.
+- **Fase lineare, architettura**: un convolutore per canale con due slot di risposta e una sola storia d'ingresso, così
+  una nuova curva prende il posto della vecchia con una dissolvenza e senza riscaldamento; i modi stereo diventano
+  combinazioni esatte di FIR(L), FIR(R) e ingressi ritardati (il FIR è lineare), quindi un cambio di modo stereo non
+  richiede un'altra convoluzione. `RealFft` non è rientrante: il caricamento delle risposte ha una FFT propria.
+- **Problem finder**: tre correzioni guidate da un dump diagnostico — pesi frazionari dei bin (le bande basse oscillavano di
+  ±3 dB), retta di Theil–Sen al posto dei minimi quadrati (il picco stesso sollevava la retta), retta stimata senza la
+  regione e poi senza le bande a più di 3 dB (una buca larga due ottave veniva assorbita e generava un falso "brittle").
+- **Rilevatore di risonanze**: su un segnale reale (snapshot della pagina ANALYSIS) una sola risonanza dava quattro
+  candidati sulla stessa collina; soppressione dei non-massimi entro metà della banda.
+- **CPU**: la prima integrazione costava 2.59 % invece di 1.45 % per 31 bande; cause misurate: bande adattive spente
+  sempre calcolate (20 filtri per campione), catena IIR calcolata anche in fase lineare, storia del FIR sempre alimentata.
+  Ora le bande spente a riposo si saltano (0 dB esatti al rilascio, stati azzerati al risveglio), l'IIR si ferma in fase
+  lineare stabile e viene riscaldata prima di tornare a fase minima, la storia si alimenta solo quando la fase lineare è
+  richiesta (il passaggio aspetta N + B campioni). Risultato 1.67 %; benchmark con il minimo di tre esecuzioni perché altre
+  sessioni caricavano la macchina al 100 %.
+- **Errori nei test (non nel DSP)**: due test elaboravano blocchi oltre la fine del buffer (48000 non multiplo di 256 o
+  512: heap corruption, lo stesso errore della 0.1.0); un test di compensazione usava un rumore rosa con energia sotto
+  20 Hz, fuori dalle bande modellate.
+- **GUI**: riga di elaborazione, A/B/C, pagine ADAPTIVE e ANALYSIS, loudness, sovrapposizioni dal vivo sul display;
+  verificata con lo strumento di snapshot (le combo troncate del pannello adattivo sono state spostate in una riga propria).

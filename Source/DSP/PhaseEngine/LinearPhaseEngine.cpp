@@ -57,7 +57,8 @@ void LinearPhaseEngine::prepare (double sampleRate, int numChannels)
     delayMask = size - 1;
     fadeStep = 1.0 / (kSlotFadeSeconds * fs);
 
-    playing = pendingSwitch = fading = false;
+    playing = pendingSwitch = fading = feeding = false;
+    fed = 0;
     activeSlot = incomingSlot = -1;
     requestedQuality = -1;
     readySlot.store (-1);
@@ -94,6 +95,18 @@ void LinearPhaseEngine::offer (int slot) noexcept
 void LinearPhaseEngine::setTarget (bool wanted, LinearQuality q) noexcept
 {
     wantedQuality.store (wanted ? static_cast<int> (q) : -1, std::memory_order_release);
+    const bool feed = wanted || playing;
+    if (feed && ! feeding)
+    {
+        // Starting to feed: the histories restart from silence and must fill before a switch.
+        for (auto& c : conv)
+            c.reset();
+        for (auto& d : delay)
+            std::fill (d.begin(), d.end(), 0.0);
+        delayWrite = 0;
+        fed = 0;
+    }
+    feeding = feed;
     if (! wanted)
     {
         requestedQuality = -1;
@@ -126,7 +139,8 @@ void LinearPhaseEngine::tick() noexcept
                 c.setSlotEnabled (r, true);
         }
     }
-    if (incomingSlot >= 0 && ! fading && ! pendingSwitch && conv[0].isSlotValid (incomingSlot))
+    const bool historyFull = fed >= firLength (fs, incomingQuality) + kBlock;
+    if (incomingSlot >= 0 && ! fading && ! pendingSwitch && conv[0].isSlotValid (incomingSlot) && historyFull)
     {
         if (playing && incomingQuality == activeQuality)
         {
@@ -191,6 +205,17 @@ void LinearPhaseEngine::process (const double* const* in, double* const* wet, do
 {
     const int C = std::min (numChannels, channels);
     n = std::min (n, kMaxChunk);
+    if (! feeding && ! playing)
+    {
+        for (int c = 0; c < C; ++c)
+            for (int i = 0; i < n; ++i)
+            {
+                wet[c][i] = 0.0;
+                dry[c][i] = in[c][i];
+            }
+        return;
+    }
+    fed = std::min (fed + n, 1 << 30);
     for (int c = 0; c < C; ++c)
         conv[(std::size_t) c].process (in[c], out0[(std::size_t) c].data(), out1[(std::size_t) c].data(), n);
 
@@ -272,6 +297,8 @@ void LinearPhaseEngine::designNow (const EqParameters& p, GraphicSolver& solver,
     activeQuality = q;
     incomingSlot = -1;
     playing = true;
+    feeding = true;
+    fed = 1 << 30; // prepare time: nothing to wait for (the histories start from silence, as playback does)
     pendingSwitch = fading = false;
     requestedQuality = -1;
     readySlot.store (-1);

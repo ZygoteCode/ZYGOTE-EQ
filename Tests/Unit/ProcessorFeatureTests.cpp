@@ -339,3 +339,64 @@ TEST_CASE ("The v0.2 processor allocates nothing while processing", "[processor]
     }
     CHECK (counter.allocations() == 0);
 }
+
+TEST_CASE ("The v0.2 output does not depend on the host block size", "[processor][blocks]")
+{
+    auto p = smoothCurve();
+    p.phase = PhaseMode::Linear;
+    p.linearQuality = LinearQuality::Standard;
+    p.adaptive[0].enabled = true;
+    p.adaptive[0].frequency = 1500.0;
+    p.adaptive[2].enabled = true;
+    p.adaptive[2].frequency = 6000.0;
+    p.adaptive[2].boost = true;
+    p.adaptive[2].relative = false;
+    p.adaptive[2].thresholdDb = -30.0;
+    p.gainComp = GainCompMode::Program;
+    auto render = [&p] (int block) {
+        EqProcessor eq;
+        eq.setParameters (p);
+        eq.prepare (kFs, block, 2);
+        auto l = pinkNoise (30000, 21u, 0.1), r = pinkNoise (30000, 22u, 0.1);
+        GraphicSolver service;
+        run (eq, l, r, block, service);
+        l.insert (l.end(), r.begin(), r.end());
+        return l;
+    };
+    const auto a = render (64), b = render (256), c = render (1000);
+    REQUIRE (a.size() == b.size());
+    CHECK (a == b);
+    CHECK (a == c);
+}
+
+TEST_CASE ("Linear phase works at every supported sample rate", "[processor][linear]")
+{
+    const double fs = GENERATE (44100.0, 88200.0, 96000.0, 176400.0, 192000.0);
+    EqProcessor eq;
+    auto p = smoothCurve();
+    p.phase = PhaseMode::Linear;
+    p.linearQuality = LinearQuality::Standard;
+    eq.setParameters (p);
+    eq.prepare (fs, 512, 2);
+    const int n = LinearPhaseEngine::firLength (fs, LinearQuality::Standard);
+    const int latency = eq.getLatencySamples();
+    CHECK (latency == n / 2 + 256);
+    CHECK (n == 4096 * (fs <= 50000.0 ? 1 : (fs <= 100000.0 ? 2 : 4))); // the same time span at every rate
+    std::vector<float> l ((size_t) (latency + n), 0.0f), r (l.size(), 0.0f);
+    l[0] = r[0] = 1.0f;
+    GraphicSolver service;
+    for (size_t s = 0; s < l.size(); s += 512)
+    {
+        float* ch[2] = { l.data() + s, r.data() + s };
+        eq.process (ch, 2, (int) std::min<size_t> (512, l.size() - s));
+    }
+    double asym = 0.0, peak = 0.0;
+    for (int k = 1; k < n / 2; ++k)
+    {
+        asym = std::max (asym, (double) std::abs (l[(size_t) (latency + k)] - l[(size_t) (latency - k)]));
+        peak = std::max (peak, (double) std::abs (l[(size_t) (latency + k)]));
+    }
+    INFO ("fs " << fs);
+    CHECK (asym < 1.0e-5 * std::max (peak, 1.0e-3));
+    CHECK (std::abs (l[(size_t) latency]) > 0.5f);
+}

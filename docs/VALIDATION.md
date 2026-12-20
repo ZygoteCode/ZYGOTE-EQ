@@ -4,12 +4,13 @@
 
 | livello | dove | cosa verifica |
 |---|---|---|
-| Unit DSP | `Tests/Unit` (`zygote_eq_tests`) | FFT contro DFT diretta; progetti dei filtri (guadagni, asintoti, reciprocità, Butterworth esatto); stabilità sull'intero spazio dei parametri; campana matched (punti di aggancio, inversione, confronto col bilineare); SVF (equivalenza con la TDF-II, passaggio esatto, limitatezza sotto commutazione); layout di banda; ZPBA (accuratezza ai centri, overshoot, determinismo, assenza di allocazioni); processore (passaggio bit-esatto, risposta impulsiva = design mostrato, invarianza ai blocchi, zero allocazioni, assenza di click, modi stereo, stabilità a tutte le sample rate, crossfade strutturale, bypass) |
-| Integrazione plugin | `Tests/Integration` (`zygote_eq_plugin_tests`) | 70 parametri con ID unici e stabili; passaggio bit-esatto del processore JUCE; layout di bus; salvataggio/ripristino dello stato; conversione della curva tra layout; undo/redo; applicazione della curva (sinusoide al centro di banda); preset utente (salva, ricarica, rinomina, duplica, elimina); robustezza del JSON; validazione di ogni preset di fabbrica attraverso il DSP |
-| Host VST3 reale | `Tests/Integration/Vst3HostTests.cpp` (`zygote_eq_vst3_host_tests`) | il bundle compilato caricato tramite le interfacce Steinberg: identità, categoria, latenza 0, parametri, bypass, elaborazione a 44.1/48/96/192 kHz, stato |
+| Unit DSP | `Tests/Unit` (`zygote_eq_tests`) | fase lineare (simmetria, latenza, modulo, passaggio tra slot senza vuoti, cambi di qualità, nessuna allocazione; modi stereo e bypass ritardati esatti; tutte le sample rate); bande adattive, compensazione del guadagno, audition, indipendenza dai blocchi con tutte le funzioni; loudness BS.1770 (casi EBU 3341); convoluzione partizionata; FIR lineare e misto; rilevatore di risonanze e problem finder (prove sintetiche del report di ricerca); FFT contro DFT diretta; progetti dei filtri (guadagni, asintoti, reciprocità, Butterworth esatto); stabilità sull'intero spazio dei parametri; campana matched (punti di aggancio, inversione, confronto col bilineare); SVF (equivalenza con la TDF-II, passaggio esatto, limitatezza sotto commutazione); layout di banda; ZPBA (accuratezza ai centri, overshoot, determinismo, assenza di allocazioni); processore (passaggio bit-esatto, risposta impulsiva = design mostrato, invarianza ai blocchi, zero allocazioni, assenza di click, modi stereo, stabilità a tutte le sample rate, crossfade strutturale, bypass) |
+| Integrazione plugin | `Tests/Integration` (`zygote_eq_plugin_tests`) | 114 parametri con ID unici e stabili; latenza della fase lineare riportata e curva rispettata; stato versione 1 caricato con i valori predefiniti nuovi; slot A/B/C e level match salvati con la sessione; impostazioni di sessione mai toccate dai preset; loudness e analisi verso la GUI; passaggio bit-esatto del processore JUCE; layout di bus; salvataggio/ripristino dello stato; conversione della curva tra layout; undo/redo; applicazione della curva (sinusoide al centro di banda); preset utente (salva, ricarica, rinomina, duplica, elimina); robustezza del JSON; validazione di ogni preset di fabbrica attraverso il DSP |
+| Host VST3 reale | `Tests/Integration/Vst3HostTests.cpp` (`zygote_eq_vst3_host_tests`) | il bundle compilato caricato tramite le interfacce Steinberg: identità, categoria, latenza 0 in fase minima e N/2 + 256 in fase lineare, parametri, bypass, elaborazione a 44.1/48/96/192 kHz, stato |
 | Validazione indipendente | `Research/Python/zeq/validate_cpp.py` | percorso audio contro modello Python indipendente; accuratezza ZPBA su impostazioni casuali, metriche ai centri, ai punti medi e di overshoot |
 
-Eseguire tutto: `.\scripts\build.ps1` (build Release + ctest). Stato alla 0.1.0: 45 test superati.
+Eseguire tutto: `.\scripts\build.ps1` (build Release + ctest). Stato alla 0.1.0: 45 test superati; alla 0.2.0: 90 voci ctest superate (71 casi DSP con 2.0 milioni di asserzioni, 15 casi di integrazione plugin, 4 casi
+d'host VST3, compreso il test della latenza della fase lineare riportata tramite l'interfaccia VST3).
 
 ## 2. Criteri di accettazione della 0.1.0
 
@@ -20,10 +21,20 @@ Eseguire tutto: `.\scripts\build.ps1` (build Release + ctest). Stato alla 0.1.0:
 - Preset di fabbrica: campi completi, nomi di parametro validi, sezioni stabili, Precision senza saturazione e con
   errore ai centri < 0.05 dB, picco ≤ +18 dB, variazione di livello su spettro rosa entro ±6 dB salvo avviso esplicito.
 
-## 3. Cosa non è ancora validato
+## 3. Criteri di accettazione della 0.2.0
+
+- Fase lineare: errore sotto 0.1 dB sopra 200 Hz alla qualità High su curve musicali (misurato 0.000006 dB sulla curva
+  vocale), simmetria esatta, latenza riportata = N/2 + 256, bypass e componenti non elaborate ritardati esatti.
+- Nessuna allocazione nel callback con tutte le funzioni attive e la curva in movimento; uscita bit-identica con blocchi
+  diversi a impostazioni ferme.
+- Prove sintetiche del rilevatore di risonanze del report di ricerca superate per le risonanze eccitate a banda larga
+  (f̂ ±1 %, Q̂ ±20 %, C ≥ 0.8; nessuna indicazione forte su melodie, vibrato, silenzio, rumore; ±20 dB identici).
+
+## 4. Cosa non è ancora validato
 
 - Test d'ascolto (A/B in doppio cieco con allineamento di loudness) e valutazione da parte di tecnici di mix/mastering:
   pianificati, non eseguiti.
 - Prove in DAW reali oltre all'host VST3 di JUCE (pluginval o il validatore Steinberg non sono stati eseguiti:
   richiedono un download da approvare).
-- THD/IMD con segnali ad alto livello e misure delle modalità adattive (che non esistono ancora).
+- THD/IMD con segnali ad alto livello (l'equalizzatore è lineare a parametri fermi; le bande adattive no).
+- Soglie di rilevatore e problem finder su un corpus reale etichettato (AUC); percorso sull'inviluppo dei parziali.

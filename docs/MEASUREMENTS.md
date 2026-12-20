@@ -99,18 +99,26 @@ tutte le sample rate. Misure THD/IMD con segnali ad alto livello sono previste n
 
 ## 6. Prestazioni
 
-`build\release\Tools\zygote_eq_perf.exe` (10 s di audio per riga, blocchi da 256, frazione di un core):
+`build\release\Tools\zygote_eq_perf.exe` (Ryzen 5 3600, 10 s di audio per riga, blocchi da 256, frazione di un core,
+migliore di tre esecuzioni; i progetti a fase lineare avvengono fuori dal tempo misurato, come sul thread di servizio):
 
-| configurazione | 48 kHz | 96 kHz |
+| configurazione (stereo) | 48 kHz | 96 kHz |
 |---|---|---|
-| 31 bande Precision, stereo | 1.45 % | 3.05 % |
-| 31 bande Precision + passa-alto/basso 48 dB/ottava, stereo | 1.95 % | 3.86 % |
-| 31 bande Classic, stereo | 1.42 % | 3.13 % |
-| 10 bande Musical, stereo | 0.45 % | 0.89 % |
-| 31 bande Precision, stereo, parametri automatizzati a ogni blocco | 3.29 % | 5.48 % |
+| 31 bande Precision | 1.67 % | 3.17 % |
+| 31 bande Precision + passa-alto/basso 48 dB/ottava | 1.93 % | 4.01 % |
+| 31 bande Classic | 1.58 % | 3.22 % |
+| 10 bande Musical | 0.64 % | 1.11 % |
+| 31 bande Precision, parametri automatizzati a ogni blocco | 3.21 % | 5.54 % |
+| 31 bande + 4 bande adattive attive | 2.51 % | 4.97 % |
+| 31 bande + compensazione del guadagno Program | 1.82 % | 3.66 % |
+| 31 bande, fase lineare Standard / High / Max | 0.78 / 0.96 / 1.36 % | 1.96 / 2.71 / 4.25 % |
+| tutto: fase lineare High + 4 bande adattive + compensazione Program + passa-alto/basso | 2.16 % | 5.10 % |
 
-Una soluzione ZPBA a 31 bande richiede 69 µs.
-
+Una soluzione ZPBA a 31 bande richiede 72 µs; il progetto di una risposta a fase lineare a 48 kHz 1.4 / 2.3 / 3.5 ms
+(Standard / High / Max) sul thread di servizio. Le misure sono state rifatte con la macchina al 36–49 % di carico da altri
+processi: con carico al 100 % le stesse righe risultavano fino al doppio, per questo si usa il minimo di tre esecuzioni.
+In fase lineare stabile la catena IIR non gira, quindi costa meno della fase minima. La versione 0.1.0 misurava 1.45 % per
+la prima riga; le bande adattive spente e la storia del FIR non costano nulla finché non servono.
 ## 7. Preset di fabbrica
 
 Il test `[factory]` carica ognuno dei 165 preset nel processore e ne risolve il progetto a 44.1, 48 e 96 kHz:
@@ -119,33 +127,39 @@ tutte le sezioni stabili; in Precision nessuna soluzione al limite ed errore ai 
 avvertenze (uno solo la supera: Narrow Band, −8.4 dB). Risultato: 24 644 asserzioni superate (dettagli in
 `PRESET_DESIGN.md`).
 
-## 8. Componenti M6 (non ancora nel plugin)
+## 8. Funzioni avanzate (0.2.0)
 
-Test in `Tests/Unit`, build con `-DZYGOTE_EQ_M6=ON` (modelli in `MATHEMATICAL_MODEL.md` §9):
+Test in `Tests/Unit` (modelli in `MATHEMATICAL_MODEL.md` §9, fase lineare in `PHASE_BEHAVIOUR.md` §2):
 
 | componente | verifica | risultato |
 |---|---|---|
+| Fase lineare, accuratezza | curva vocale, 20–50 / 50–200 Hz / sopra 200 Hz, qualità High | 0.0013 / 0.0012 / 0.000006 dB (tabella completa in `PHASE_BEHAVIOUR.md` §2.4) |
+| Fase lineare, struttura | simmetria attorno alla latenza a 44.1–192 kHz; latenza N/2 + 256 riportata all'host | simmetrica entro 10⁻⁵ del picco (uscita float); latenza esatta |
+| Fase lineare, modi stereo e bypass | componente non elaborata in Mid / Side / Left / Right; bypass | ritardata della latenza entro 10⁻⁵; bypass identico bit per bit |
+| Fase lineare, cambio di curva | dissolvenza tra slot con un seno a 1 kHz | nessun vuoto (inviluppo minimo 0.45 su 0.5), +9 dB esatti dopo la dissolvenza (±0.1 dB) |
 | K-weighting BS.1770 | coefficienti a 48 kHz contro la norma | scarto < 10⁻¹² |
 | Loudness | casi EBU Tech 3341 1, 2, 3, 4, 5, 9 e 12 | entro ±0.1 LU |
 | Convoluzione partizionata | contro la convoluzione diretta | scarto < 10⁻¹⁰, nessuna allocazione in `process()` |
-| FIR fase lineare | simmetria e modulo sulla griglia FFT | simmetrica, modulo esatto |
-| FIR fase mista | modulo conservato per ogni α; α = 1 contro l'IIR a fase minima | energia d'errore relativa < 10⁻⁴ |
-| Banda adattiva (relativa, taglio) | rumore rosa / rosa con risonanza | 0 dB / −4.11 dB; indipendente dal livello d'ingresso; limitata sotto modulazione; passaggio esatto se disattivata |
+| FIR fase mista (libreria) | modulo conservato per ogni α; α = 1 contro l'IIR a fase minima | energia d'errore relativa < 10⁻⁴ |
+| Banda adattiva (relativa, taglio) | rumore rosa / rosa con risonanza | 0 dB / −4.11 dB; indipendente dal livello d'ingresso; limitata sotto modulazione; passaggio esatto se spenta |
+| Banda adattiva nel processore | risonanza +12 dB Q 8 a 2 kHz su rumore rosa | guadagno sotto −3 dB; bande spente: uscita identica bit per bit |
 | Compensazione del guadagno | modo Program sul programma, modo Curve sul suo spettro di riferimento | errore 0.040 dB / 0.011 dB |
+| Compensazione nel processore | +6 dB su tutte le bande, rumore rosa limitato a 25 Hz, Program RMS | variazione di livello entro 0.5 dB, compensazione −6 dB (±0.5) |
+| Audition | 1 kHz + 100 Hz, ascolto a 1 kHz Q 4 | picco 0.3 (±0.03): passa la regione a 0 dB |
+| Indipendenza dai blocchi | fase lineare + 2 bande adattive + compensazione Program, blocchi da 64 / 256 / 1000 | uscite identiche bit per bit |
 | Risonanze: rumore rosa con risonanza +9 dB, Q 8, 315 Hz (10 s) | f̂, Q̂, C | 315.4 Hz (+0.12 %), Q̂ 9.45 (+18 %), C = 0.86 |
 | Risonanze: melodia a dente di sega sulle 12 classi, 12 s | candidati | C massima 0.30 (nessun suggerimento) |
 | Risonanze: stessa melodia + rumore rosa, attraverso la risonanza | candidati | risonanza C = 0.65 (suggerimento), candidato successivo 0.046 |
 | Risonanze: melodia con vibrato ±50 cent; silenzio; rumore rosa senza risonanza | candidati | C massima 0.52; nessuno; nessuno ≥ 0.6 |
 | Risonanze: ±20 dB di guadagno d'ingresso | candidati | identici |
+| Problem finder | rumore rosa; mud (+8 dB Q 1 a 250 Hz); rumble; thin; dull; −20 dB | nessun risultato sopra 0.5; mud a +5.6 dB; rumble, thin, dull trovati; identico |
 
-I segnali delle prove sulle risonanze sono sintetici; le soglie vanno fissate su un corpus reale etichettato (modi di
-stanza, ring di rullante, formanti nasali), come previsto dal report di ricerca.
-
+I segnali delle prove su risonanze e problemi sono sintetici; le soglie vanno fissate su un corpus reale etichettato (modi
+di stanza, ring di rullante, formanti nasali), come previsto dal report di ricerca.
 ## 9. Come riprodurre
 
 ```powershell
 .\scripts\build.ps1
-.\scripts\build.ps1 -M6        # componenti M6 e loro test (build\m6)
 .\.venv\Scripts\python.exe -I Research\Python\zeq\validate_cpp.py --random 300
 .\.venv\Scripts\python.exe -I Research\Python\zeq\zpba_midpoints.py
 .\.venv\Scripts\python.exe -I Research\Python\zeq\matched_bell.py

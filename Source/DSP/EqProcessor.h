@@ -138,6 +138,7 @@ private:
 
     void controlTick() noexcept;
     void startCrossfade (const StructureKey& key) noexcept;
+    void warmUpActiveChain() noexcept;
     void updateAdaptive (bool snapValues) noexcept;
     void updateAudition (bool snapValues) noexcept;
     static StructureKey keyFor (const EqParameters& p) noexcept;
@@ -177,6 +178,7 @@ private:
     // Adaptive bands (control-rate smoothing of frequency and Q in the log domain).
     std::array<AdaptiveBand, kNumAdaptiveBands> adaptive;
     std::array<double, kNumAdaptiveBands> adLogF {}, adLogQ {};
+    std::array<bool, kNumAdaptiveBands> adAsleep {};
 
     // Gain compensation.
     GainCompensator gainComp;
