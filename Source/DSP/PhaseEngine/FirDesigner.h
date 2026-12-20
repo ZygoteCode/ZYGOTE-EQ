@@ -8,13 +8,19 @@
 
 namespace zygote::eq::dsp
 {
-/** FIR realisations of the exact magnitude of an EqDesign (docs/PHASE_BEHAVIOUR.md section 2).
+/** FIR realisations of the exact magnitude of an EqDesign (docs/PHASE_BEHAVIOUR.md section 3).
 
-    The magnitude is sampled on an N-point FFT grid (N = 2^order) directly from the minimum-phase
-    design, so every phase mode shares one target magnitude.
+    Every phase mode shares one target: the magnitude of the minimum-phase design.
 
-    Linear phase: H_k = |H_k| exp(-j 2 pi k (N/2) / N); the impulse response is symmetric around N/2
-    (latency N/2 samples, before the convolution block).
+    designLinear (frequency sampling): H_k = |H(k fs / N)| exp(-j pi k), one N-point inverse FFT.
+    Exact on the N-point grid, symmetric around N/2, but the zero-phase response of narrow low
+    bands is longer than N and folds back (time aliasing): large errors between grid points.
+
+    designLinearWindowed (window method, used by the plugin): |H| sampled on a grid `oversample`
+    times finer (M = oversample N points), so the zero-phase response is computed with little
+    aliasing; its central N samples are kept, multiplied by a Tukey window (flat middle, cosine tapers
+    over the outer `taper` fraction) and delayed by N/2. The realised response is the true one
+    smoothed by the window's spectrum: no aliasing artefacts, a resolution limit at low frequency.
 
     Mixed phase: real cepstrum c = IFFT(ln |H|); minimum-phase cepstrum c_min (c folded onto
     n >= 0); c_mix = (1 - alpha) c + alpha c_min, so FFT(c_mix) = ln|H| + j alpha phi_min: the
@@ -26,20 +32,21 @@ namespace zygote::eq::dsp
 class FirDesigner
 {
 public:
-    void prepare (int fftOrder);
+    void prepare (int fftOrder, int oversample = 4);
     [[nodiscard]] int size() const noexcept { return n; }
 
     /** Writes size() taps. */
     void designLinear (const EqDesign& design, double fs, double* ir) noexcept;
+    void designLinearWindowed (const EqDesign& design, double fs, double taper, double* ir) noexcept;
     void designMixed (const EqDesign& design, double fs, double alpha, int delay, double* ir) noexcept;
 
 private:
-    void sampleMagnitude (const EqDesign& design, double fs) noexcept;
+    void sampleMagnitude (const EqDesign& design, double fs, int points, std::vector<double>& out) noexcept;
 
-    int n = 4096;
-    std::unique_ptr<RealFft> fft;
-    std::vector<double> magnitude, buffer;
-    std::vector<std::complex<double>> bins;
+    int n = 4096, m = 16384;
+    std::unique_ptr<RealFft> fft, fftOver;
+    std::vector<double> magnitude, buffer, magnitudeOver, bufferOver;
+    std::vector<std::complex<double>> bins, binsOver;
 };
 
 } // namespace zygote::eq::dsp

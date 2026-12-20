@@ -53,6 +53,20 @@ double EqDesign::bandsMagnitudeDb (double f, double fs) const noexcept
     return 10.0 * std::log10 (std::max (product, 1.0e-300));
 }
 
+double EqDesign::magnitudeSquared (double s2) const noexcept
+{
+    double product = 1.0;
+    for (int b = 0; b < bands.numBands; ++b)
+        product *= bandSections[(std::size_t) b].magnitudeSquared (s2);
+    if (hpOn)
+        for (int s = 0; s < hp.count; ++s)
+            product *= hp.sections[(std::size_t) s].magnitudeSquared (s2);
+    if (lpOn)
+        for (int s = 0; s < lp.count; ++s)
+            product *= lp.sections[(std::size_t) s].magnitudeSquared (s2);
+    return product;
+}
+
 double EqDesign::magnitudeDb (double f, double fs) const noexcept
 {
     const double w = kTwoPi * f / fs;

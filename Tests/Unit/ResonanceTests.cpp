@@ -179,9 +179,13 @@ struct ResonanceDetectorProbe
 
 TEST_CASE ("Resonance detector diagnostic dump", "[.diag]")
 {
-    const char* dir = std::getenv ("ZEQ_DIAG_DIR");
-    if (dir == nullptr)
+    char* env = nullptr;
+    size_t envLength = 0;
+    if (_dupenv_s (&env, &envLength, "ZEQ_DIAG_DIR") != 0 || env == nullptr)
         SKIP ("ZEQ_DIAG_DIR not set");
+    const std::string dirString (env);
+    std::free (env);
+    const char* dir = dirString.c_str();
     auto mix = melody ((int) (12 * kFs));
     const auto noise = pinkNoise ((int) mix.size(), 2u, 0.02);
     for (size_t i = 0; i < mix.size(); ++i)

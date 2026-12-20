@@ -1,0 +1,251 @@
+#include "DSP/PhaseEngine/LinearPhaseEngine.h"
+#include "Support/AllocationCounter.h"
+#include "Support/TargetSets.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <complex>
+#include <cstdlib>
+#include <vector>
+
+using namespace zygote::eq::dsp;
+using Catch::Approx;
+
+namespace
+{
+constexpr double kFs = 48000.0;
+
+EqParameters curve (const std::array<double, kMaxBands>& g, bool passFilters = false)
+{
+    EqParameters p;
+    p.layout = LayoutId::Third31;
+    p.mode = BandMode::Precision;
+    p.gains[(std::size_t) static_cast<int> (LayoutId::Third31)] = g;
+    if (passFilters)
+    {
+        p.hpOn = true;
+        p.hpFreq = 40.0;
+        p.hpSlope = 24;
+        p.lpOn = true;
+        p.lpFreq = 15000.0;
+        p.lpSlope = 12;
+    }
+    return p;
+}
+
+/** Runs an impulse through the engine and returns `length` samples of channel 0's wet output. */
+std::vector<double> impulseResponse (LinearPhaseEngine& e, int length)
+{
+    std::vector<double> out ((size_t) length);
+    std::array<double, LinearPhaseEngine::kMaxChunk> in0 {}, in1 {}, w0 {}, w1 {}, d0 {}, d1 {};
+    const double* in[2] = { in0.data(), in1.data() };
+    double* wet[2] = { w0.data(), w1.data() };
+    double* dry[2] = { d0.data(), d1.data() };
+    for (int pos = 0; pos < length; pos += 32)
+    {
+        const int n = std::min (32, length - pos);
+        for (int i = 0; i < n; ++i)
+            in0[(size_t) i] = in1[(size_t) i] = (pos + i == 0) ? 1.0 : 0.0;
+        e.tick();
+        e.process (in, wet, dry, 2, n);
+        for (int i = 0; i < n; ++i)
+            out[(size_t) (pos + i)] = w0[(size_t) i];
+    }
+    return out;
+}
+
+double responseDb (const std::vector<double>& h, double f, double fs)
+{
+    std::complex<double> acc;
+    const std::complex<double> step = std::polar (1.0, -kTwoPi * f / fs);
+    std::complex<double> w = 1.0;
+    for (double v : h)
+    {
+        acc += v * w;
+        w *= step;
+    }
+    return 20.0 * std::log10 (std::max (std::abs (acc), 1.0e-12));
+}
+
+struct Accuracy
+{
+    double low = 0.0, mid = 0.0, high = 0.0; // max |error| dB: 20-50 Hz, 50-200 Hz, 200 Hz-20 kHz
+};
+
+Accuracy measure (LinearQuality q, const EqParameters& p)
+{
+    LinearPhaseEngine e;
+    e.prepare (kFs, 2);
+    GraphicSolver solver;
+    e.designNow (p, solver, q);
+    const int length = LinearPhaseEngine::latencyFor (kFs, q) + LinearPhaseEngine::firLength (kFs, q);
+    const auto h = impulseResponse (e, length);
+    GraphicSolver s2;
+    const auto design = makeDesign (p, kFs, s2);
+    Accuracy a;
+    for (double f = 20.0; f <= 20000.0; f *= std::pow (2.0, 1.0 / 24.0))
+    {
+        const double err = std::abs (responseDb (h, f, kFs) - design.magnitudeDb (f, kFs));
+        auto& slot = f < 50.0 ? a.low : (f < 200.0 ? a.mid : a.high);
+        slot = std::max (slot, err);
+    }
+    return a;
+}
+} // namespace
+
+TEST_CASE ("Linear phase: symmetric response centred on the latency, magnitude of the design", "[linear]")
+{
+    std::array<double, kMaxBands> g {};
+    for (int b = 0; b < 31; ++b)
+        g[(size_t) b] = 6.0 * std::sin (0.7 * b);
+    const auto p = curve (g, true);
+    LinearPhaseEngine e;
+    e.prepare (kFs, 2);
+    GraphicSolver solver;
+    e.designNow (p, solver, LinearQuality::High);
+    const int latency = LinearPhaseEngine::latencyFor (kFs, LinearQuality::High);
+    CHECK (latency == 8192 / 2 + 256);
+    CHECK (e.latencySamples() == latency);
+    const auto h = impulseResponse (e, latency + 8192);
+    // Symmetric around the latency (linear phase), peak at the latency.
+    double worst = 0.0, peak = 0.0;
+    for (int k = 1; k < 4096; ++k)
+        worst = std::max (worst, std::abs (h[(size_t) (latency + k)] - h[(size_t) (latency - k)]));
+    for (double v : h)
+        peak = std::max (peak, std::abs (v));
+    CHECK (worst < 1.0e-9 * peak);
+    CHECK (std::abs (h[(size_t) latency]) == Approx (peak));
+    // Magnitude: the design's, within the measured accuracy of the High quality above 100 Hz.
+    GraphicSolver s2;
+    const auto d = makeDesign (p, kFs, s2);
+    for (double f = 100.0; f <= 20000.0; f *= 1.1)
+    {
+        INFO ("f " << f);
+        CHECK (responseDb (h, f, kFs) == Approx (d.magnitudeDb (f, kFs)).margin (0.25));
+    }
+}
+
+TEST_CASE ("Linear phase: a new response takes over by cross-fade, without a gap", "[linear]")
+{
+    LinearPhaseEngine e;
+    e.prepare (kFs, 1);
+    GraphicSolver solver, serviceSolver;
+    std::array<double, kMaxBands> flat {}, boost {};
+    boost[17] = 9.0; // +9 dB at 1 kHz
+    e.designNow (curve (flat), solver, LinearQuality::Standard);
+    const int latency = e.latencySamples();
+
+    std::array<double, LinearPhaseEngine::kMaxChunk> in {}, w {}, d {};
+    const double* inp[1] = { in.data() };
+    double* wet[1] = { w.data() };
+    double* dry[1] = { d.data() };
+    std::vector<double> out;
+    double phase = 0.0;
+    bool served = false;
+    for (int pos = 0; pos < 48000; pos += 32)
+    {
+        e.setTarget (true, LinearQuality::Standard);
+        if (pos == 12000)
+            served = e.service (curve (boost), serviceSolver);
+        e.tick();
+        CHECK_FALSE (e.switchPending()); // same quality: no latency change, no switch
+        for (int i = 0; i < 32; ++i)
+        {
+            in[(size_t) i] = 0.5 * std::sin (phase);
+            phase += kTwoPi * 1000.0 / kFs;
+        }
+        e.process (inp, wet, dry, 1, 32);
+        out.insert (out.end(), w.begin(), w.begin() + 32);
+    }
+    REQUIRE (served);
+    CHECK (e.latencySamples() == latency);
+    // Before: unity gain; after the fade: +9 dB. Never a drop-out in between.
+    double before = 0.0, after = 0.0, lowest = 1.0;
+    for (int n = 8000; n < 11000; ++n)
+        before = std::max (before, std::abs (out[(size_t) n]));
+    for (int n = 40000; n < 47000; ++n)
+        after = std::max (after, std::abs (out[(size_t) n]));
+    for (int n = 12000; n < 20000; n += 24) // envelope over 1 kHz periods
+    {
+        double m = 0.0;
+        for (int k = 0; k < 48; ++k)
+            m = std::max (m, std::abs (out[(size_t) (n + k)]));
+        lowest = std::min (lowest, m);
+    }
+    CHECK (before == Approx (0.5).margin (0.01));
+    CHECK (20.0 * std::log10 (after / before) == Approx (9.0).margin (0.1));
+    CHECK (lowest > 0.45);
+}
+
+TEST_CASE ("Linear phase: another quality is a pending switch that changes the latency", "[linear]")
+{
+    LinearPhaseEngine e;
+    e.prepare (kFs, 2);
+    GraphicSolver solver, serviceSolver;
+    std::array<double, kMaxBands> g {};
+    g[10] = 4.0;
+    e.designNow (curve (g), solver, LinearQuality::Standard);
+    e.setTarget (true, LinearQuality::Max);
+    REQUIRE (e.service (curve (g), serviceSolver));
+    std::array<double, LinearPhaseEngine::kMaxChunk> z {}, w0 {}, w1 {}, d0 {}, d1 {};
+    const double* in[2] = { z.data(), z.data() };
+    double* wet[2] = { w0.data(), w1.data() };
+    double* dry[2] = { d0.data(), d1.data() };
+    for (int i = 0; i < 64 && ! e.switchPending(); ++i)
+    {
+        e.tick();
+        e.process (in, wet, dry, 2, 32);
+    }
+    REQUIRE (e.switchPending());
+    CHECK (e.latencySamples() == LinearPhaseEngine::latencyFor (kFs, LinearQuality::Standard));
+    e.commitSwitch();
+    CHECK (e.latencySamples() == LinearPhaseEngine::latencyFor (kFs, LinearQuality::Max));
+    e.stopPlaying();
+    CHECK (e.latencySamples() == 0);
+}
+
+TEST_CASE ("Linear phase engine allocates nothing while processing or designing", "[linear][realtime]")
+{
+    LinearPhaseEngine e;
+    e.prepare (kFs, 2);
+    GraphicSolver solver, serviceSolver;
+    std::array<double, kMaxBands> g {};
+    e.designNow (curve (g), solver, LinearQuality::High);
+    std::array<double, LinearPhaseEngine::kMaxChunk> x {}, w0 {}, w1 {}, d0 {}, d1 {};
+    x.fill (0.25);
+    const double* in[2] = { x.data(), x.data() };
+    double* wet[2] = { w0.data(), w1.data() };
+    double* dry[2] = { d0.data(), d1.data() };
+    g[5] = 3.0;
+    zygote::eq::test::ScopedAllocationCounter counter;
+    e.setTarget (true, LinearQuality::High);
+    const bool served = e.service (curve (g), serviceSolver);
+    for (int i = 0; i < 2000; ++i)
+    {
+        e.setTarget (true, LinearQuality::High);
+        e.tick();
+        e.process (in, wet, dry, 2, 32);
+    }
+    CHECK (counter.allocations() == 0);
+    CHECK (served);
+}
+
+TEST_CASE ("Linear phase accuracy per quality (measurement)", "[.measure]")
+{
+    for (int q = 0; q < kNumLinearQualities; ++q)
+    {
+        Accuracy smooth, rough;
+        for (const auto& t : zygote::eq::test::targetBattery (31, 12.0, 77u, 8))
+        {
+            const auto a = measure (static_cast<LinearQuality> (q), curve (t.gains, false));
+            auto& w = t.name.rfind ("rough", 0) == 0 ? rough : smooth;
+            w.low = std::max (w.low, a.low);
+            w.mid = std::max (w.mid, a.mid);
+            w.high = std::max (w.high, a.high);
+        }
+        UNSCOPED_INFO ("quality " << q << " smooth/fixed: " << smooth.low << " / " << smooth.mid << " / " << smooth.high
+                                  << " dB; rough: " << rough.low << " / " << rough.mid << " / " << rough.high << " dB");
+    }
+    CHECK (true);
+}

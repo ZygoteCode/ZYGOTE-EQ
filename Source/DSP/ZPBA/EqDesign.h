@@ -22,6 +22,8 @@ struct EqDesign
     /** (Re)computes bandSections from `bands` (done by makeDesign). */
     void computeSections (double fs) noexcept;
 
+    /** Squared magnitude of the whole cascade for s2 = sin^2(w/2) (no logarithms: fast). */
+    [[nodiscard]] double magnitudeSquared (double s2) const noexcept;
     /** Exact magnitude of the cascade at frequency f (dB). */
     [[nodiscard]] double magnitudeDb (double f, double fs) const noexcept;
     /** Magnitude of the graphic bands only (no HP/LP), dB. */

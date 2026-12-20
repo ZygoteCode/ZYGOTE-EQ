@@ -19,7 +19,9 @@ enum class StereoMode : int
     Count
 };
 
-/** Phase strategy (docs/PHASE_BEHAVIOUR.md). Minimum = IIR, zero latency. */
+/** Phase strategy (docs/PHASE_BEHAVIOUR.md). Minimum = IIR, zero latency; Linear = FIR from the
+    same magnitude, latency N/2 + 256. Mixed exists in the DSP library (FirDesigner) but is not offered
+    by the plugin until its patent situation is checked (docs/DEVELOPMENT_ROADMAP.md). */
 enum class PhaseMode : int
 {
     Minimum = 0,
@@ -28,10 +30,49 @@ enum class PhaseMode : int
     Count
 };
 
+/** FIR length of the linear-phase mode: 4096 / 8192 / 16384 taps at 44.1-48 kHz (same time span at
+    higher rates). */
+enum class LinearQuality : int
+{
+    Standard = 0,
+    High,
+    Max,
+    Count
+};
+
+/** Intelligent gain compensation (docs/MATHEMATICAL_MODEL.md section 9.2). */
+enum class GainCompMode : int
+{
+    Off = 0,
+    Curve,   // predicted on a reference spectrum (f^-1.5, 60 Hz high-pass)
+    Program, // predicted on the long-term spectrum of the input
+    Count
+};
+
 inline constexpr int kNumStereoModes = static_cast<int> (StereoMode::Count);
 inline constexpr int kNumPhaseModes = static_cast<int> (PhaseMode::Count);
+inline constexpr int kNumLinearQualities = static_cast<int> (LinearQuality::Count);
+inline constexpr int kNumGainCompModes = static_cast<int> (GainCompMode::Count);
+inline constexpr int kNumAdaptiveBands = 4;
 const char* stereoModeName (StereoMode mode) noexcept;
 const char* phaseModeName (PhaseMode mode) noexcept;
+
+/** One band of the Adaptive Spectral EQ (docs/MATHEMATICAL_MODEL.md section 9.1). */
+struct AdaptiveSettings
+{
+    bool enabled = false;
+    double frequency = 1000.0;
+    double q = 4.0;
+    double thresholdDb = 6.0;     // relative: dB above the neighbourhood; absolute: dBFS
+    double rangeDb = 6.0;         // 0 .. 24
+    bool boost = false;           // false: cut above the threshold; true: boost below it
+    bool relative = true;
+    double attackMs = 5.0;        // 0.5 .. 100
+    double releaseMs = 120.0;     // 10 .. 2000
+    double sensitivity = 1.0;     // knee width W = 6 dB / sensitivity (0.25 .. 4)
+
+    bool operator== (const AdaptiveSettings&) const = default;
+};
 
 /** User-facing equalizer settings in natural units. Every layout keeps its own slider set, so
     automation of one layout never changes another. */
@@ -54,6 +95,10 @@ struct EqParameters
     double outputGainDb = 0.0;
     StereoMode stereo = StereoMode::Stereo;
     PhaseMode phase = PhaseMode::Minimum;
+    LinearQuality linearQuality = LinearQuality::High;
+    GainCompMode gainComp = GainCompMode::Off;
+    bool gainCompLoudness = true; // K-weighted (loudness) rather than plain power (RMS)
+    std::array<AdaptiveSettings, kNumAdaptiveBands> adaptive {};
     bool bypass = false;
 
     [[nodiscard]] const std::array<double, kMaxBands>& activeGains() const noexcept

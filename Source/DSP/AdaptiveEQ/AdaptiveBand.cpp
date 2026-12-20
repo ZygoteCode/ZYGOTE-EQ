@@ -35,16 +35,7 @@ void AdaptiveBand::setSettings (const Settings& s) noexcept
     const bool redesign = n.frequency != settings.frequency || n.q != settings.q;
     settings = n;
     if (redesign)
-    {
-        design();
-        // A changed band restarts from neutral: its filter states belong to the old band.
-        detBand.reset();
-        detLow.reset();
-        detHigh.reset();
-        for (auto& b : audioBand)
-            b.reset();
-        envBand = envLow = envHigh = 0.0;
-    }
+        design(); // in place: the caller smooths frequency and Q, so the states stay meaningful
     // Attack is not allowed to be shorter than the band filter's own time constant (Q / (pi f)).
     const double minAttack = settings.q / (kPi * settings.frequency);
     const double attack = std::max (settings.attackMs * 1.0e-3, minAttack);
@@ -60,8 +51,9 @@ void AdaptiveBand::design() noexcept
     aEnv = onePoleCoefficient (std::clamp (8.0 * settings.q / settings.frequency, 0.005, 0.5), fs);
     const auto bp = design::bandPass (settings.frequency, settings.q, fs);
     detBand.setCoefficients (bp);
+    const auto svf = SvfCoefficients::fromBiquad (bp);
     for (auto& b : audioBand)
-        b.setCoefficients (bp);
+        b.setCoefficients (svf);
     detLow.setCoefficients (design::bandPass (settings.frequency * std::sqrt (0.5), settings.q, fs));
     detHigh.setCoefficients (design::bandPass (std::min (settings.frequency * std::sqrt (2.0), 0.45 * fs), settings.q, fs));
 }

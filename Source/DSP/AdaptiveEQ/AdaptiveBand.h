@@ -1,6 +1,8 @@
 #pragma once
 
+#include "DSP/EqParameters.h"
 #include "DSP/Filters/BiquadDesign.h"
+#include "DSP/Filters/Svf.h"
 
 #include <array>
 
@@ -20,27 +22,18 @@ namespace zygote::eq::dsp
       ballistics  in dB; attack tau >= max(user, Q / (pi f)), release tau >= 4 attack
       audio       y = x + (10^(g/20) - 1) BP_f,Q(x)
 
-    The band-pass coefficients never change while the band runs: only the feed-forward gain moves,
-    so the structure is stable by construction whatever the modulation (proposal of the research
-    note analysis_adaptive_loudness.md, section C). W (knee) = 6 dB / sensitivity. */
+    The band-pass coefficients do not change while the band acts: only the feed-forward gain moves,
+    so the structure is stable by construction whatever the gain modulation (proposal of the research
+    note analysis_adaptive_loudness.md, section C). When the user moves the frequency or Q, the
+    filters are redesigned in place without clearing their states (the caller smooths the values),
+    and the audio band-pass is a trapezoidal SVF, whose state update stays bounded under coefficient
+    changes. W (knee) = 6 dB / sensitivity. */
 class AdaptiveBand
 {
 public:
     static constexpr int kMaxChannels = 2;
 
-    struct Settings
-    {
-        bool enabled = false;
-        double frequency = 1000.0;
-        double q = 4.0;
-        double thresholdDb = 6.0;     // relative: dB above the neighbourhood; absolute: dBFS
-        double rangeDb = 6.0;         // 0 .. 24
-        bool boost = false;           // false: cut above the threshold; true: boost below it
-        bool relative = true;
-        double attackMs = 5.0;        // 0.5 .. 100
-        double releaseMs = 120.0;     // 10 .. 2000
-        double sensitivity = 1.0;     // knee width W = 6 dB / sensitivity (0.25 .. 4)
-    };
+    using Settings = AdaptiveSettings;
 
     void prepare (double sampleRate);
     void reset() noexcept;
@@ -62,7 +55,7 @@ private:
     double fs = 48000.0;
     Settings settings;
     Biquad detBand, detLow, detHigh;
-    std::array<Biquad, kMaxChannels> audioBand {};
+    std::array<Svf, kMaxChannels> audioBand {};
     double envBand = 0.0, envLow = 0.0, envHigh = 0.0, aEnv = 0.0;
     double aAttack = 0.0, aRelease = 0.0;
     double gain = 0.0, linear = 1.0, level = -120.0;

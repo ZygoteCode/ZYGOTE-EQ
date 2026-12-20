@@ -3,6 +3,8 @@
 #include "DSP/Core/Denormals.h"
 #include "DSP/Filters/BiquadDesign.h"
 
+#include <algorithm>
+
 namespace zygote::eq::dsp
 {
 namespace
@@ -164,6 +166,20 @@ EqProcessor::StructureKey EqProcessor::keyFor (const EqParameters& p) noexcept
     return k;
 }
 
+EqProcessor::Routing EqProcessor::routingFor (StereoMode mode) noexcept
+{
+    switch (mode)
+    {
+        case StereoMode::Left:  return { 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0 };
+        case StereoMode::Right: return { 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0 };
+        case StereoMode::Mid:   return { 0.5, 0.5, 0.5, 0.5, 0.5, -0.5, -0.5, 0.5 };
+        case StereoMode::Side:  return { 0.5, -0.5, -0.5, 0.5, 0.5, 0.5, 0.5, 0.5 };
+        case StereoMode::Stereo:
+        case StereoMode::Count:
+        default:                return {};
+    }
+}
+
 void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChannels)
 {
     fs = sampleRate > 0.0 ? sampleRate : 48000.0;
@@ -172,12 +188,36 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
     aGain = onePoleCoefficient (kGainTauS, fs);
     bypassStep = 1.0 / (kBypassFadeS * fs);
     fadeStep = 1.0 / (kCrossfadeSeconds * fs);
+    phaseStep = 1.0 / (kPhaseFadeSeconds * fs);
+    auditionStep = 1.0 / (kAuditionFadeSeconds * fs);
+    aGc = onePoleCoefficient (kGainCompTauSeconds, fs);
+    aRoute = onePoleCoefficient (0.010, fs);
+    gcInterval = (std::uint64_t) std::max (1.0, kGainCompUpdateSeconds * fs);
     const auto ticks = (std::uint64_t) std::ceil (kSolveIntervalSeconds * fs / kControlInterval);
     solveInterval = std::max<std::uint64_t> (1, ticks) * kControlInterval;
     for (auto& h : history)
         h.assign ((std::size_t) kPreRollSamples, 0.0);
+
+    linear.prepare (fs, preparedChannels);
+    for (auto& a : adaptive)
+        a.prepare (fs);
+    gainComp.prepare (fs);
+    int size = 1;
+    while (size < LinearPhaseEngine::latencyFor (fs, LinearQuality::Max) + kControlInterval + 1)
+        size <<= 1;
+    for (auto& d : rawDelay)
+        d.assign ((std::size_t) size, 0.0);
+    rawMask = size - 1;
+
     prepared = true;
+    target = sanitised (target);
     reset();
+    if (target.phase == PhaseMode::Linear)
+    {
+        // No audio runs yet: the first response is designed here, so playback starts in linear phase.
+        linear.designNow (target, solver, target.linearQuality);
+        phaseLinear = true;
+    }
 }
 
 void EqProcessor::reset() noexcept
@@ -189,14 +229,14 @@ void EqProcessor::reset() noexcept
         std::fill (h.begin(), h.end(), 0.0);
 
     // Solve the current target immediately so playback starts with the right curve.
-    const auto design = makeDesign (target, fs, solver);
-    lastSolution = design.bands;
+    lastDesign = makeDesign (target, fs, solver);
+    lastSolution = lastDesign.bands;
     everSolved = true;
     parametersDirty = false;
     for (auto& c : chains)
     {
         c.numChannels = preparedChannels;
-        c.configure (keyFor (target), design.bands, target);
+        c.configure (keyFor (target), lastDesign.bands, target);
         c.design (fs);
         c.resetState();
     }
@@ -206,16 +246,46 @@ void EqProcessor::reset() noexcept
     gIn = gInTarget;
     gOut = gOutTarget;
     bypassMix = target.bypass ? 1.0 : 0.0;
+
+    linear.reset();
+    phaseLinear = linear.isPlaying();
+    phaseFade = PhaseFade::None;
+    phaseGain = 1.0;
+    routeCur = routeTgt = routingFor (target.stereo);
+
+    for (auto& a : adaptive)
+        a.reset();
+    updateAdaptive (true);
+
+    gainComp.reset();
+    gainComp.setMode (static_cast<GainCompensator::Mode> (static_cast<int> (target.gainComp)), target.gainCompLoudness);
+    gainComp.setDesign (lastDesign);
+    gcDirty = false;
+    lastGcUpdate = 0;
+    gcLin = gcTargetLin = dbToAmplitude (gainComp.compensationDb());
+
+    for (auto& f : auditionFilters)
+        f.reset();
+    updateAudition (true);
+    auditionMix = auditionOn ? 1.0 : 0.0;
+
+    for (auto& d : rawDelay)
+        std::fill (d.begin(), d.end(), 0.0);
+    rawWrite = 0;
     telemetry = {};
 }
 
-void EqProcessor::setParameters (const EqParameters& p) noexcept
+EqParameters EqProcessor::sanitised (const EqParameters& p) const noexcept
 {
     EqParameters q = p;
     q.layout = (static_cast<int> (p.layout) >= 0 && static_cast<int> (p.layout) < kNumLayouts) ? p.layout : LayoutId::Third31;
     q.mode = (static_cast<int> (p.mode) >= 0 && static_cast<int> (p.mode) < kNumBandModes) ? p.mode : BandMode::Precision;
     q.stereo = (static_cast<int> (p.stereo) >= 0 && static_cast<int> (p.stereo) < kNumStereoModes) ? p.stereo : StereoMode::Stereo;
-    q.phase = PhaseMode::Minimum; // linear / mixed phase arrive with the phase engine (M6)
+    q.phase = p.phase == PhaseMode::Linear ? PhaseMode::Linear : PhaseMode::Minimum; // mixed phase is not offered
+    q.linearQuality = (static_cast<int> (p.linearQuality) >= 0 && static_cast<int> (p.linearQuality) < kNumLinearQualities)
+                          ? p.linearQuality
+                          : LinearQuality::High;
+    q.gainComp = (static_cast<int> (p.gainComp) >= 0 && static_cast<int> (p.gainComp) < kNumGainCompModes) ? p.gainComp : GainCompMode::Off;
     q.width = std::clamp (sanitise (p.width), 0.5, 2.0);
     q.scale = std::clamp (sanitise (p.scale), 0.0, 2.0);
     q.hpFreq = std::clamp (sanitise (p.hpFreq), 10.0, 0.45 * fs);
@@ -227,6 +297,22 @@ void EqProcessor::setParameters (const EqParameters& p) noexcept
     for (auto& set : q.gains)
         for (auto& g : set)
             g = std::clamp (sanitise (g), -kMaxSliderDb, kMaxSliderDb);
+    for (auto& a : q.adaptive)
+    {
+        a.frequency = std::clamp (sanitise (a.frequency), 20.0, 0.45 * fs);
+        a.q = std::clamp (sanitise (a.q), 0.5, 20.0);
+        a.thresholdDb = std::clamp (sanitise (a.thresholdDb), -80.0, 40.0);
+        a.rangeDb = std::clamp (sanitise (a.rangeDb), 0.0, 24.0);
+        a.attackMs = std::clamp (sanitise (a.attackMs), 0.5, 100.0);
+        a.releaseMs = std::clamp (sanitise (a.releaseMs), 10.0, 2000.0);
+        a.sensitivity = std::clamp (sanitise (a.sensitivity), 0.25, 4.0);
+    }
+    return q;
+}
+
+void EqProcessor::setParameters (const EqParameters& p) noexcept
+{
+    const EqParameters q = sanitised (p);
 
     // Only a change that affects the filters triggers a solve.
     const bool filtersChanged = q.layout != target.layout || q.mode != target.mode || q.activeGains() != target.activeGains()
@@ -242,6 +328,28 @@ void EqProcessor::setParameters (const EqParameters& p) noexcept
         gIn = gInTarget;
         gOut = gOutTarget;
     }
+}
+
+void EqProcessor::setAudition (bool on, double frequencyHz, double q) noexcept
+{
+    auditionOn = on;
+    auditionFreq = std::clamp (sanitise (frequencyHz), 20.0, 0.45 * fs);
+    auditionQ = std::clamp (sanitise (q), 0.5, 20.0);
+}
+
+int EqProcessor::getLatencySamples() const noexcept
+{
+    return target.phase == PhaseMode::Linear ? LinearPhaseEngine::latencyFor (fs, target.linearQuality) : 0;
+}
+
+int EqProcessor::getPlayingLatencySamples() const noexcept
+{
+    return phaseLinear ? linear.latencySamples() : 0;
+}
+
+bool EqProcessor::serviceLinearPhase (const EqParameters& p, GraphicSolver& serviceSolver) noexcept
+{
+    return prepared && linear.service (sanitised (p), serviceSolver);
 }
 
 void EqProcessor::startCrossfade (const StructureKey& key) noexcept
@@ -270,15 +378,61 @@ void EqProcessor::startCrossfade (const StructureKey& key) noexcept
     fade = 0.0;
 }
 
+void EqProcessor::updateAdaptive (bool snapValues) noexcept
+{
+    for (int k = 0; k < kNumAdaptiveBands; ++k)
+    {
+        AdaptiveSettings s = target.adaptive[(std::size_t) k];
+        const double lf = std::log (s.frequency), lq = std::log (s.q);
+        auto& cf = adLogF[(std::size_t) k];
+        auto& cq = adLogQ[(std::size_t) k];
+        if (snapValues)
+        {
+            cf = lf;
+            cq = lq;
+        }
+        else
+        {
+            cf = lf + aSmooth * (cf - lf);
+            cq = lq + aSmooth * (cq - lq);
+            if (std::abs (cf - lf) < 1.0e-6)
+                cf = lf;
+            if (std::abs (cq - lq) < 1.0e-6)
+                cq = lq;
+        }
+        s.frequency = std::exp (cf);
+        s.q = std::exp (cq);
+        adaptive[(std::size_t) k].setSettings (s);
+    }
+}
+
+void EqProcessor::updateAudition (bool snapValues) noexcept
+{
+    const double lf = std::log (auditionFreq), lq = std::log (auditionQ);
+    const bool moving = auditionLogF != lf || auditionLogQ != lq;
+    if (! moving && ! snapValues)
+        return;
+    auditionLogF = snapValues ? lf : lf + aSmooth * (auditionLogF - lf);
+    auditionLogQ = snapValues ? lq : lq + aSmooth * (auditionLogQ - lq);
+    if (std::abs (auditionLogF - lf) < 1.0e-6)
+        auditionLogF = lf;
+    if (std::abs (auditionLogQ - lq) < 1.0e-6)
+        auditionLogQ = lq;
+    const auto svf = SvfCoefficients::fromBiquad (design::bandPass (std::exp (auditionLogF), std::exp (auditionLogQ), fs));
+    for (auto& f : auditionFilters)
+        f.setCoefficients (svf);
+}
+
 void EqProcessor::controlTick() noexcept
 {
     if (parametersDirty && (! everSolved || sampleCounter - lastSolveSample >= solveInterval))
     {
-        const auto design = makeDesign (target, fs, solver);
-        lastSolution = design.bands;
+        lastDesign = makeDesign (target, fs, solver);
+        lastSolution = lastDesign.bands;
         lastSolveSample = sampleCounter;
         everSolved = true;
         parametersDirty = false;
+        gcDirty = true;
 
         const auto key = keyFor (target);
         const int incoming = fading ? 1 - activeChain : activeChain;
@@ -296,6 +450,44 @@ void EqProcessor::controlTick() noexcept
         if (chain.smooth (aSmooth))
             chain.design (fs);
     }
+
+    // Phase engine: responses arrive from the service thread; latency changes switch at silence.
+    const bool wantLinear = target.phase == PhaseMode::Linear;
+    linear.setTarget (wantLinear, target.linearQuality);
+    linear.tick();
+    if (phaseFade == PhaseFade::None)
+    {
+        if ((wantLinear && linear.switchPending()) || (! wantLinear && phaseLinear))
+            phaseFade = PhaseFade::Out;
+    }
+    else if (phaseFade == PhaseFade::Out && phaseGain <= 0.0)
+    {
+        if (wantLinear && linear.switchPending())
+        {
+            linear.commitSwitch();
+            phaseLinear = true;
+            routeCur = routingFor (target.stereo);
+        }
+        else if (! wantLinear && phaseLinear)
+        {
+            linear.stopPlaying();
+            phaseLinear = false;
+        }
+        phaseFade = PhaseFade::In;
+    }
+    routeTgt = routingFor (target.stereo);
+
+    updateAdaptive (false);
+    updateAudition (false);
+
+    gainComp.setMode (static_cast<GainCompensator::Mode> (static_cast<int> (target.gainComp)), target.gainCompLoudness);
+    if (gcDirty && sampleCounter - lastGcUpdate >= gcInterval)
+    {
+        gainComp.setDesign (lastDesign);
+        gcDirty = false;
+        lastGcUpdate = sampleCounter;
+    }
+    gcTargetLin = dbToAmplitude (gainComp.compensationDb());
 }
 
 void EqProcessor::process (float* const* channels, int numChannels, int numSamples) noexcept
@@ -308,74 +500,181 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
     telemetry = {};
     double sumIn = 0.0, sumOut = 0.0;
     const double bypassTarget = target.bypass ? 1.0 : 0.0;
+    const double auditionTarget = auditionOn ? 1.0 : 0.0;
+    const double* xin[kMaxChannels] = { xBuf[0].data(), xBuf[1].data() };
+    double* wet[kMaxChannels] = { wetBuf[0].data(), wetBuf[1].data() };
+    double* dry[kMaxChannels] = { dryBuf[0].data(), dryBuf[1].data() };
 
-    for (int n = 0; n < numSamples; ++n)
+    int pos = 0;
+    while (pos < numSamples)
     {
         if (sampleCounter % kControlInterval == 0)
             controlTick();
-        ++sampleCounter;
+        const int len = std::min ((int) (kControlInterval - (int) (sampleCounter % kControlInterval)), numSamples - pos);
 
-        gIn = gInTarget + aGain * (gIn - gInTarget);
-        gOut = gOutTarget + aGain * (gOut - gOutTarget);
-        if (bypassMix < bypassTarget)
-            bypassMix = std::min (bypassTarget, bypassMix + bypassStep);
-        else if (bypassMix > bypassTarget)
-            bypassMix = std::max (bypassTarget, bypassMix - bypassStep);
-
-        const double u0 = sanitise ((double) channels[0][n]);
-        const double u1 = C > 1 ? sanitise ((double) channels[1][n]) : 0.0;
-        const double x0 = u0 * gIn, x1 = u1 * gIn;
-        history[0][(std::size_t) historyWrite] = x0;
-        if (preparedChannels > 1)
-            history[1][(std::size_t) historyWrite] = x1;
-        historyWrite = (historyWrite + 1) % kPreRollSamples;
-
-        double l = x0, r = x1;
-        chains[(std::size_t) activeChain].frame (l, r);
-        if (fading)
+        for (int i = 0; i < len; ++i)
         {
-            double l2 = x0, r2 = x1;
-            chains[(std::size_t) (1 - activeChain)].frame (l2, r2);
-            fade = std::min (1.0, fade + fadeStep);
-            // Equal-gain cross-fade: both chains carry the same signal through similar filters.
-            l = l + fade * (l2 - l);
-            r = r + fade * (r2 - r);
-            if (fade >= 1.0)
+            gIn = gInTarget + aGain * (gIn - gInTarget);
+            const double u0 = sanitise ((double) channels[0][pos + i]);
+            const double u1 = C > 1 ? sanitise ((double) channels[1][pos + i]) : 0.0;
+            uBuf[0][(std::size_t) i] = u0;
+            uBuf[1][(std::size_t) i] = u1;
+            xBuf[0][(std::size_t) i] = u0 * gIn;
+            xBuf[1][(std::size_t) i] = u1 * gIn;
+            history[0][(std::size_t) historyWrite] = u0 * gIn;
+            if (preparedChannels > 1)
+                history[1][(std::size_t) historyWrite] = u1 * gIn;
+            historyWrite = (historyWrite + 1) % kPreRollSamples;
+        }
+        // The FIR always receives the input, so its history is warm whenever linear phase is chosen.
+        linear.process (xin, wet, dry, C, len);
+        const int latencyNow = phaseLinear ? linear.latencySamples() : 0;
+
+        for (int i = 0; i < len; ++i)
+        {
+            const double x0 = xBuf[0][(std::size_t) i], x1 = xBuf[1][(std::size_t) i];
+            const double u0 = uBuf[0][(std::size_t) i], u1 = uBuf[1][(std::size_t) i];
+
+            // Minimum-phase graphic equalizer.
+            double l = x0, r = x1;
+            chains[(std::size_t) activeChain].frame (l, r);
+            if (fading)
             {
-                activeChain = 1 - activeChain;
-                fading = false;
+                double l2 = x0, r2 = x1;
+                chains[(std::size_t) (1 - activeChain)].frame (l2, r2);
+                fade = std::min (1.0, fade + fadeStep);
+                // Equal-gain cross-fade: both chains carry the same signal through similar filters.
+                l = l + fade * (l2 - l);
+                r = r + fade * (r2 - r);
+                if (fade >= 1.0)
+                {
+                    activeChain = 1 - activeChain;
+                    fading = false;
+                }
             }
-        }
 
-        double o0 = l * gOut, o1 = r * gOut;
-        if (bypassMix >= 1.0)
-        {
-            o0 = u0;
-            o1 = u1;
-        }
-        else if (bypassMix > 0.0)
-        {
-            o0 += bypassMix * (u0 - o0);
-            o1 += bypassMix * (u1 - o1);
-        }
-        channels[0][n] = (float) o0;
-        if (C > 1)
-            channels[1][n] = (float) o1;
+            // Linear-phase graphic equalizer, routed for the stereo mode.
+            const double dl = dry[0][i], dr = C > 1 ? dry[1][i] : 0.0;
+            if (phaseLinear)
+            {
+                auto& m = routeCur;
+                const auto& t = routeTgt;
+                m.ll = t.ll + aRoute * (m.ll - t.ll);
+                m.lr = t.lr + aRoute * (m.lr - t.lr);
+                m.rl = t.rl + aRoute * (m.rl - t.rl);
+                m.rr = t.rr + aRoute * (m.rr - t.rr);
+                m.dll = t.dll + aRoute * (m.dll - t.dll);
+                m.dlr = t.dlr + aRoute * (m.dlr - t.dlr);
+                m.drl = t.drl + aRoute * (m.drl - t.drl);
+                m.drr = t.drr + aRoute * (m.drr - t.drr);
+                const double wl = wet[0][i];
+                if (C < 2)
+                {
+                    l = wl;
+                }
+                else
+                {
+                    const double wr = wet[1][i];
+                    l = m.ll * wl + m.lr * wr + m.dll * dl + m.dlr * dr;
+                    r = m.rl * wl + m.rr * wr + m.drl * dl + m.drr * dr;
+                }
+            }
 
-        telemetry.inputPeak[0] = std::max (telemetry.inputPeak[0], (float) std::abs (u0));
-        telemetry.outputPeak[0] = std::max (telemetry.outputPeak[0], (float) std::abs (o0));
-        if (C > 1)
-        {
-            telemetry.inputPeak[1] = std::max (telemetry.inputPeak[1], (float) std::abs (u1));
-            telemetry.outputPeak[1] = std::max (telemetry.outputPeak[1], (float) std::abs (o1));
+            // Adaptive bands, in series; each detects on its own (mono) input.
+            for (auto& band : adaptive)
+            {
+                band.detect (C > 1 ? 0.5 * (l + r) : l);
+                l = band.process (0, l);
+                if (C > 1)
+                    r = band.process (1, r);
+            }
+
+            // Gain compensation (programme analysis on the equalizer input) and output gain.
+            gainComp.analyse (C > 1 ? 0.5 * (x0 + x1) : x0);
+            gcLin = gcTargetLin + aGc * (gcLin - gcTargetLin);
+            gOut = gOutTarget + aGain * (gOut - gOutTarget);
+            const double g = gcLin * gOut;
+            double o0 = l * g, o1 = r * g;
+
+            // Bypass: the raw input, delayed by the playing latency.
+            rawDelay[0][(std::size_t) rawWrite] = u0;
+            rawDelay[1][(std::size_t) rawWrite] = u1;
+            const auto ri = (std::size_t) ((rawWrite - latencyNow) & rawMask);
+            const double b0 = rawDelay[0][ri], b1 = rawDelay[1][ri];
+            rawWrite = (rawWrite + 1) & rawMask;
+            if (bypassMix < bypassTarget)
+                bypassMix = std::min (bypassTarget, bypassMix + bypassStep);
+            else if (bypassMix > bypassTarget)
+                bypassMix = std::max (bypassTarget, bypassMix - bypassStep);
+            if (bypassMix >= 1.0)
+            {
+                o0 = b0;
+                o1 = b1;
+            }
+            else if (bypassMix > 0.0)
+            {
+                o0 += bypassMix * (b0 - o0);
+                o1 += bypassMix * (b1 - o1);
+            }
+
+            // Spectral audition of the (latency-aligned) input.
+            if (auditionMix > 0.0 || auditionTarget > 0.0)
+            {
+                if (auditionMix < auditionTarget)
+                    auditionMix = std::min (auditionTarget, auditionMix + auditionStep);
+                else if (auditionMix > auditionTarget)
+                    auditionMix = std::max (auditionTarget, auditionMix - auditionStep);
+                const double a0 = auditionFilters[0].process (phaseLinear ? dl : x0);
+                const double a1 = C > 1 ? auditionFilters[1].process (phaseLinear ? dr : x1) : 0.0;
+                o0 += auditionMix * (a0 - o0);
+                o1 += auditionMix * (a1 - o1);
+            }
+
+            // Phase switch: fade out, switch at silence (control tick), fade in.
+            if (phaseFade == PhaseFade::Out)
+                phaseGain = std::max (0.0, phaseGain - phaseStep);
+            else if (phaseFade == PhaseFade::In)
+            {
+                phaseGain = std::min (1.0, phaseGain + phaseStep);
+                if (phaseGain >= 1.0)
+                    phaseFade = PhaseFade::None;
+            }
+            if (phaseGain < 1.0)
+            {
+                o0 *= phaseGain;
+                o1 *= phaseGain;
+            }
+
+            channels[0][pos + i] = (float) o0;
+            if (C > 1)
+                channels[1][pos + i] = (float) o1;
+
+            telemetry.inputPeak[0] = std::max (telemetry.inputPeak[0], (float) std::abs (u0));
+            telemetry.outputPeak[0] = std::max (telemetry.outputPeak[0], (float) std::abs (o0));
+            if (C > 1)
+            {
+                telemetry.inputPeak[1] = std::max (telemetry.inputPeak[1], (float) std::abs (u1));
+                telemetry.outputPeak[1] = std::max (telemetry.outputPeak[1], (float) std::abs (o1));
+            }
+            sumIn += u0 * u0 + u1 * u1;
+            sumOut += o0 * o0 + o1 * o1;
         }
-        sumIn += u0 * u0 + u1 * u1;
-        sumOut += o0 * o0 + o1 * o1;
+        sampleCounter += (std::uint64_t) len;
+        pos += len;
     }
     const double denom = (double) numSamples * C;
     telemetry.inputRmsDb = (float) powerToDb (sumIn / denom);
     telemetry.outputRmsDb = (float) powerToDb (sumOut / denom);
     telemetry.crossfading = fading;
+    for (int k = 0; k < kNumAdaptiveBands; ++k)
+    {
+        telemetry.adaptiveGainDb[(std::size_t) k] = (float) adaptive[(std::size_t) k].gainDb();
+        telemetry.adaptiveLevelDb[(std::size_t) k] = (float) adaptive[(std::size_t) k].detectorDb();
+    }
+    telemetry.gainCompDb = (float) amplitudeToDb (gcLin);
+    telemetry.latencySamples = getPlayingLatencySamples();
+    telemetry.linearPlaying = phaseLinear;
+    telemetry.phaseSwitching = phaseFade != PhaseFade::None;
 }
 
 } // namespace zygote::eq::dsp

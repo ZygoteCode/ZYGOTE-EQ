@@ -1,0 +1,118 @@
+#pragma once
+
+#include "DSP/EqParameters.h"
+#include "DSP/PhaseEngine/FirDesigner.h"
+#include "DSP/PhaseEngine/PartitionedConvolver.h"
+#include "DSP/ZPBA/EqDesign.h"
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <vector>
+
+namespace zygote::eq::dsp
+{
+/** Linear-phase realisation of the equalizer curve (docs/PHASE_BEHAVIOUR.md section 3).
+
+    FIR: window method on the exact magnitude of the current EqDesign (graphic bands and pass
+    filters): zero-phase response from a magnitude grid 2N fine, central N samples under a Tukey
+    window (25 % tapers), delayed by N/2 (FirDesigner::designLinearWindowed). Frequency sampling on
+    an N grid was measured and rejected: narrow low bands fold back in time (errors of several dB). Convolution: uniformly partitioned, B = 256, so the latency is N/2 + B. N per
+    quality, Standard / High / Max: 4096 / 8192 / 16384 taps at 44.1-48 kHz, scaled with the sample
+    rate (the same time span at 88.2-96 and 176.4-192 kHz).
+
+    Threads. The FIR is never designed on the audio thread in real time. The audio thread states
+    what it wants (setTarget: wanted quality, plus a request counter for a fresh design); a service
+    thread calls service(), which writes a new response into the convolver slot the audio thread has
+    offered and publishes it; the audio thread enables that slot, waits for its first valid block and
+    cross-fades to it (30 ms) from the playing slot, then offers the old one. The hand-over uses three
+    atomics (offered slot, ready slot, wanted quality) with release/acquire ordering, and the slot
+    being written is never computed. For offline rendering the host thread may call service() itself
+    before processing, which makes renders independent of thread timing.
+
+    A response of a different quality (or the first one) changes the latency: the engine does not
+    cross-fade it but reports a pending switch, which the processor commits at the silent point of
+    its own fade-out / fade-in (EqProcessor). Routing (stereo modes) is done by the caller from the
+    per-channel outputs: the FIR is linear, so FIR(mid) = (FIR(L) + FIR(R)) / 2 and every stereo mode
+    is an exact combination of FIR(L), FIR(R) and the delayed inputs. */
+class LinearPhaseEngine
+{
+public:
+    static constexpr int kMaxChannels = 2;
+    static constexpr int kBlock = 256;
+    static constexpr int kMaxChunk = 64;
+    static constexpr double kSlotFadeSeconds = 0.030;
+    /** Window method (FirDesigner::designLinearWindowed): magnitude grid 2x finer than N, Tukey
+        window with cosine tapers over the outer 25 % (measured, docs/MEASUREMENTS.md section 8). */
+    static constexpr int kFirOversample = 2;
+    static constexpr double kFirTaper = 0.25;
+
+    [[nodiscard]] static int firLength (double fs, LinearQuality q) noexcept;
+    [[nodiscard]] static int latencyFor (double fs, LinearQuality q) noexcept;
+
+    void prepare (double sampleRate, int numChannels);
+    /** Clears the signal histories (keeps the loaded responses and the slot states). */
+    void reset() noexcept;
+
+    // ---- audio thread -------------------------------------------------------------------------
+    /** Desired state, called at every control tick. */
+    void setTarget (bool wanted, LinearQuality q) noexcept;
+    /** Picks up a newly loaded response and advances the slot state machine (control tick). */
+    void tick() noexcept;
+    /** A response that changes the latency (or the first one) is ready to take over. */
+    [[nodiscard]] bool switchPending() const noexcept { return pendingSwitch; }
+    /** Makes the pending response the playing one; call at a silent point. */
+    void commitSwitch() noexcept;
+    /** Stops playing (linear phase deselected); call at a silent point. */
+    void stopPlaying() noexcept;
+    [[nodiscard]] bool isPlaying() const noexcept { return playing; }
+    [[nodiscard]] LinearQuality playingQuality() const noexcept { return activeQuality; }
+    /** Latency of the playing response (0 when none plays). */
+    [[nodiscard]] int latencySamples() const noexcept;
+
+    /** Feeds the input (always, so the histories stay warm) and writes per channel the FIR output of
+        the playing response (with slot cross-fades) into wet, and the input delayed by the playing
+        latency into dry. n <= kMaxChunk. */
+    void process (const double* const* in, double* const* wet, double* const* dry, int numChannels, int n) noexcept;
+
+    // ---- service thread (or the host thread when rendering offline) ---------------------------
+    /** Designs and loads a response when one is wanted, a slot is offered and the curve, the quality
+        or the request changed. p must be sanitised as by EqProcessor. Returns true if it loaded. */
+    bool service (const EqParameters& p, GraphicSolver& solver) noexcept;
+    /** Synchronous design into slot 0 and immediate playback (prepare time: no audio, no service). */
+    void designNow (const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept;
+
+private:
+    static bool sameCurve (const EqParameters& a, const EqParameters& b) noexcept;
+    void load (int slot, const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept;
+    void finishFade() noexcept;
+    void offer (int slot) noexcept;
+    void discardIncoming() noexcept;
+
+    double fs = 48000.0;
+    int channels = 2;
+    std::array<PartitionedConvolver, kMaxChannels> conv;
+    std::array<FirDesigner, kNumLinearQualities> designers;
+    std::vector<double> ir;
+    std::array<std::array<double, kMaxChunk>, kMaxChannels> out0 {}, out1 {};
+    std::array<std::vector<double>, kMaxChannels> delay;
+    int delayMask = 0, delayWrite = 0;
+
+    // Audio-thread state.
+    bool playing = false, pendingSwitch = false, fading = false;
+    LinearQuality activeQuality = LinearQuality::High, incomingQuality = LinearQuality::High;
+    int activeSlot = -1, incomingSlot = -1, offeredSlot = -1, requestedQuality = -1;
+    double fade = 0.0, fadeStep = 0.0;
+
+    // Hand-over.
+    std::atomic<int> freeSlot { -1 }, readySlot { -1 }, wantedQuality { -1 }, readyQuality { 0 };
+    std::atomic<std::uint32_t> requestCounter { 0 };
+
+    // Service-thread state.
+    EqParameters lastDesigned;
+    int lastDesignedQuality = -1;
+    std::uint32_t lastRequestServed = 0;
+    bool haveDesigned = false;
+};
+
+} // namespace zygote::eq::dsp
