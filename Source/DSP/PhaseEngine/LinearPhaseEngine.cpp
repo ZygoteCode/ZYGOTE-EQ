@@ -6,7 +6,7 @@ namespace zygote::eq::dsp
 {
 namespace
 {
-    constexpr std::array<int, kNumLinearQualities> kBaseLength { 4096, 8192, 16384 };
+    constexpr std::array<int, kNumLinearQualities> kBaseLength { 4096, 8192, 16384, 32768 };
 
     int rateScale (double fs) noexcept
     {
@@ -32,25 +32,23 @@ int LinearPhaseEngine::firLength (double fs, LinearQuality q) noexcept
 
 int LinearPhaseEngine::latencyFor (double fs, LinearQuality q) noexcept
 {
-    return firLength (fs, q) / 2 + kBlock;
+    return firLength (fs, q) / 2; // the direct head of the convolver adds no latency
 }
 
 void LinearPhaseEngine::prepare (double sampleRate, int numChannels)
 {
     fs = sampleRate > 0.0 ? sampleRate : 48000.0;
     channels = std::clamp (numChannels, 1, kMaxChannels);
-    const int nMax = firLength (fs, LinearQuality::Max);
+    const int nMax = firLength (fs, static_cast<LinearQuality> (kNumLinearQualities - 1));
     for (auto& c : conv)
     {
-        c.prepare (kBlock, nMax);
+        c.prepare (kBlock, nMax, true);
         c.setSlotEnabled (0, false);
         c.setSlotEnabled (1, false);
     }
-    for (int q = 0; q < kNumLinearQualities; ++q)
-        designers[(std::size_t) q].prepare (log2Of (firLength (fs, static_cast<LinearQuality> (q))), kFirOversample);
     ir.assign ((std::size_t) nMax, 0.0);
     int size = 1;
-    while (size < nMax / 2 + kBlock + kMaxChunk + 1)
+    while (size < nMax / 2 + kMaxChunk + 1)
         size <<= 1;
     for (auto& d : delay)
         d.assign ((std::size_t) size, 0.0);
@@ -258,7 +256,10 @@ void LinearPhaseEngine::load (int slot, const EqParameters& p, GraphicSolver& so
     const auto design = makeDesign (p, fs, solver);
     const int qi = static_cast<int> (q);
     const int n = firLength (fs, q);
-    designers[(std::size_t) qi].designLinearWindowed (design, fs, kFirTaper, ir.data());
+    auto& designer = designers[(std::size_t) qi];
+    if (! designer.isPrepared() || designer.size() != n)
+        designer.prepare (log2Of (n), kFirOversample); // first use of this quality (service thread or prepare time)
+    designer.designLinearWindowed (design, fs, kFirTaper, ir.data());
     for (int c = 0; c < channels; ++c)
         conv[(std::size_t) c].setImpulseResponse (slot, ir.data(), n);
 }

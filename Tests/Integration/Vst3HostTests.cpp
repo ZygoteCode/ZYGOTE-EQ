@@ -111,7 +111,7 @@ TEST_CASE ("Linear phase reports its latency through the VST3 interface", "[vst3
     REQUIRE (phase != nullptr);
     phase->setValueNotifyingHost (1.0f); // Linear Phase (default quality High: 8192 taps)
     plugin->prepareToPlay (48000.0, 512);
-    CHECK (plugin->getLatencySamples() == 8192 / 2 + 256);
+    CHECK (plugin->getLatencySamples() == 8192 / 2);
     juce::AudioBuffer<float> buffer (2, 512);
     juce::MidiBuffer midi;
     for (int b = 0; b < 40; ++b)

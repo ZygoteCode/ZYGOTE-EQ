@@ -34,6 +34,7 @@ class FirDesigner
 public:
     void prepare (int fftOrder, int oversample = 4);
     [[nodiscard]] int size() const noexcept { return n; }
+    [[nodiscard]] bool isPrepared() const noexcept { return fft != nullptr; }
 
     /** Writes size() taps. */
     void designLinear (const EqDesign& design, double fs, double* ir) noexcept;

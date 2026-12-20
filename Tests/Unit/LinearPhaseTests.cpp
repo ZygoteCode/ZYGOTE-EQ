@@ -105,7 +105,7 @@ TEST_CASE ("Linear phase: symmetric response centred on the latency, magnitude o
     GraphicSolver solver;
     e.designNow (p, solver, LinearQuality::High);
     const int latency = LinearPhaseEngine::latencyFor (kFs, LinearQuality::High);
-    CHECK (latency == 8192 / 2 + 256);
+    CHECK (latency == 8192 / 2); // direct head: no block latency
     CHECK (e.latencySamples() == latency);
     const auto h = impulseResponse (e, latency + 8192);
     // Symmetric around the latency (linear phase), peak at the latency.

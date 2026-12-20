@@ -139,9 +139,8 @@ TEST_CASE ("Chaos: every parameter at random, random blocks, rate changes, inval
     {
         eq.prepare (fs, 2048, 2);
         bool allOk = true;
-        long long allocations = 0;
+        long long allocations = 0; // audio-thread work only (the service thread may allocate a FIR designer on first use)
         {
-        zygote::eq::test::ScopedAllocationCounter counter;
         const long long total = (long long) (fs * 6.0);
         for (long long pos = 0; pos < total;)
         {
@@ -196,9 +195,9 @@ TEST_CASE ("Chaos: every parameter at random, random blocks, rate changes, inval
                     a.releaseMs = 10.0 * std::pow (200.0, u (rng));
                     a.sensitivity = 0.25 * std::pow (16.0, u (rng));
                 }
-            eq.setParameters (p);
-            eq.serviceLinearPhase (eq.getParameters(), service);
-            eq.setAudition (u (rng) < 0.05, 20.0 * std::pow (1000.0, u (rng)), 0.5 + 10.0 * u (rng));
+            eq.serviceLinearPhase (eq.getParameters(), service); // service-thread work, outside the count
+            const bool listen = u (rng) < 0.05;
+            const double listenHz = 20.0 * std::pow (1000.0, u (rng)), listenQ = 0.5 + 10.0 * u (rng);
 
             // Signal: noise, a loud tone, silence, or a burst with invalid samples.
             const int kind = pick (4);
@@ -215,7 +214,13 @@ TEST_CASE ("Chaos: every parameter at random, random blocks, rate changes, inval
                 r[(size_t) i] = -v;
             }
             float* ch[2] = { l.data(), r.data() };
-            eq.process (ch, 2, n);
+            {
+                zygote::eq::test::ScopedAllocationCounter counter;
+                eq.setParameters (p);
+                eq.setAudition (listen, listenHz, listenQ);
+                eq.process (ch, 2, n);
+                allocations += (long long) counter.allocations();
+            }
             bool ok = true; // one assertion per block (millions of per-sample assertions slow the run down)
             for (int i = 0; i < n; ++i)
                 ok = ok && std::isfinite (l[(size_t) i]) && std::isfinite (r[(size_t) i])
@@ -226,7 +231,6 @@ TEST_CASE ("Chaos: every parameter at random, random blocks, rate changes, inval
             pos += n;
             ++blocks;
         }
-        allocations = counter.allocations();
         }
         INFO ("fs " << fs);
         REQUIRE (allOk);

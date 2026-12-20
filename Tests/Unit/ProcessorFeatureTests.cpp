@@ -101,7 +101,7 @@ TEST_CASE ("Linear phase: the processor reports N/2 + B, realises the curve and 
     eq.setParameters (p);
     eq.prepare (kFs, 512, 2);
     const int latency = eq.getLatencySamples();
-    CHECK (latency == 8192 / 2 + 256);
+    CHECK (latency == 8192 / 2);
     CHECK (eq.getPlayingLatencySamples() == latency);
     CHECK (eq.isLinearPlaying());
 
@@ -380,7 +380,7 @@ TEST_CASE ("Linear phase works at every supported sample rate", "[processor][lin
     eq.prepare (fs, 512, 2);
     const int n = LinearPhaseEngine::firLength (fs, LinearQuality::Standard);
     const int latency = eq.getLatencySamples();
-    CHECK (latency == n / 2 + 256);
+    CHECK (latency == n / 2);
     CHECK (n == 4096 * (fs <= 50000.0 ? 1 : (fs <= 100000.0 ? 2 : 4))); // the same time span at every rate
     std::vector<float> l ((size_t) (latency + n), 0.0f), r (l.size(), 0.0f);
     l[0] = r[0] = 1.0f;

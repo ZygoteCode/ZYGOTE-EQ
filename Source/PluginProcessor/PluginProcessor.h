@@ -131,6 +131,7 @@ private:
     void timerCallback() override;
     void publish (const juce::AudioBuffer<float>& input, const juce::AudioBuffer<float>& output, int numChannels, int numSamples) noexcept;
     bool serviceDesigns();
+    int serviceIdleMilliseconds() const noexcept;
     bool serviceAnalysis (std::vector<float>& scratch);
     [[nodiscard]] juce::ValueTree snapshot() const;
     void applySnapshot (const juce::ValueTree& snapshot);

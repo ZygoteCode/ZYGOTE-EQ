@@ -108,7 +108,14 @@ private:
         int hpSlope = 12, lpSlope = 12;
         std::array<BiquadCoefficients, kMaxSections> coeffs {};
         std::array<bool, kMaxSections> live {};
-        std::array<std::array<Svf, kMaxSections>, kMaxChannels> filters {};
+        // SVF sections, state in two lanes (0 = left / mono / mid / side, 1 = right): the stereo mode
+        // runs both lanes at once with SSE2, with the same operation order as the scalar path.
+        struct alignas (16) LaneState
+        {
+            double s1[2] { 0.0, 0.0 }, s2[2] { 0.0, 0.0 };
+        };
+        std::array<SvfCoefficients, kMaxSections> svf {};
+        std::array<LaneState, kMaxSections> state {};
         int numSections = 0;
         int numChannels = 2;
 
@@ -118,7 +125,8 @@ private:
         bool smooth (double a) noexcept; // true while any value is still moving
         void design (double fs) noexcept;
         void resetState() noexcept;
-        double section (int channel, double x) noexcept;
+        double section (int lane, double x) noexcept;
+        void sectionStereo (double& left, double& right) noexcept;
         void frame (double& left, double& right) noexcept;
     };
 

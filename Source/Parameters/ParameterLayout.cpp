@@ -65,7 +65,7 @@ const juce::StringArray& phaseChoices()
 
 const juce::StringArray& qualityChoices()
 {
-    static const juce::StringArray c { "Standard", "High", "Max" };
+    static const juce::StringArray c { "Standard", "High", "Max", "Ultra" };
     return c;
 }
 

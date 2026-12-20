@@ -19,7 +19,7 @@ public:
             const bool designed = owner.serviceDesigns();
             const bool analysed = owner.serviceAnalysis (scratch);
             if (! designed && ! analysed)
-                wait (4);
+                wait (owner.serviceIdleMilliseconds()); // patient when nothing can come: 50 ms, 10 ms while work is possible
         }
     }
 
@@ -241,6 +241,14 @@ bool ZygoteEqProcessor::serviceAnalysis (std::vector<float>& scratch)
         }
     }
     return worked;
+}
+
+int ZygoteEqProcessor::serviceIdleMilliseconds() const noexcept
+{
+    // Linear-phase designs are possible only with linear phase selected, analysis only when switched on;
+    // otherwise the thread wakes 20 times a second instead of 250.
+    const bool possible = reader.read().phase == dsp::PhaseMode::Linear || resonanceOn.load() || problemsOn.load();
+    return possible ? 10 : 50;
 }
 
 void ZygoteEqProcessor::runServiceOnce()

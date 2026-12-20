@@ -183,7 +183,7 @@ TEST_CASE ("Linear phase reports its latency to the host and keeps the curve", "
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
     proc.prepareToPlay (48000.0, 512);
     const int latency = proc.getLatencySamples();
-    CHECK (latency == 4096 / 2 + 256);
+    CHECK (latency == 4096 / 2);
     CHECK (proc.latencyForCurrentParameters() == latency);
     // A sine at the band centre comes out +9 dB, delayed by the latency.
     const double f = dsp::bandLayout (dsp::LayoutId::Third31).centreHz[17];

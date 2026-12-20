@@ -4,6 +4,7 @@
 #include "DSP/Filters/BiquadDesign.h"
 
 #include <algorithm>
+#include <emmintrin.h>
 
 namespace zygote::eq::dsp
 {
@@ -93,29 +94,64 @@ void EqProcessor::Chain::design (double fs) noexcept
         const auto& c = coeffs[(std::size_t) i];
         const bool identity = c.b0 == 1.0 && c.b1 == 0.0 && c.b2 == 0.0 && c.a1 == 0.0 && c.a2 == 0.0;
         if (identity && live[(std::size_t) i])
-            for (auto& ch : filters)
-                ch[(std::size_t) i].reset(); // identity sections keep zero state, so skipping them is exact
+            state[(std::size_t) i] = {}; // identity sections keep zero state, so skipping them is exact
         live[(std::size_t) i] = ! identity;
-        const auto svf = SvfCoefficients::fromBiquad (c);
-        for (auto& ch : filters)
-            ch[(std::size_t) i].setCoefficients (svf);
+        svf[(std::size_t) i] = SvfCoefficients::fromBiquad (c);
     }
 }
 
 void EqProcessor::Chain::resetState() noexcept
 {
-    for (auto& ch : filters)
-        for (auto& f : ch)
-            f.reset();
+    for (auto& s : state)
+        s = {};
 }
 
-double EqProcessor::Chain::section (int channel, double x) noexcept
+double EqProcessor::Chain::section (int lane, double x) noexcept
 {
-    auto& f = filters[(std::size_t) channel];
     for (int i = 0; i < numSections; ++i)
-        if (live[(std::size_t) i])
-            x = f[(std::size_t) i].process (x);
+    {
+        if (! live[(std::size_t) i])
+            continue;
+        const auto& k = svf[(std::size_t) i];
+        auto& st = state[(std::size_t) i];
+        double& s1 = st.s1[lane];
+        double& s2 = st.s2[lane];
+        // Same expressions, in the same order, as Svf::process.
+        const double v3 = x - s2;
+        const double v1 = k.c1 * s1 + k.c2 * v3;
+        const double v2 = s2 + k.c2 * s1 + k.c3 * v3;
+        s1 = 2.0 * v1 - s1;
+        s2 = 2.0 * v2 - s2;
+        x = k.m0 * x + k.m1 * v1 + k.m2 * v2;
+    }
     return x;
+}
+
+void EqProcessor::Chain::sectionStereo (double& left, double& right) noexcept
+{
+    // Both lanes at once (SSE2): element-wise the arithmetic of section(), bit for bit.
+    __m128d x = _mm_set_pd (right, left);
+    const __m128d two = _mm_set1_pd (2.0);
+    for (int i = 0; i < numSections; ++i)
+    {
+        if (! live[(std::size_t) i])
+            continue;
+        const auto& k = svf[(std::size_t) i];
+        auto& st = state[(std::size_t) i];
+        const __m128d s1 = _mm_load_pd (st.s1), s2 = _mm_load_pd (st.s2);
+        const __m128d c1 = _mm_set1_pd (k.c1), c2 = _mm_set1_pd (k.c2), c3 = _mm_set1_pd (k.c3);
+        const __m128d v3 = _mm_sub_pd (x, s2);
+        const __m128d v1 = _mm_add_pd (_mm_mul_pd (c1, s1), _mm_mul_pd (c2, v3));
+        const __m128d v2 = _mm_add_pd (_mm_add_pd (s2, _mm_mul_pd (c2, s1)), _mm_mul_pd (c3, v3));
+        _mm_store_pd (st.s1, _mm_sub_pd (_mm_mul_pd (two, v1), s1));
+        _mm_store_pd (st.s2, _mm_sub_pd (_mm_mul_pd (two, v2), s2));
+        x = _mm_add_pd (_mm_add_pd (_mm_mul_pd (_mm_set1_pd (k.m0), x), _mm_mul_pd (_mm_set1_pd (k.m1), v1)),
+                        _mm_mul_pd (_mm_set1_pd (k.m2), v2));
+    }
+    double out[2];
+    _mm_storeu_pd (out, x);
+    left = out[0];
+    right = out[1];
 }
 
 void EqProcessor::Chain::frame (double& left, double& right) noexcept
@@ -128,8 +164,7 @@ void EqProcessor::Chain::frame (double& left, double& right) noexcept
     switch (key.stereo)
     {
         case StereoMode::Stereo:
-            left = section (0, left);
-            right = section (1, right);
+            sectionStereo (left, right);
             break;
         case StereoMode::Left:
             left = section (0, left);
@@ -203,7 +238,7 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
         a.prepare (fs);
     gainComp.prepare (fs);
     int size = 1;
-    while (size < LinearPhaseEngine::latencyFor (fs, LinearQuality::Max) + kControlInterval + 1)
+    while (size < LinearPhaseEngine::latencyFor (fs, static_cast<LinearQuality> (kNumLinearQualities - 1)) + kControlInterval + 1)
         size <<= 1;
     for (auto& d : rawDelay)
         d.assign ((std::size_t) size, 0.0);

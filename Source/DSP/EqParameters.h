@@ -20,7 +20,7 @@ enum class StereoMode : int
 };
 
 /** Phase strategy (docs/PHASE_BEHAVIOUR.md). Minimum = IIR, zero latency; Linear = FIR from the
-    same magnitude, latency N/2 + 256. Mixed exists in the DSP library (FirDesigner) but is not offered
+    same magnitude, latency N/2. Mixed exists in the DSP library (FirDesigner) but is not offered
     by the plugin until its patent situation is checked (docs/DEVELOPMENT_ROADMAP.md). */
 enum class PhaseMode : int
 {
@@ -30,13 +30,14 @@ enum class PhaseMode : int
     Count
 };
 
-/** FIR length of the linear-phase mode: 4096 / 8192 / 16384 taps at 44.1-48 kHz (same time span at
-    higher rates). */
+/** FIR length of the linear-phase mode: 4096 / 8192 / 16384 / 32768 taps at 44.1-48 kHz (same time
+    span at higher rates). */
 enum class LinearQuality : int
 {
     Standard = 0,
     High,
     Max,
+    Ultra,
     Count
 };
 

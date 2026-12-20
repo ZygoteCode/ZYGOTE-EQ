@@ -17,9 +17,11 @@ namespace zygote::eq::dsp
     FIR: window method on the exact magnitude of the current EqDesign (graphic bands and pass
     filters): zero-phase response from a magnitude grid 2N fine, central N samples under a Tukey
     window (25 % tapers), delayed by N/2 (FirDesigner::designLinearWindowed). Frequency sampling on
-    an N grid was measured and rejected: narrow low bands fold back in time (errors of several dB). Convolution: uniformly partitioned, B = 256, so the latency is N/2 + B. N per
-    quality, Standard / High / Max: 4096 / 8192 / 16384 taps at 44.1-48 kHz, scaled with the sample
-    rate (the same time span at 88.2-96 and 176.4-192 kHz).
+    an N grid was measured and rejected: narrow low bands fold back in time (errors of several dB). Convolution: uniformly partitioned, B = 256, with a direct head (the first 256 taps in the time
+    domain), so the latency is exactly N/2. N per quality, Standard / High / Max / Ultra: 4096 /
+    8192 / 16384 / 32768 taps at 44.1-48 kHz, scaled with the sample rate (the same time span at
+    88.2-96 and 176.4-192 kHz). The FIR designers of each quality are allocated on first use by the
+    service thread.
 
     Threads. The FIR is never designed on the audio thread in real time. The audio thread states
     what it wants (setTarget: wanted quality, plus a request counter for a fresh design); a service

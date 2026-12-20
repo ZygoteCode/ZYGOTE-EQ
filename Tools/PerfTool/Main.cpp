@@ -81,6 +81,7 @@ int main()
         { "31 bands linear phase Standard, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Linear, LinearQuality::Standard },
         { "31 bands linear phase High, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Linear, LinearQuality::High },
         { "31 bands linear phase Max, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Linear, LinearQuality::Max },
+        { "31 bands linear phase Ultra, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Linear, LinearQuality::Ultra },
         { "everything: linear High + 4 adaptive + programme GC", LayoutId::Third31, BandMode::Precision, true, false, PhaseMode::Linear,
           LinearQuality::High, 4, GainCompMode::Program },
     };
@@ -152,7 +153,7 @@ int main()
             eq.process (ptrs, 2, 256);
         }
         std::printf ("Linear-phase design (%s, %d taps at 48 kHz): %.2f ms per design (%d designs)\n",
-                     q == 0 ? "Standard" : (q == 1 ? "High" : "Max"), LinearPhaseEngine::firLength (48000.0, static_cast<LinearQuality> (q)),
+                     q == 0 ? "Standard" : (q == 1 ? "High" : (q == 2 ? "Max" : "Ultra")), LinearPhaseEngine::firLength (48000.0, static_cast<LinearQuality> (q)),
                      designs > 0 ? 1000.0 * designTime / designs : 0.0, designs);
     }
     return 0;
