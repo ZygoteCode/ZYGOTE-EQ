@@ -225,6 +225,7 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
     fadeStep = 1.0 / (kCrossfadeSeconds * fs);
     phaseStep = 1.0 / (kPhaseFadeSeconds * fs);
     auditionStep = 1.0 / (kAuditionFadeSeconds * fs);
+    adFadeStep = 1.0 / (kCrossfadeSeconds * fs);
     aGc = onePoleCoefficient (kGainCompTauSeconds, fs);
     aRoute = onePoleCoefficient (0.010, fs);
     gcInterval = (std::uint64_t) std::max (1.0, kGainCompUpdateSeconds * fs);
@@ -241,6 +242,8 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
     while (size < LinearPhaseEngine::latencyFor (fs, static_cast<LinearQuality> (kNumLinearQualities - 1)) + kControlInterval + 1)
         size <<= 1;
     for (auto& d : rawDelay)
+        d.assign ((std::size_t) size, 0.0);
+    for (auto& d : scDelay)
         d.assign ((std::size_t) size, 0.0);
     rawMask = size - 1;
 
@@ -291,6 +294,13 @@ void EqProcessor::reset() noexcept
     for (auto& a : adaptive)
         a.reset();
     updateAdaptive (true);
+    for (int k = 0; k < kNumAdaptiveBands; ++k)
+    {
+        auto& rt = adRouting[(std::size_t) k];
+        rt = {};
+        rt.route[0] = preparedChannels > 1 ? target.adaptive[(std::size_t) k].stereo : StereoMode::Stereo;
+        adAsleep[(std::size_t) k] = false;
+    }
 
     gainComp.reset();
     gainComp.setMode (static_cast<GainCompensator::Mode> (static_cast<int> (target.gainComp)), target.gainCompLoudness);
@@ -302,9 +312,13 @@ void EqProcessor::reset() noexcept
     for (auto& f : auditionFilters)
         f.reset();
     updateAudition (true);
-    auditionMix = auditionOn ? 1.0 : 0.0;
+    updateListenWanted();
+    listenCur = listenWanted;
+    auditionMix = listenCur.mode != ListenMode::Off ? 1.0 : 0.0;
 
     for (auto& d : rawDelay)
+        std::fill (d.begin(), d.end(), 0.0);
+    for (auto& d : scDelay)
         std::fill (d.begin(), d.end(), 0.0);
     rawWrite = 0;
     telemetry = {};
@@ -341,6 +355,7 @@ EqParameters EqProcessor::sanitised (const EqParameters& p) const noexcept
         a.attackMs = std::clamp (sanitise (a.attackMs), 0.5, 100.0);
         a.releaseMs = std::clamp (sanitise (a.releaseMs), 10.0, 2000.0);
         a.sensitivity = std::clamp (sanitise (a.sensitivity), 0.25, 4.0);
+        a.stereo = (static_cast<int> (a.stereo) >= 0 && static_cast<int> (a.stereo) < kNumStereoModes) ? a.stereo : StereoMode::Stereo;
     }
     return q;
 }
@@ -370,6 +385,24 @@ void EqProcessor::setAudition (bool on, double frequencyHz, double q) noexcept
     auditionOn = on;
     auditionFreq = std::clamp (sanitise (frequencyHz), 20.0, 0.45 * fs);
     auditionQ = std::clamp (sanitise (q), 0.5, 20.0);
+    updateListenWanted();
+}
+
+void EqProcessor::setAdaptiveListen (int band, bool delta) noexcept
+{
+    adaptiveListenBand = (band >= 0 && band < kNumAdaptiveBands) ? band : -1;
+    adaptiveListenDelta = delta;
+    updateListenWanted();
+}
+
+void EqProcessor::updateListenWanted() noexcept
+{
+    if (adaptiveListenBand >= 0)
+        listenWanted = { adaptiveListenDelta ? ListenMode::AdaptiveDelta : ListenMode::AdaptiveDetector, adaptiveListenBand };
+    else if (auditionOn)
+        listenWanted = { ListenMode::BandPass, -1 };
+    else
+        listenWanted = {};
 }
 
 int EqProcessor::getLatencySamples() const noexcept
@@ -549,9 +582,12 @@ void EqProcessor::controlTick() noexcept
     gcTargetLin = dbToAmplitude (gainComp.compensationDb());
 }
 
-void EqProcessor::process (float* const* channels, int numChannels, int numSamples) noexcept
+void EqProcessor::process (float* const* channels, int numChannels, int numSamples, const float* const* sidechain,
+                           int sidechainChannels) noexcept
 {
     const int C = std::min (numChannels, kMaxChannels);
+    const int scChannels = sidechain != nullptr ? std::clamp (sidechainChannels, 0, kMaxChannels) : 0;
+    double scPeak = 0.0;
     if (numSamples <= 0 || C <= 0)
         return;
     ScopedFlushDenormals noDenormals;
@@ -559,7 +595,6 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
     telemetry = {};
     double sumIn = 0.0, sumOut = 0.0;
     const double bypassTarget = target.bypass ? 1.0 : 0.0;
-    const double auditionTarget = auditionOn ? 1.0 : 0.0;
     const double* xin[kMaxChannels] = { xBuf[0].data(), xBuf[1].data() };
     double* wet[kMaxChannels] = { wetBuf[0].data(), wetBuf[1].data() };
     double* dry[kMaxChannels] = { dryBuf[0].data(), dryBuf[1].data() };
@@ -646,26 +681,115 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
                 }
             }
 
-            // Adaptive bands, in series; each detects on its own (mono) input. Idle bands are skipped.
+            // Sidechain, delayed by the playing latency (aligned with what the bands process).
+            double sc0 = 0.0, sc1 = 0.0;
+            {
+                const double in0 = scChannels > 0 ? sanitise ((double) sidechain[0][pos + i]) : 0.0;
+                const double in1 = scChannels > 1 ? sanitise ((double) sidechain[1][pos + i]) : in0;
+                scDelay[0][(std::size_t) rawWrite] = in0;
+                scDelay[1][(std::size_t) rawWrite] = in1;
+                const auto si = (std::size_t) ((rawWrite - latencyNow) & rawMask);
+                sc0 = scDelay[0][si];
+                sc1 = scDelay[1][si];
+                scPeak = std::max (scPeak, std::max (std::abs (in0), std::abs (in1)));
+            }
+
+            // Adaptive bands, in series. Each detects on its routed input (or the routed sidechain) and
+            // acts on its stereo route; a route change cross-fades (30 ms) from the active routing slot to
+            // the other, whose band-pass states start clean. Idle bands are skipped unless listened to.
+            double listen0 = 0.0, listen1 = 0.0;
             for (int k = 0; k < kNumAdaptiveBands; ++k)
             {
                 auto& band = adaptive[(std::size_t) k];
-                if (band.isIdle())
+                const auto& s = band.getSettings();
+                const bool listened = listenCur.band == k;
+                const StereoMode want = C > 1 ? s.stereo : StereoMode::Stereo;
+                auto& rt = adRouting[(std::size_t) k];
+                if (band.isIdle() && ! listened)
                 {
                     adAsleep[(std::size_t) k] = true;
+                    rt.route[(std::size_t) rt.active] = want;
+                    rt.fading = false;
                     continue;
                 }
                 if (adAsleep[(std::size_t) k])
                 {
                     band.reset(); // waking: no stale filter or detector state
                     adAsleep[(std::size_t) k] = false;
+                    rt.route[(std::size_t) rt.active] = want;
                 }
-                band.detect (C > 1 ? 0.5 * (l + r) : l);
-                l = band.process (0, l);
-                if (C > 1)
-                    r = band.process (1, r);
-            }
+                if (! rt.fading && rt.route[(std::size_t) rt.active] != want)
+                {
+                    const int incoming = 1 - rt.active;
+                    rt.route[(std::size_t) incoming] = want;
+                    band.resetAudio (incoming);
+                    rt.fading = true;
+                    rt.pos = 0.0;
+                }
+                const int detSlot = rt.fading ? 1 - rt.active : rt.active;
+                const StereoMode detRoute = rt.route[(std::size_t) detSlot];
 
+                const double da = s.sidechain ? sc0 : l;
+                const double db = s.sidechain ? sc1 : (C > 1 ? r : l);
+                double det = 0.5 * (da + db); // Stereo and Mid: the mono sum
+                if (detRoute == StereoMode::Side)
+                    det = 0.5 * (da - db);
+                else if (detRoute == StereoMode::Left)
+                    det = da;
+                else if (detRoute == StereoMode::Right)
+                    det = db;
+                band.detect (det);
+
+                // The band's change on a route; exactly 0 at 0 dB, so a released band is bit-transparent.
+                auto routeDelta = [&] (StereoMode route, int slot, double& cl, double& cr) {
+                    const int lane = 2 * slot;
+                    cl = cr = 0.0;
+                    switch (route)
+                    {
+                        case StereoMode::Mid:   cl = cr = band.delta (lane, 0.5 * (l + r)); break;
+                        case StereoMode::Side:  cl = band.delta (lane, 0.5 * (l - r)); cr = -cl; break;
+                        case StereoMode::Left:  cl = band.delta (lane, l); break;
+                        case StereoMode::Right: cr = band.delta (lane + 1, r); break;
+                        case StereoMode::Stereo:
+                        case StereoMode::Count:
+                        default:
+                            cl = band.delta (lane, l);
+                            if (C > 1)
+                                cr = band.delta (lane + 1, r);
+                            break;
+                    }
+                };
+                double cl = 0.0, cr = 0.0;
+                routeDelta (rt.route[(std::size_t) rt.active], rt.active, cl, cr);
+                if (rt.fading)
+                {
+                    double nl = 0.0, nr = 0.0;
+                    routeDelta (rt.route[(std::size_t) (1 - rt.active)], 1 - rt.active, nl, nr);
+                    rt.pos = std::min (1.0, rt.pos + adFadeStep);
+                    cl += rt.pos * (nl - cl);
+                    cr += rt.pos * (nr - cr);
+                    if (rt.pos >= 1.0)
+                    {
+                        rt.active = 1 - rt.active;
+                        rt.fading = false;
+                    }
+                }
+                l += cl;
+                r += cr;
+                if (listened)
+                {
+                    if (listenCur.mode == ListenMode::AdaptiveDelta)
+                    {
+                        listen0 = cl;
+                        listen1 = cr;
+                    }
+                    else
+                    {
+                        listen0 = band.detectorBandSample();
+                        listen1 = listen0;
+                    }
+                }
+            }
             // Gain compensation (programme analysis on the equalizer input) and output gain.
             gainComp.analyse (C > 1 ? 0.5 * (x0 + x1) : x0);
             gcLin = gcTargetLin + aGc * (gcLin - gcTargetLin);
@@ -694,17 +818,34 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
                 o1 += bypassMix * (b1 - o1);
             }
 
-            // Spectral audition of the (latency-aligned) input.
-            if (auditionMix > 0.0 || auditionTarget > 0.0)
+            // Listening: the output is replaced by the band-pass audition of the (latency-aligned) input,
+            // or by what an adaptive band's detector hears or changes. 10 ms fades; a change of source
+            // fades out completely before switching.
+            if (auditionMix > 0.0 || listenCur.mode != ListenMode::Off || listenWanted.mode != ListenMode::Off)
             {
-                if (auditionMix < auditionTarget)
-                    auditionMix = std::min (auditionTarget, auditionMix + auditionStep);
-                else if (auditionMix > auditionTarget)
-                    auditionMix = std::max (auditionTarget, auditionMix - auditionStep);
-                const double a0 = auditionFilters[0].process (phaseLinear ? dl : x0);
-                const double a1 = C > 1 ? auditionFilters[1].process (phaseLinear ? dr : x1) : 0.0;
-                o0 += auditionMix * (a0 - o0);
-                o1 += auditionMix * (a1 - o1);
+                const bool change = ! (listenCur == listenWanted);
+                const double want = (change || listenCur.mode == ListenMode::Off) ? 0.0 : 1.0;
+                if (auditionMix < want)
+                    auditionMix = std::min (want, auditionMix + auditionStep);
+                else if (auditionMix > want)
+                    auditionMix = std::max (want, auditionMix - auditionStep);
+                double a0 = listen0, a1 = listen1;
+                if (listenCur.mode == ListenMode::BandPass)
+                {
+                    a0 = auditionFilters[0].process (phaseLinear ? dl : x0);
+                    a1 = C > 1 ? auditionFilters[1].process (phaseLinear ? dr : x1) : 0.0;
+                }
+                if (auditionMix > 0.0)
+                {
+                    o0 += auditionMix * (a0 - o0);
+                    o1 += auditionMix * (a1 - o1);
+                }
+                else if (change)
+                {
+                    listenCur = listenWanted; // silent: switch the source
+                    for (auto& f : auditionFilters)
+                        f.reset();
+                }
             }
 
             // Phase switch: fade out, switch at silence (control tick), fade in.
@@ -749,6 +890,8 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
         telemetry.adaptiveLevelDb[(std::size_t) k] = (float) adaptive[(std::size_t) k].detectorDb();
     }
     telemetry.gainCompDb = (float) amplitudeToDb (gcLin);
+    telemetry.sidechainPeak = (float) scPeak;
+    telemetry.sidechainPresent = scChannels > 0;
     telemetry.latencySamples = getPlayingLatencySamples();
     telemetry.linearPlaying = phaseLinear;
     telemetry.phaseSwitching = phaseFade != PhaseFade::None;

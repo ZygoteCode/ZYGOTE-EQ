@@ -1,5 +1,7 @@
 #include "DSP/Filters/BiquadDesign.h"
 
+#include <complex>
+
 namespace zygote::eq::dsp::design
 {
 namespace
@@ -138,6 +140,73 @@ BiquadCoefficients peakingMatched (double f0, double q, double gainDb, double fs
     return cut;
 }
 
+BiquadCoefficients bandPassMatched (double f0, double q, double fs) noexcept
+{
+    const double qq = clampQ (q);
+    const double f = std::min (clampFrequency (f0, fs), 0.49 * fs);
+    const double w0 = kTwoPi * f / fs;
+    // Poles of s^2 + s w0/Q + w0^2 by impulse invariance (as in matchedBoost, A = 1).
+    const double zeta = 1.0 / (2.0 * qq);
+    const double decay = std::exp (-zeta * w0);
+    double a1, sumA;
+    if (zeta <= 1.0)
+    {
+        const double theta = w0 * std::sqrt (1.0 - zeta * zeta);
+        a1 = -2.0 * decay * std::cos (theta);
+        const double oneMinusD = -std::expm1 (-zeta * w0);
+        const double sh = std::sin (0.5 * theta);
+        sumA = oneMinusD * oneMinusD + 4.0 * decay * sh * sh;
+    }
+    else
+    {
+        const double root = std::sqrt (zeta * zeta - 1.0);
+        a1 = -2.0 * decay * std::cosh (w0 * root);
+        sumA = std::expm1 (-(zeta - root) * w0) * std::expm1 (-(zeta + root) * w0);
+    }
+    const double a2 = decay * decay;
+    const double A0 = sumA * sumA, A1 = (1.0 - a1 + a2) * (1.0 - a1 + a2), A2 = -4.0 * a2;
+    const double s = std::sin (0.5 * w0);
+    const double phi1 = s * s, phi0 = 1.0 - phi1;
+    if (! (phi1 > 1.0e-300) || ! (phi0 > 1.0e-300))
+        return bandPass (f0, q, fs);
+    // Analog |H|^2 = (x/Q)^2 / ((1 - x^2)^2 + (x/Q)^2): 0 at DC, 1 at f0, T at Nyquist.
+    const double xn = 0.5 * fs / f;
+    const double nyquist = (xn / qq) * (xn / qq) / ((1.0 - xn * xn) * (1.0 - xn * xn) + (xn / qq) * (xn / qq));
+    // Numerator with a zero at DC (b0 + b1 + b2 = 0): |N|^2 = B^2 phi1 - 4 b0 b2 phi2, B = b0 - b1 + b2.
+    const double B1 = A1 * nyquist;
+    const double B2 = A0 / (4.0 * phi1) + (A1 - B1) / (4.0 * phi0) + A2; // = (|D(w0)|^2 - B1 phi1) / phi2
+    const double B = std::sqrt (B1);
+    const double product = -0.25 * B2; // b0 b2
+    const double disc = B * B / 16.0 - product;
+    if (! (disc >= 0.0) || ! std::isfinite (disc))
+        return bandPass (f0, q, fs);
+    const double b0 = 0.25 * B + std::sqrt (disc), b2 = 0.25 * B - std::sqrt (disc);
+    const BiquadCoefficients c { b0, -(b0 + b2), b2, a1, a2 };
+    return c.isFinite() && c.isStable (0.0) ? c : bandPass (f0, q, fs);
+}
+BiquadCoefficients bandPassMatchedZeroPhase (double f0, double q, double fs) noexcept
+{
+    const double qq = clampQ (q);
+    const double f = std::min (clampFrequency (f0, fs), 0.49 * fs);
+    const double w0 = kTwoPi * f / fs;
+    const double zeta = 1.0 / (2.0 * qq);
+    const double decay = std::exp (-zeta * w0);
+    const double a1 = zeta <= 1.0 ? -2.0 * decay * std::cos (w0 * std::sqrt (1.0 - zeta * zeta))
+                                  : -2.0 * decay * std::cosh (w0 * std::sqrt (zeta * zeta - 1.0));
+    const double a2 = decay * decay;
+    // N(z) = b0 + b1 z^-1 + b2 z^-2 with b0 + b1 + b2 = 0 factors as (1 - z^-1)(b0 - b2 z^-1):
+    // N(w0) = D(w0) gives b0 - b2 e^{-j w0} = D(w0) / (1 - e^{-j w0}) =: R.
+    const std::complex<double> e1 = std::polar (1.0, -w0), e2 = std::polar (1.0, -2.0 * w0);
+    const std::complex<double> d = 1.0 + a1 * e1 + a2 * e2;
+    const std::complex<double> r = d / (1.0 - e1);
+    const double sw = std::sin (w0);
+    if (! (std::abs (sw) > 1.0e-12))
+        return bandPass (f0, q, fs);
+    const double b2 = r.imag() / sw;
+    const double b0 = r.real() + b2 * std::cos (w0);
+    const BiquadCoefficients c { b0, -(b0 + b2), b2, a1, a2 };
+    return c.isFinite() && c.isStable (0.0) ? c : bandPass (f0, q, fs);
+}
 BiquadCoefficients lowShelfBilinear (double f0, double q, double gainDb, double fs) noexcept
 {
     const auto p = prewarp (f0, fs);

@@ -20,6 +20,8 @@ struct EqBlockTelemetry
     bool crossfading = false;
     std::array<float, kNumAdaptiveBands> adaptiveGainDb {}, adaptiveLevelDb {};
     float gainCompDb = 0.0f;
+    float sidechainPeak = 0.0f;
+    bool sidechainPresent = false;
     int latencySamples = 0;
     bool linearPlaying = false, phaseSwitching = false;
 };
@@ -70,7 +72,26 @@ public:
         aligned with the latency, with a 10 ms fade. */
     void setAudition (bool on, double frequencyHz, double q) noexcept;
 
-    void process (float* const* channels, int numChannels, int numSamples) noexcept;
+    /** Listening to adaptive band and (-1: off): delta = what the band changes (output minus input
+        of the band, on its stereo route), otherwise what its detector hears (the detector band-pass of
+        its routed input or sidechain, on both channels). Takes precedence over setAudition. */
+    void setAdaptiveListen (int band, bool delta) noexcept;
+
+    enum class ListenMode
+    {
+        Off,
+        BandPass,
+        AdaptiveDetector,
+        AdaptiveDelta
+    };
+
+    void process (float* const* channels, int numChannels, int numSamples) noexcept
+    {
+        process (channels, numChannels, numSamples, nullptr, 0);
+    }
+    /** sidechain: optional external detector input (1 or 2 channels, may be null), used by adaptive
+        bands set to sidechain detection; it is delayed by the playing latency like the main signal. */
+    void process (float* const* channels, int numChannels, int numSamples, const float* const* sidechain, int sidechainChannels) noexcept;
 
     /** Latency the host should compensate for the current settings. */
     [[nodiscard]] int getLatencySamples() const noexcept;
@@ -149,6 +170,7 @@ private:
     void warmUpActiveChain() noexcept;
     void updateAdaptive (bool snapValues) noexcept;
     void updateAudition (bool snapValues) noexcept;
+    void updateListenWanted() noexcept;
     static StructureKey keyFor (const EqParameters& p) noexcept;
     static Routing routingFor (StereoMode mode) noexcept;
 
@@ -187,6 +209,16 @@ private:
     std::array<AdaptiveBand, kNumAdaptiveBands> adaptive;
     std::array<double, kNumAdaptiveBands> adLogF {}, adLogQ {};
     std::array<bool, kNumAdaptiveBands> adAsleep {};
+    // Stereo route of each band: a change cross-fades from the active slot to the other (30 ms).
+    struct AdaptiveRouting
+    {
+        std::array<StereoMode, 2> route { StereoMode::Stereo, StereoMode::Stereo };
+        int active = 0;
+        bool fading = false;
+        double pos = 0.0;
+    };
+    std::array<AdaptiveRouting, kNumAdaptiveBands> adRouting {};
+    double adFadeStep = 0.0;
 
     // Gain compensation.
     GainCompensator gainComp;
@@ -194,14 +226,23 @@ private:
     std::uint64_t lastGcUpdate = 0, gcInterval = 2400;
     double gcLin = 1.0, gcTargetLin = 1.0, aGc = 0.0;
 
-    // Audition.
+    // Listening (audition band-pass or adaptive band listening).
+    struct ListenSource
+    {
+        ListenMode mode = ListenMode::Off;
+        int band = -1;
+        bool operator== (const ListenSource&) const = default;
+    };
+    ListenSource listenCur, listenWanted;
+    int adaptiveListenBand = -1;
+    bool adaptiveListenDelta = false;
     bool auditionOn = false;
     double auditionFreq = 1000.0, auditionQ = 4.0, auditionLogF = 0.0, auditionLogQ = 0.0;
     double auditionMix = 0.0, auditionStep = 0.0;
     std::array<Svf, kMaxChannels> auditionFilters {};
 
     // Raw input delayed by the playing latency (bypass in linear phase).
-    std::array<std::vector<double>, kMaxChannels> rawDelay;
+    std::array<std::vector<double>, kMaxChannels> rawDelay, scDelay; // scDelay: sidechain, same alignment
     int rawMask = 0, rawWrite = 0;
 
     // Sub-block scratch (one control interval).

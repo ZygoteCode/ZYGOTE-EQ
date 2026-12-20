@@ -134,3 +134,53 @@ TEST_CASE ("Adaptive band: a disabled band is an exact pass-through", "[adaptive
         CHECK (band.process (0, x) == x);
     }
 }
+
+TEST_CASE ("Adaptive band-pass variants against the analog prototype (measurement)", "[adaptive][bpmeasure]")
+{
+    // Analog BP_a(jx) = (j x / Q) / (1 - x^2 + j x / Q), x = f / f0; adaptive bell = 1 + (K - 1) BP.
+    const double fs = 48000.0;
+    struct Variant
+    {
+        const char* name;
+        BiquadCoefficients (*make) (double, double, double);
+    };
+    const Variant variants[] = { { "bilinear", &design::bandPass },
+                                 { "matched-magnitude", &design::bandPassMatched },
+                                 { "matched-zero-phase", &design::bandPassMatchedZeroPhase } };
+    for (double f0 : { 1000.0, 5000.0, 10000.0, 15000.0, 18000.0 })
+        for (double q : { 0.7, 2.0, 6.0 })
+        {
+            double bpErr[3] {}, bellErr[3] {};
+            for (int v = 0; v < 3; ++v)
+            {
+                const auto c = variants[v].make (f0, q, fs);
+                const auto at = [&] (double f) { return c.response (kTwoPi * f / fs); };
+                if (v > 0)
+                {
+                    CHECK (std::abs (at (f0)) == Approx (1.0).margin (1.0e-9));
+                    CHECK (std::abs (c.b0 + c.b1 + c.b2) <= 1.0e-15 * (std::abs (c.b0) + std::abs (c.b2))); // zero at DC
+                }
+                if (v == 2)
+                    CHECK (std::abs (std::arg (at (f0))) < 1.0e-9);
+                for (double f = 20.0; f < 0.4999 * fs; f *= 1.01)
+                {
+                    const double x = f / f0;
+                    const std::complex<double> bpa = std::complex<double> (0.0, x / q) / std::complex<double> (1.0 - x * x, x / q);
+                    const auto h = at (f);
+                    if (std::abs (bpa) > 0.063) // within 24 dB of the peak: where the detector's band matters
+                        bpErr[v] = std::max (bpErr[v], std::abs (20.0 * std::log10 (std::abs (h) / std::abs (bpa))));
+                    for (double g : { -9.0, 9.0 })
+                    {
+                        const double k1 = std::pow (10.0, g / 20.0) - 1.0;
+                        bellErr[v] = std::max (bellErr[v], std::abs (20.0 * std::log10 (std::abs (1.0 + k1 * h) / std::abs (1.0 + k1 * bpa))));
+                    }
+                }
+            }
+            INFO ("BPM f0 " << f0 << " Q " << q << " | |BP| err (24 dB region) bilinear " << bpErr[0] << ", mag " << bpErr[1] << ", zero-phase "
+                            << bpErr[2] << " | bell +-9 dB err bilinear " << bellErr[0] << ", mag " << bellErr[1] << ", zero-phase " << bellErr[2]);
+            // Measured 2026-12-20 (docs/MEASUREMENTS.md): the detector uses the magnitude-matched band-pass,
+            // the audio path the zero-phase one; both beat the bilinear design in every case here.
+            CHECK (bpErr[1] <= bpErr[0]);
+            CHECK (bellErr[2] <= bellErr[0]);
+        }
+}

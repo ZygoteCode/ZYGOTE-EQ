@@ -400,3 +400,264 @@ TEST_CASE ("Linear phase works at every supported sample rate", "[processor][lin
     CHECK (asym < 1.0e-5 * std::max (peak, 1.0e-3));
     CHECK (std::abs (l[(size_t) latency]) > 0.5f);
 }
+
+namespace
+{
+std::vector<float> tone (int n, double amplitude, double f)
+{
+    std::vector<float> v ((size_t) n);
+    for (int i = 0; i < n; ++i)
+        v[(size_t) i] = (float) (amplitude * std::sin (kTwoPi * f * (double) i / kFs));
+    return v;
+}
+
+EqParameters cutBand (StereoMode route, double rangeDb = 12.0)
+{
+    EqParameters p; // flat graphic curve
+    auto& a = p.adaptive[0];
+    a.enabled = true;
+    a.frequency = 2000.0;
+    a.q = 4.0;
+    a.relative = false;
+    a.thresholdDb = -40.0;
+    a.rangeDb = rangeDb;
+    a.stereo = route;
+    return p;
+}
+
+void runWithSidechain (EqProcessor& eq, std::vector<float>& l, std::vector<float>& r, const std::vector<float>* sc, int block,
+                       GraphicSolver& service, std::vector<float>* gainTrace = nullptr)
+{
+    for (size_t s = 0; s < l.size(); s += (size_t) block)
+    {
+        eq.serviceLinearPhase (eq.getParameters(), service);
+        const int n = (int) std::min<size_t> ((size_t) block, l.size() - s);
+        float* ch[2] = { l.data() + s, r.data() + s };
+        if (sc != nullptr)
+        {
+            const float* sch[2] = { sc->data() + s, sc->data() + s };
+            eq.process (ch, 2, n, sch, 2);
+        }
+        else
+            eq.process (ch, 2, n);
+        if (gainTrace != nullptr)
+            gainTrace->push_back (eq.getBlockTelemetry().adaptiveGainDb[0]);
+    }
+}
+
+double peakOf (const std::vector<float>& v, size_t from, size_t to)
+{
+    double p = 0.0;
+    for (size_t i = from; i < to; ++i)
+        p = std::max (p, (double) std::abs (v[i]));
+    return p;
+}
+} // namespace
+
+TEST_CASE ("Adaptive band stereo routes detect and act only on their channels", "[processor][adaptive][stereo]")
+{
+    const int n = (int) (2 * kFs);
+    const size_t tail = (size_t) kFs;
+    const auto s = tone (n, 0.3, 2000.0);
+    auto neg = s;
+    for (auto& v : neg)
+        v = -v;
+    GraphicSolver service;
+
+    SECTION ("pure side signal: a Mid band does nothing, a Side band cuts it")
+    {
+        {
+            EqProcessor eq;
+            eq.setParameters (cutBand (StereoMode::Mid));
+            eq.prepare (kFs, 512, 2);
+            auto l = s, r = neg;
+            run (eq, l, r, 512, service);
+            CHECK (l == s);
+            CHECK (r == neg);
+            CHECK (eq.getBlockTelemetry().adaptiveGainDb[0] == 0.0f);
+        }
+        {
+            EqProcessor eq;
+            eq.setParameters (cutBand (StereoMode::Side));
+            eq.prepare (kFs, 512, 2);
+            auto l = s, r = neg;
+            run (eq, l, r, 512, service);
+            const double dropL = rmsDb (l, tail, l.size()) - rmsDb (s, tail, s.size());
+            const double dropR = rmsDb (r, tail, r.size()) - rmsDb (neg, tail, neg.size());
+            INFO ("side band: left " << dropL << " dB, right " << dropR << " dB");
+            CHECK (dropL == Approx (-12.0).margin (0.05));
+            CHECK (dropR == Approx (-12.0).margin (0.05));
+        }
+    }
+    SECTION ("Left and Right routes leave the other channel bit-exact")
+    {
+        for (auto route : { StereoMode::Left, StereoMode::Right })
+        {
+            EqProcessor eq;
+            eq.setParameters (cutBand (route));
+            eq.prepare (kFs, 512, 2);
+            auto l = s, r = s;
+            run (eq, l, r, 512, service);
+            const bool left = route == StereoMode::Left;
+            const auto& acted = left ? l : r;
+            const auto& kept = left ? r : l;
+            CHECK (kept == s);
+            CHECK (rmsDb (acted, tail, acted.size()) - rmsDb (s, tail, s.size()) == Approx (-12.0).margin (0.05));
+        }
+    }
+}
+
+TEST_CASE ("Changing an adaptive band's stereo route cross-fades without a swell", "[processor][adaptive][stereo]")
+{
+    const int n = (int) (2 * kFs);
+    const auto s = tone (n, 0.3, 2000.0);
+    EqProcessor eq;
+    auto p = cutBand (StereoMode::Stereo);
+    eq.setParameters (p);
+    eq.prepare (kFs, 256, 2);
+    auto l = s, r = s;
+    GraphicSolver service;
+    const size_t half = 188 * 256; // a block boundary near 1 s
+    for (size_t at = 0; at < l.size(); at += 256)
+    {
+        if (at == half)
+        {
+            p.adaptive[0].stereo = StereoMode::Left;
+            eq.setParameters (p);
+        }
+        float* ch[2] = { l.data() + at, r.data() + at };
+        eq.process (ch, 2, (int) std::min<size_t> (256, l.size() - at));
+    }
+    const double k = std::pow (10.0, -12.0 / 20.0);
+    const double leftDuring = peakOf (l, half, half + 4800); // 100 ms after the change
+    const double rightDuring = peakOf (r, half, half + 4800);
+    const double rightAfter = peakOf (r, half + 9600, l.size());
+    INFO ("left peak during the change " << leftDuring << " (steady " << 0.3 * k << "), right " << rightDuring << " -> " << rightAfter);
+    CHECK (leftDuring < 0.3 * k * 1.05);  // the left cut holds: no swell while the routes cross-fade
+    CHECK (rightDuring <= 0.3 * 1.001);   // right returns to the input level without overshoot
+    CHECK (rightAfter == Approx (0.3).margin (0.003));
+    size_t differing = 0;
+    for (size_t i = half + 9600; i < r.size(); ++i)
+        differing += r[i] != s[i] ? 1u : 0u;
+    CHECK (differing == 0); // after the cross-fade the right channel is the input again, bit for bit
+}
+
+TEST_CASE ("Sidechain detection follows the sidechain input, delayed with the latency", "[processor][adaptive][sidechain]")
+{
+    const int n = (int) (2 * kFs);
+    auto p = cutBand (StereoMode::Stereo, 9.0);
+    p.adaptive[0].sidechain = true;
+    const auto main = pinkNoise (n, 21u, 0.05);
+    GraphicSolver service;
+
+    SECTION ("silent or missing sidechain: transparent; a tone in the sidechain: the band cuts the main signal")
+    {
+        const std::vector<float> silent ((size_t) n, 0.0f);
+        const auto sc = tone (n, 0.3, 2000.0);
+        for (int pass = 0; pass < 3; ++pass)
+        {
+            EqProcessor eq;
+            eq.setParameters (p);
+            eq.prepare (kFs, 512, 2);
+            auto l = main, r = main;
+            runWithSidechain (eq, l, r, pass == 0 ? &silent : (pass == 1 ? nullptr : &sc), 512, service);
+            if (pass < 2)
+            {
+                CHECK (l == main);
+                CHECK (eq.getBlockTelemetry().adaptiveGainDb[0] == 0.0f);
+            }
+            else
+            {
+                CHECK (eq.getBlockTelemetry().adaptiveGainDb[0] == Approx (-9.0).margin (0.05));
+                CHECK (rmsDb (l, (size_t) kFs, l.size()) < rmsDb (main, (size_t) kFs, main.size()) - 0.1);
+                CHECK (eq.getBlockTelemetry().sidechainPresent);
+                CHECK (eq.getBlockTelemetry().sidechainPeak == Approx (0.3).margin (0.001));
+            }
+        }
+    }
+    SECTION ("linear phase: detecting the sidechain equals detecting the same signal internally")
+    {
+        // Flat curve: the FIR is a pure delay of N/2 and the sidechain is delayed by the same latency.
+        const auto noise = pinkNoise (n, 22u, 0.02);
+        std::vector<float> x ((size_t) n);
+        for (int i = 0; i < n; ++i)
+        {
+            const bool on = (i / 6000) % 2 == 0;
+            x[(size_t) i] = noise[(size_t) i] + (on ? (float) (0.2 * std::sin (kTwoPi * 2000.0 * i / kFs)) : 0.0f);
+        }
+        std::vector<float> traceInternal, traceSidechain;
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            auto q = p;
+            q.phase = PhaseMode::Linear;
+            q.linearQuality = LinearQuality::Standard;
+            q.adaptive[0].sidechain = pass == 1;
+            EqProcessor eq;
+            eq.setParameters (q);
+            eq.prepare (kFs, 256, 2);
+            REQUIRE (eq.isLinearPlaying());
+            auto l = x, r = x;
+            runWithSidechain (eq, l, r, &x, 256, service, pass == 0 ? &traceInternal : &traceSidechain);
+        }
+        REQUIRE (traceInternal.size() == traceSidechain.size());
+        double worst = 0.0, deepest = 0.0;
+        for (size_t i = 0; i < traceInternal.size(); ++i)
+        {
+            worst = std::max (worst, (double) std::abs (traceInternal[i] - traceSidechain[i]));
+            deepest = std::min (deepest, (double) traceInternal[i]);
+        }
+        INFO ("max gain difference " << worst << " dB, deepest cut " << deepest << " dB");
+        CHECK (deepest < -6.0);
+        CHECK (worst < 0.01);
+    }
+}
+
+TEST_CASE ("Adaptive band listening: delta plays what the band changes, detector what it hears", "[processor][adaptive][listen]")
+{
+    const int n = (int) (0.5 * kFs);
+    EqProcessor eq;
+    eq.setParameters (cutBand (StereoMode::Stereo));
+    eq.prepare (kFs, 256, 2);
+    GraphicSolver service;
+    const double k = std::pow (10.0, -12.0 / 20.0);
+    long phase = 0;
+    auto chunk = [&] {
+        std::vector<float> l ((size_t) n), r;
+        for (int i = 0; i < n; ++i)
+            l[(size_t) i] = (float) (0.3 * std::sin (kTwoPi * 2000.0 * (double) (phase + i) / kFs));
+        phase += n;
+        r = l;
+        run (eq, l, r, 256, service);
+        return peakOf (l, (size_t) n / 2, (size_t) n);
+    };
+    chunk();
+    chunk();
+    eq.setAdaptiveListen (0, true);
+    const double delta = chunk();
+    eq.setAdaptiveListen (0, false);
+    const double detector = chunk();
+    eq.setAdaptiveListen (-1, false);
+    const double normal = chunk();
+    INFO ("delta " << delta << ", detector " << detector << ", normal " << normal);
+    CHECK (delta == Approx (0.3 * (1.0 - k)).margin (0.004));
+    CHECK (detector == Approx (0.3).margin (0.006));
+    CHECK (normal == Approx (0.3 * k).margin (0.002));
+}
+
+TEST_CASE ("Digital silence never triggers an adaptive band", "[processor][adaptive]")
+{
+    EqParameters p;
+    auto& a = p.adaptive[0];
+    a.enabled = true;
+    a.boost = true;        // boost below the threshold: silence would read 0 dB relative, below +6 dB
+    a.relative = true;
+    a.thresholdDb = 6.0;
+    a.rangeDb = 12.0;
+    EqProcessor eq;
+    eq.setParameters (p);
+    eq.prepare (kFs, 512, 2);
+    std::vector<float> l ((size_t) kFs, 0.0f), r = l;
+    GraphicSolver service;
+    run (eq, l, r, 512, service);
+    CHECK (eq.getBlockTelemetry().adaptiveGainDb[0] == 0.0f);
+}

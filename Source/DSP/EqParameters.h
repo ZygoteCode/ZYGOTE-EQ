@@ -71,6 +71,8 @@ struct AdaptiveSettings
     double attackMs = 5.0;        // 0.5 .. 100
     double releaseMs = 120.0;     // 10 .. 2000
     double sensitivity = 1.0;     // knee width W = 6 dB / sensitivity (0.25 .. 4)
+    StereoMode stereo = StereoMode::Stereo; // channels the band detects from and acts on
+    bool sidechain = false;       // detect from the sidechain input (routed by stereo) instead of the band input
 
     bool operator== (const AdaptiveSettings&) const = default;
 };

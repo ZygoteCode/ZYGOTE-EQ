@@ -45,6 +45,14 @@ namespace design
     BiquadCoefficients lowPass (double f0, double q, double fs) noexcept;
     BiquadCoefficients highPass (double f0, double q, double fs) noexcept;
     BiquadCoefficients bandPass (double f0, double q, double fs) noexcept;   // 0 dB peak gain
+/** Band-pass with the magnitude of the analog prototype matched at DC (0), f0 (1) and Nyquist, poles
+    by impulse invariance: unlike the bilinear band-pass it does not collapse to zero at Nyquist, so it keeps
+    its width near the top of the spectrum. The phase at f0 is close to, not exactly, zero. */
+BiquadCoefficients bandPassMatched (double f0, double q, double fs) noexcept;
+/** Band-pass with impulse-invariant poles, a zero at DC and a response of exactly 1 (0 dB, zero phase)
+    at f0: the numerator is solved from the complex condition N(f0) = D(f0). In the parallel form
+    x + (K - 1) BP(x) this gives exactly K at f0 for every K, with the poles of the analog prototype. */
+BiquadCoefficients bandPassMatchedZeroPhase (double f0, double q, double fs) noexcept;
     BiquadCoefficients notch (double f0, double q, double fs) noexcept;
 
     /** First-order sections (b2 = a2 = 0) for odd Butterworth orders. */

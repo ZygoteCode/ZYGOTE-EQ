@@ -16,10 +16,17 @@ void AdaptiveBand::reset() noexcept
     detHigh.reset();
     for (auto& b : audioBand)
         b.reset();
-    envBand = envLow = envHigh = 0.0;
+    envBand = envLow = envHigh = lastBand = 0.0;
     gain = 0.0;
     linear = 1.0;
     level = -120.0;
+}
+
+void AdaptiveBand::resetAudio (int slot) noexcept
+{
+    const int s = std::clamp (slot, 0, 1);
+    audioBand[(std::size_t) (2 * s)].reset();
+    audioBand[(std::size_t) (2 * s + 1)].reset();
 }
 
 void AdaptiveBand::setSettings (const Settings& s) noexcept
@@ -49,21 +56,24 @@ void AdaptiveBand::design() noexcept
     // noise measured over T seconds fluctuates with a relative spread of about 1/sqrt(B T), so a fixed
     // short window would trigger narrow low bands on plain noise. 5 ms ... 500 ms.
     aEnv = onePoleCoefficient (std::clamp (8.0 * settings.q / settings.frequency, 0.005, 0.5), fs);
-    const auto bp = design::bandPass (settings.frequency, settings.q, fs);
-    detBand.setCoefficients (bp);
-    const auto svf = SvfCoefficients::fromBiquad (bp);
+    // Detector: magnitude-matched band-passes (band shape kept up to Nyquist, phase irrelevant for a level).
+    detBand.setCoefficients (design::bandPassMatched (settings.frequency, settings.q, fs));
+    detLow.setCoefficients (design::bandPassMatched (settings.frequency * std::sqrt (0.5), settings.q, fs));
+    detHigh.setCoefficients (design::bandPassMatched (std::min (settings.frequency * std::sqrt (2.0), 0.45 * fs), settings.q, fs));
+    // Audio: exactly 1 at f0 (zero phase), so the parallel form reaches exactly the gain at f0.
+    const auto svf = SvfCoefficients::fromBiquad (audioBandPass (settings.frequency, settings.q, fs));
     for (auto& b : audioBand)
         b.setCoefficients (svf);
-    detLow.setCoefficients (design::bandPass (settings.frequency * std::sqrt (0.5), settings.q, fs));
-    detHigh.setCoefficients (design::bandPass (std::min (settings.frequency * std::sqrt (2.0), 0.45 * fs), settings.q, fs));
 }
 
 void AdaptiveBand::detect (double x) noexcept
 {
     const double v = sanitise (x);
     const double b = detBand.process (v);
+    lastBand = b;
     envBand = b * b + aEnv * (envBand - b * b);
-    double l = 10.0 * std::log10 (std::max (envBand, 1.0e-20));
+    const double absolute = 10.0 * std::log10 (std::max (envBand, 1.0e-20));
+    double l = absolute;
     if (settings.relative)
     {
         const double lo = detLow.process (v), hi = detHigh.process (v);
@@ -74,7 +84,7 @@ void AdaptiveBand::detect (double x) noexcept
     level = l;
 
     double target = 0.0;
-    if (settings.enabled && settings.rangeDb > 0.0)
+    if (settings.enabled && settings.rangeDb > 0.0 && absolute > kSilenceDb)
     {
         const double knee = 6.0 / settings.sensitivity;
         target = settings.boost ? settings.rangeDb * clamp01 ((settings.thresholdDb - l) / knee)
@@ -88,11 +98,11 @@ void AdaptiveBand::detect (double x) noexcept
     linear = dbToAmplitude (gain);
 }
 
-double AdaptiveBand::process (int channel, double x) noexcept
+double AdaptiveBand::delta (int lane, double x) noexcept
 {
-    auto& bp = audioBand[(std::size_t) std::clamp (channel, 0, kMaxChannels - 1)];
+    auto& bp = audioBand[(std::size_t) std::clamp (lane, 0, kLanes - 1)];
     const double band = bp.process (x); // always run, so enabling the band is click-free
-    return x + (linear - 1.0) * band;
+    return (linear - 1.0) * band;
 }
 
 } // namespace zygote::eq::dsp

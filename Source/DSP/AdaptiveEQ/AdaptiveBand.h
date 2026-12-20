@@ -18,9 +18,14 @@ namespace zygote::eq::dsp
 
       detector    L = 10 log10(mean square of BP_f,Q(x)), one-pole power envelope over 8 Q / f seconds
                   (about 8 cycles of the bandwidth, 5 .. 500 ms: band-limited noise fluctuates as 1/sqrt(B T))
+                  BP: magnitude-matched band-pass (design::bandPassMatched), which keeps the analog
+                  band shape up to Nyquist (the bilinear one closes at Nyquist).
       gain        cut:   g = -range * clamp((L - T) / W, 0, 1)     boost: g = +range * clamp((T - L) / W, 0, 1)
+                  digital silence (band level below -120 dBFS) never triggers the band
       ballistics  in dB; attack tau >= max(user, Q / (pi f)), release tau >= 4 attack
-      audio       y = x + (10^(g/20) - 1) BP_f,Q(x)
+      audio       y = x + mix (10^(g/20) - 1) BP_f,Q(x), BP = design::bandPassMatchedZeroPhase:
+                  impulse-invariant poles, exactly 1 at f0, so the band reaches exactly g at f0.
+                  Four band-pass lanes: the caller cross-fades between two stereo routes (slots).
 
     The band-pass coefficients do not change while the band acts: only the feed-forward gain moves,
     so the structure is stable by construction whatever the gain modulation (proposal of the research
@@ -31,25 +36,38 @@ namespace zygote::eq::dsp
 class AdaptiveBand
 {
 public:
-    static constexpr int kMaxChannels = 2;
+    static constexpr int kLanes = 4; // audio band-pass states: two routing slots of two channels
+    static constexpr double kSilenceDb = -120.0;
 
     using Settings = AdaptiveSettings;
 
+    /** The audio band-pass (for displays: the band's response is |1 + (K - 1) BP|). */
+    static BiquadCoefficients audioBandPass (double frequency, double q, double fs) noexcept
+    {
+        return design::bandPassMatchedZeroPhase (frequency, q, fs);
+    }
+
     void prepare (double sampleRate);
     void reset() noexcept;
+    /** Clears the audio band-pass states of one routing slot (lanes 2 slot, 2 slot + 1). */
+    void resetAudio (int slot) noexcept;
     void setSettings (const Settings& s) noexcept;
     [[nodiscard]] const Settings& getSettings() const noexcept { return settings; }
 
-    /** Detector update from the (linked) detector signal power; call once per sample before
-        processing the channels. The detector input is typically the mono sum of the band input. */
+    /** Detector update from the (linked) detector signal; call once per sample before processing
+        the channels. The detector input is the band's routed input or sidechain (see EqProcessor). */
     void detect (double detectorSample) noexcept;
-    /** Applies the current gain to one channel sample. */
-    double process (int channel, double x) noexcept;
+    /** Applies the current gain to one sample of a lane (0 .. 3). */
+    double process (int lane, double x) noexcept { return x + delta (lane, x); }
+    /** The change the band makes to one sample of a lane, (K - 1) BP(x): exactly 0 at 0 dB. */
+    double delta (int lane, double x) noexcept;
 
     [[nodiscard]] double gainDb() const noexcept { return gain; }
     /** Disabled and back at exactly 0 dB: the caller may skip the band (and reset() it on waking). */
     [[nodiscard]] bool isIdle() const noexcept { return ! settings.enabled && gain == 0.0; }
     [[nodiscard]] double detectorDb() const noexcept { return level; }
+    /** Last output of the detector band-pass: what the detector hears (for listening). */
+    [[nodiscard]] double detectorBandSample() const noexcept { return lastBand; }
 
 private:
     void design() noexcept;
@@ -57,8 +75,8 @@ private:
     double fs = 48000.0;
     Settings settings;
     Biquad detBand, detLow, detHigh;
-    std::array<Svf, kMaxChannels> audioBand {};
-    double envBand = 0.0, envLow = 0.0, envHigh = 0.0, aEnv = 0.0;
+    std::array<Svf, kLanes> audioBand {};
+    double envBand = 0.0, envLow = 0.0, envHigh = 0.0, aEnv = 0.0, lastBand = 0.0;
     double aAttack = 0.0, aRelease = 0.0;
     double gain = 0.0, linear = 1.0, level = -120.0;
 };

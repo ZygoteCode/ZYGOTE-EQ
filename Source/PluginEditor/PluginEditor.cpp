@@ -422,7 +422,7 @@ void ZygoteEqEditor::updateOverlays (const dsp::EqParameters& p)
         if (std::abs (g) > 0.01f)
         {
             // Current response of the band: |1 + (K - 1) BP(e^jw)|, BP the band's 0 dB band-pass.
-            const auto bp = dsp::design::bandPass (std::min (s.frequency, 0.45 * fs), s.q, fs);
+            const auto bp = dsp::AdaptiveBand::audioBandPass (std::min (s.frequency, 0.45 * fs), s.q, fs);
             const double k1 = std::pow (10.0, g / 20.0) - 1.0;
             a.db.resize (freqs.size());
             for (size_t i = 0; i < freqs.size(); ++i)
