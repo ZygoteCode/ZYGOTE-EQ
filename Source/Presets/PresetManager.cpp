@@ -146,11 +146,12 @@ juce::Result PresetManager::applyJson (const juce::String& text, const juce::Str
         return result;
 
     // Every parameter is set: values missing from the file revert to defaults, so a preset always
-    // produces the same sound regardless of the previous state. Bypass is never touched.
+    // produces the same sound regardless of the previous state. Session settings (bypass, phase mode,
+    // linear quality, gain compensation) are never touched.
     for (auto* p : state.processor.getParameters())
     {
         auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
-        if (ranged == nullptr || ranged->getParameterID() == params::id::bypass)
+        if (ranged == nullptr || params::isGlobalParameter (ranged->getParameterID()))
             continue;
         const auto pid = ranged->getParameterID();
         float normalised = ranged->getDefaultValue();
@@ -226,7 +227,7 @@ juce::String PresetManager::captureCurrent (const juce::String& name, const juce
     for (auto* p : state.processor.getParameters())
     {
         auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
-        if (ranged == nullptr || ranged->getParameterID() == params::id::bypass)
+        if (ranged == nullptr || params::isGlobalParameter (ranged->getParameterID()))
             continue;
         const auto pid = ranged->getParameterID();
         const float value = ranged->convertFrom0to1 (ranged->getValue());

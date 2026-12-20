@@ -25,7 +25,32 @@ namespace id
     inline constexpr const char* outputGain = "outputGain";
     inline constexpr const char* stereo     = "stereo";
     inline constexpr const char* bypass     = "bypass";
+    // v2 (0.2.0)
+    inline constexpr const char* phase      = "phase";
+    inline constexpr const char* linQuality = "linQuality";
+    inline constexpr const char* gainComp   = "gainComp";
+    inline constexpr const char* gainCompWeight = "gainCompWeight";
 } // namespace id
+
+/** Adaptive band parameters: "a1_on", "a1_freq", ... "a4_sens". */
+namespace adaptive
+{
+    inline constexpr const char* on      = "on";
+    inline constexpr const char* freq    = "freq";
+    inline constexpr const char* q       = "q";
+    inline constexpr const char* thresh  = "thresh";
+    inline constexpr const char* range   = "range";
+    inline constexpr const char* dir     = "dir";
+    inline constexpr const char* detect  = "detect";
+    inline constexpr const char* attack  = "attack";
+    inline constexpr const char* release = "release";
+    inline constexpr const char* sens    = "sens";
+} // namespace adaptive
+juce::String adaptiveId (int band, const char* field);
+
+/** Settings that belong to the session, not to a curve: presets and A/B/C snapshots never store or
+    change them (bypass, phase mode, linear quality, gain compensation). */
+bool isGlobalParameter (const juce::String& parameterId);
 
 /** Band gain parameter of one layout: "g10_01" .. "g10_10", "g15_01" .. "g15_15",
     "g31_01" .. "g31_31". Each layout has its own set, so automating a 31-band curve never
@@ -33,7 +58,8 @@ namespace id
 juce::String bandId (dsp::LayoutId layout, int band);
 juce::String bandName (dsp::LayoutId layout, int band);
 
-inline constexpr int kStateVersion = 1;
+inline constexpr int kStateVersion = 2;
+inline constexpr std::array<double, dsp::kNumAdaptiveBands> kAdaptiveDefaultHz { 200.0, 800.0, 3000.0, 7000.0 };
 inline constexpr std::array<int, 8> kSlopes { 6, 12, 18, 24, 30, 36, 42, 48 };
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -41,6 +67,9 @@ const juce::StringArray& layoutChoices();
 const juce::StringArray& modeChoices();
 const juce::StringArray& stereoChoices();
 const juce::StringArray& slopeChoices();
+const juce::StringArray& phaseChoices();
+const juce::StringArray& qualityChoices();
+const juce::StringArray& gainCompChoices();
 
 /** Reads every parameter through cached atomic pointers (lock-free, audio thread). */
 class ParameterReader
@@ -66,6 +95,24 @@ private:
     std::atomic<float>* outputGain = nullptr;
     std::atomic<float>* stereo = nullptr;
     std::atomic<float>* bypass = nullptr;
+    std::atomic<float>* phase = nullptr;
+    std::atomic<float>* linQuality = nullptr;
+    std::atomic<float>* gainComp = nullptr;
+    std::atomic<float>* gainCompWeight = nullptr;
+    struct AdaptiveRaw
+    {
+        std::atomic<float>* on = nullptr;
+        std::atomic<float>* freq = nullptr;
+        std::atomic<float>* q = nullptr;
+        std::atomic<float>* thresh = nullptr;
+        std::atomic<float>* range = nullptr;
+        std::atomic<float>* dir = nullptr;
+        std::atomic<float>* detect = nullptr;
+        std::atomic<float>* attack = nullptr;
+        std::atomic<float>* release = nullptr;
+        std::atomic<float>* sens = nullptr;
+    };
+    std::array<AdaptiveRaw, dsp::kNumAdaptiveBands> adaptive {};
     std::array<std::array<std::atomic<float>*, dsp::kMaxBands>, dsp::kNumLayouts> gains {};
 };
 

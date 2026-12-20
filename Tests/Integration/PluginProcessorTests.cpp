@@ -24,19 +24,20 @@ float getParam (juce::AudioProcessorValueTreeState& s, const juce::String& id)
 }
 } // namespace
 
-TEST_CASE ("Parameter set: 70 parameters with unique stable IDs", "[plugin]")
+TEST_CASE ("Parameter set: 114 parameters with unique stable IDs", "[plugin]")
 {
     juce::ScopedJuceInitialiser_GUI juce;
     ZygoteEqProcessor proc;
     const auto& params = proc.getParameters();
-    CHECK (params.size() == 70);
+    CHECK (params.size() == 114); // 70 of version 1 + phase, quality, 2 gain compensation + 4 x 10 adaptive
     std::set<juce::String> ids;
     for (auto* p : params)
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
             ids.insert (r->getParameterID());
     CHECK (ids.size() == (size_t) params.size());
     for (const char* id : { "layout", "mode", "scale", "width", "hpOn", "hpFreq", "hpSlope", "lpOn", "lpFreq", "lpSlope",
-                            "inputGain", "outputGain", "stereo", "bypass", "g10_01", "g10_10", "g15_15", "g31_01", "g31_31" })
+                            "inputGain", "outputGain", "stereo", "bypass", "g10_01", "g10_10", "g15_15", "g31_01", "g31_31",
+                            "phase", "linQuality", "gainComp", "gainCompWeight", "a1_on", "a1_freq", "a4_sens" })
         CHECK (ids.count (id) == 1);
     CHECK (proc.getBypassParameter() != nullptr);
 }
@@ -169,4 +170,138 @@ TEST_CASE ("The processor applies the parameter curve (impulse response check)",
             }
     }
     CHECK (10.0 * std::log10 (outPow / inPow) == Approx (9.0).margin (0.02));
+}
+
+TEST_CASE ("Linear phase reports its latency to the host and keeps the curve", "[plugin][linear]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    auto& s = proc.getValueTreeState();
+    setParam (s, "phase", 1.0f);
+    setParam (s, "linQuality", 0.0f); // Standard
+    setParam (s, "g31_18", 9.0f);
+    proc.setPlayConfigDetails (2, 2, 48000.0, 512);
+    proc.prepareToPlay (48000.0, 512);
+    const int latency = proc.getLatencySamples();
+    CHECK (latency == 4096 / 2 + 256);
+    CHECK (proc.latencyForCurrentParameters() == latency);
+    // A sine at the band centre comes out +9 dB, delayed by the latency.
+    const double f = dsp::bandLayout (dsp::LayoutId::Third31).centreHz[17];
+    juce::AudioBuffer<float> buffer (2, 512);
+    juce::MidiBuffer midi;
+    std::vector<float> in, out;
+    for (int b = 0; b < 60; ++b)
+    {
+        for (int i = 0; i < 512; ++i)
+        {
+            const float v = (float) (0.1 * std::sin (2.0 * juce::MathConstants<double>::pi * f * (b * 512 + i) / 48000.0));
+            buffer.setSample (0, i, v);
+            buffer.setSample (1, i, v);
+            in.push_back (v);
+        }
+        proc.runServiceOnce();
+        proc.processBlock (buffer, midi);
+        for (int i = 0; i < 512; ++i)
+            out.push_back (buffer.getSample (0, i));
+    }
+    double inPow = 0.0, outPow = 0.0;
+    for (size_t n = 20000; n < out.size(); ++n)
+    {
+        outPow += (double) out[n] * out[n];
+        inPow += (double) in[n - (size_t) latency] * in[n - (size_t) latency];
+    }
+    CHECK (10.0 * std::log10 (outPow / inPow) == Approx (9.0).margin (0.05));
+}
+
+TEST_CASE ("Version 1 states load with the defaults of the new settings", "[plugin]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor a, b;
+    setParam (a.getValueTreeState(), "g31_05", 4.0f);
+    juce::MemoryBlock data;
+    a.getStateInformation (data);
+    // Turn it into a version-1 file: no version 2 parameters, stateVersion 1.
+    auto xml = juce::AudioProcessor::getXmlFromBinary (data.getData(), (int) data.getSize());
+    REQUIRE (xml != nullptr);
+    auto tree = juce::ValueTree::fromXml (*xml);
+    tree.setProperty ("stateVersion", 1, nullptr);
+    for (int i = tree.getNumChildren(); --i >= 0;)
+    {
+        const auto id = tree.getChild (i).getProperty ("id").toString();
+        if (id == "phase" || id == "gainComp" || id.startsWith ("a1_") || tree.getChild (i).hasType ("ABC"))
+            tree.removeChild (i, nullptr);
+    }
+    juce::MemoryBlock v1;
+    juce::AudioProcessor::copyXmlToBinary (*tree.createXml(), v1);
+    auto& sb = b.getValueTreeState();
+    setParam (sb, "phase", 1.0f);
+    setParam (sb, "a1_on", 1.0f);
+    b.setStateInformation (v1.getData(), (int) v1.getSize());
+    CHECK (getParam (sb, "g31_05") == Approx (4.0f).margin (1.0e-4));
+    CHECK (getParam (sb, "phase") == 0.0f);
+    CHECK (getParam (sb, "a1_on") == 0.0f);
+}
+
+TEST_CASE ("A/B/C slots keep separate curves; session settings are shared", "[plugin][abc]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    auto& s = proc.getValueTreeState();
+    setParam (s, "g31_10", 3.0f);
+    setParam (s, "phase", 1.0f);
+    proc.selectSlot (1); // B starts as a copy of A
+    CHECK (getParam (s, "g31_10") == Approx (3.0f).margin (1.0e-4));
+    setParam (s, "g31_10", -6.0f);
+    proc.selectSlot (0);
+    CHECK (getParam (s, "g31_10") == Approx (3.0f).margin (1.0e-4));
+    CHECK (getParam (s, "phase") == 1.0f); // global: not part of the slots
+    proc.selectSlot (1);
+    CHECK (getParam (s, "g31_10") == Approx (-6.0f).margin (1.0e-4));
+    proc.copySlot (1, 2);
+    proc.selectSlot (2);
+    CHECK (getParam (s, "g31_10") == Approx (-6.0f).margin (1.0e-4));
+
+    // Slots and the level-match switch travel with the state.
+    proc.setLevelMatched (true);
+    juce::MemoryBlock data;
+    proc.getStateInformation (data);
+    ZygoteEqProcessor other;
+    other.setStateInformation (data.getData(), (int) data.getSize());
+    CHECK (other.getActiveSlot() == 2);
+    CHECK (other.isLevelMatched());
+    other.selectSlot (0);
+    CHECK (getParam (other.getValueTreeState(), "g31_10") == Approx (3.0f).margin (1.0e-4));
+}
+
+TEST_CASE ("Loudness, adaptive and analysis data reach the GUI side", "[plugin]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    proc.setPlayConfigDetails (2, 2, 48000.0, 480);
+    proc.prepareToPlay (48000.0, 480);
+    proc.setAnalysisEnabled (true, true);
+    juce::AudioBuffer<float> buffer (2, 480);
+    juce::MidiBuffer midi;
+    juce::Random rng (3);
+    for (int b = 0; b < 500; ++b) // 5 s
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 480; ++i)
+                buffer.setSample (c, i, 0.2f * (rng.nextFloat() - 0.5f));
+        proc.processBlock (buffer, midi);
+        if (b % 10 == 0)
+            proc.runServiceOnce();
+    }
+    proc.runServiceOnce();
+    const auto& m = proc.getMeters();
+    CHECK (m.inMomentary.load() > -40.0f);
+    CHECK (m.outShortTerm.load() == Approx (m.inShortTerm.load()).margin (0.01)); // flat curve
+    double seconds = 0.0;
+    (void) proc.getProblems (seconds);
+    CHECK (seconds > 3.0);
+    for (const auto& c : proc.getResonanceCandidates()) // white noise: nothing worth suggesting
+    {
+        INFO ("candidate " << c.frequency << " Hz, confidence " << c.confidence);
+        CHECK (c.confidence < 0.6);
+    }
 }

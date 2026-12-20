@@ -153,3 +153,29 @@ TEST_CASE ("Every factory preset is complete, valid and verified through the DSP
     UNSCOPED_INFO ("factory presets: " << factoryCount);
     CHECK (factoryCount >= 150); // the product specification asks for at least 150
 }
+
+TEST_CASE ("Presets never change the session settings (bypass, phase mode, gain compensation)", "[presets]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    TempPresetFolder folder;
+    ZygoteEqProcessor proc;
+    auto& s = proc.getValueTreeState();
+    auto set = [&s] (const char* id, float v) {
+        auto* p = s.getParameter (id);
+        REQUIRE (p != nullptr);
+        p->setValueNotifyingHost (p->convertTo0to1 (v));
+    };
+    set ("phase", 1.0f);
+    set ("linQuality", 2.0f);
+    set ("gainComp", 2.0f);
+    set ("gainCompWeight", 0.0f);
+    set ("a2_on", 1.0f);
+    auto& pm = proc.getPresetManager();
+    REQUIRE (! pm.getPresets().empty());
+    REQUIRE (pm.load (0));
+    CHECK (s.getRawParameterValue ("phase")->load() == 1.0f);
+    CHECK (s.getRawParameterValue ("linQuality")->load() == 2.0f);
+    CHECK (s.getRawParameterValue ("gainComp")->load() == 2.0f);
+    CHECK (s.getRawParameterValue ("gainCompWeight")->load() == 0.0f);
+    CHECK (s.getRawParameterValue ("a2_on")->load() == 0.0f); // adaptive bands belong to the curve: reset to default
+}

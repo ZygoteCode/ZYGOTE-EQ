@@ -57,6 +57,34 @@ const juce::StringArray& stereoChoices()
     return c;
 }
 
+const juce::StringArray& phaseChoices()
+{
+    static const juce::StringArray c { "Minimum Phase", "Linear Phase" };
+    return c;
+}
+
+const juce::StringArray& qualityChoices()
+{
+    static const juce::StringArray c { "Standard", "High", "Max" };
+    return c;
+}
+
+const juce::StringArray& gainCompChoices()
+{
+    static const juce::StringArray c { "Off", "Curve", "Program" };
+    return c;
+}
+
+juce::String adaptiveId (int band, const char* field)
+{
+    return "a" + juce::String (band + 1) + "_" + field;
+}
+
+bool isGlobalParameter (const juce::String& pid)
+{
+    return pid == id::bypass || pid == id::phase || pid == id::linQuality || pid == id::gainComp || pid == id::gainCompWeight;
+}
+
 const juce::StringArray& slopeChoices()
 {
     static const juce::StringArray c = [] {
@@ -106,6 +134,42 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
                                                               juce::NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, dbAttr));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::stereo, 1 }, "Stereo Mode", stereoChoices(), 0));
     p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id::bypass, 1 }, "Bypass", false));
+
+    // v2 (0.2.0): phase engine, gain compensation, adaptive bands.
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::phase, 2 }, "Phase Mode", phaseChoices(), 0));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::linQuality, 2 }, "Linear Phase Quality", qualityChoices(), 1));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::gainComp, 2 }, "Gain Compensation", gainCompChoices(), 0));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::gainCompWeight, 2 }, "Gain Compensation Weighting",
+                                                               juce::StringArray { "RMS", "Loudness" }, 1));
+    auto msAttr = Attr().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return v < 10.0f ? juce::String (v, 1) + " ms" : juce::String (juce::roundToInt (v)) + " ms"; });
+    auto qAttr = Attr().withStringFromValueFunction ([] (float v, int) { return "Q " + juce::String (v, 2); });
+    auto xAttr = Attr().withStringFromValueFunction ([] (float v, int) { return juce::String (v, 2) + "x"; });
+    for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
+    {
+        const juce::String n = "Adaptive " + juce::String (b + 1) + " ";
+        p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { adaptiveId (b, adaptive::on), 2 }, n + "On", false));
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { adaptiveId (b, adaptive::freq), 2 }, n + "Frequency",
+                                                                  logRange (20.0f, 20000.0f), (float) kAdaptiveDefaultHz[(size_t) b], hzAttr));
+        auto qRange = logRange (0.5f, 20.0f);
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { adaptiveId (b, adaptive::q), 2 }, n + "Q", qRange, 4.0f, qAttr));
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { adaptiveId (b, adaptive::thresh), 2 }, n + "Threshold",
+                                                                  juce::NormalisableRange<float> (-60.0f, 24.0f, 0.1f), 6.0f, dbAttr));
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { adaptiveId (b, adaptive::range), 2 }, n + "Range",
+                                                                  juce::NormalisableRange<float> (0.0f, 24.0f, 0.1f), 6.0f, dbAttr));
+        p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { adaptiveId (b, adaptive::dir), 2 }, n + "Direction",
+                                                                   juce::StringArray { "Cut", "Boost" }, 0));
+        p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { adaptiveId (b, adaptive::detect), 2 }, n + "Detection",
+                                                                   juce::StringArray { "Relative", "Absolute" }, 0));
+        auto attackRange = logRange (0.5f, 100.0f);
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { adaptiveId (b, adaptive::attack), 2 }, n + "Attack",
+                                                                  attackRange, 5.0f, msAttr));
+        auto releaseRange = logRange (10.0f, 2000.0f);
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { adaptiveId (b, adaptive::release), 2 }, n + "Release",
+                                                                  releaseRange, 120.0f, msAttr));
+        auto sensRange = logRange (0.25f, 4.0f);
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { adaptiveId (b, adaptive::sens), 2 }, n + "Sensitivity",
+                                                                  sensRange, 1.0f, xAttr));
+    }
     return { p.begin(), p.end() };
 }
 
@@ -133,6 +197,24 @@ ParameterReader::ParameterReader (juce::AudioProcessorValueTreeState& s)
     outputGain = raw (s, id::outputGain);
     stereo = raw (s, id::stereo);
     bypass = raw (s, id::bypass);
+    phase = raw (s, id::phase);
+    linQuality = raw (s, id::linQuality);
+    gainComp = raw (s, id::gainComp);
+    gainCompWeight = raw (s, id::gainCompWeight);
+    for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
+    {
+        auto& a = adaptive[(size_t) b];
+        a.on = raw (s, adaptiveId (b, adaptive::on));
+        a.freq = raw (s, adaptiveId (b, adaptive::freq));
+        a.q = raw (s, adaptiveId (b, adaptive::q));
+        a.thresh = raw (s, adaptiveId (b, adaptive::thresh));
+        a.range = raw (s, adaptiveId (b, adaptive::range));
+        a.dir = raw (s, adaptiveId (b, adaptive::dir));
+        a.detect = raw (s, adaptiveId (b, adaptive::detect));
+        a.attack = raw (s, adaptiveId (b, adaptive::attack));
+        a.release = raw (s, adaptiveId (b, adaptive::release));
+        a.sens = raw (s, adaptiveId (b, adaptive::sens));
+    }
     for (int l = 0; l < dsp::kNumLayouts; ++l)
     {
         const auto lid = static_cast<dsp::LayoutId> (l);
@@ -159,6 +241,25 @@ dsp::EqParameters ParameterReader::read() const noexcept
     p.outputGainDb = outputGain->load (relaxed);
     p.stereo = static_cast<dsp::StereoMode> (std::clamp (juce::roundToInt (stereo->load (relaxed)), 0, dsp::kNumStereoModes - 1));
     p.bypass = bypass->load (relaxed) >= 0.5f;
+    p.phase = juce::roundToInt (phase->load (relaxed)) == 1 ? dsp::PhaseMode::Linear : dsp::PhaseMode::Minimum;
+    p.linearQuality = static_cast<dsp::LinearQuality> (std::clamp (juce::roundToInt (linQuality->load (relaxed)), 0, dsp::kNumLinearQualities - 1));
+    p.gainComp = static_cast<dsp::GainCompMode> (std::clamp (juce::roundToInt (gainComp->load (relaxed)), 0, dsp::kNumGainCompModes - 1));
+    p.gainCompLoudness = juce::roundToInt (gainCompWeight->load (relaxed)) == 1;
+    for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
+    {
+        const auto& a = adaptive[(size_t) b];
+        auto& s = p.adaptive[(size_t) b];
+        s.enabled = a.on->load (relaxed) >= 0.5f;
+        s.frequency = a.freq->load (relaxed);
+        s.q = a.q->load (relaxed);
+        s.thresholdDb = a.thresh->load (relaxed);
+        s.rangeDb = a.range->load (relaxed);
+        s.boost = juce::roundToInt (a.dir->load (relaxed)) == 1;
+        s.relative = juce::roundToInt (a.detect->load (relaxed)) == 0;
+        s.attackMs = a.attack->load (relaxed);
+        s.releaseMs = a.release->load (relaxed);
+        s.sensitivity = a.sens->load (relaxed);
+    }
     for (int l = 0; l < dsp::kNumLayouts; ++l)
         for (int b = 0; b < dsp::bandLayout (static_cast<dsp::LayoutId> (l)).numBands; ++b)
             p.gains[(std::size_t) l][(std::size_t) b] = gains[(std::size_t) l][(std::size_t) b]->load (relaxed);
