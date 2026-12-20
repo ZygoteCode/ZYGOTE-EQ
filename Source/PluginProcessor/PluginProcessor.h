@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "DSP/Analysis/ProblemFinder.h"
+#include "DSP/Analysis/SpectrumMatcher.h"
 #include "DSP/Analysis/ResonanceDetector.h"
 #include "DSP/EqProcessor.h"
 #include "DSP/Metering/LoudnessMeter.h"
@@ -32,6 +33,8 @@ struct MeterState
     std::atomic<float> gainCompDb { 0.0f };
     std::atomic<int> playingLatency { 0 };
     std::atomic<bool> linearPlaying { false }, phaseSwitching { false };
+    std::atomic<float> sidechainPeak { 0.0f }; // raise / take
+    std::atomic<bool> sidechainPresent { false };
 
     static void raise (std::atomic<float>& a, float v) noexcept
     {
@@ -45,7 +48,7 @@ struct MeterState
     zygote_eq_dsp library; this class adapts host callbacks, parameters, state and meters, and runs
     one service thread for the work that must not happen on the audio thread: linear-phase FIR
     designs, the resonance detector and the problem finder. */
-class ZygoteEqProcessor final : public juce::AudioProcessor, private juce::Timer
+class ZygoteEqProcessor final : public juce::AudioProcessor, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener
 {
 public:
     static constexpr int kNumSlots = 3; // A / B / C
@@ -99,6 +102,39 @@ public:
     [[nodiscard]] bool isAuditioning() const noexcept { return auditionOn.load(); }
     [[nodiscard]] double getAuditionFrequency() const noexcept { return auditionFreq.load(); }
 
+    // ---- adaptive band listening (GUI) --------------------------------------------------------
+    /** band -1: off; delta: what the band changes, otherwise what its detector hears. */
+    void setAdaptiveListen (int band, bool delta) noexcept;
+    [[nodiscard]] int getAdaptiveListenBand() const noexcept { return adaptiveListenBand.load(); }
+    [[nodiscard]] bool isAdaptiveListenDelta() const noexcept { return adaptiveListenDelta.load(); }
+
+    // ---- match EQ (message thread) -----------------------------------------------------------
+    /** Captures: the reference from the input or the sidechain, the source (programme) from the input. */
+    void setMatchCapture (bool reference, bool referenceFromSidechain, bool source) noexcept;
+    [[nodiscard]] bool isCapturingReference() const noexcept { return captureRef.load(); }
+    [[nodiscard]] bool isReferenceFromSidechain() const noexcept { return captureRefSidechain.load(); }
+    [[nodiscard]] bool isCapturingSource() const noexcept { return captureSrc.load(); }
+    void clearMatch (bool reference, bool source);
+    /** Analyses an audio file as the reference on a background thread; false if a load is running. */
+    bool loadMatchReference (const juce::File& file);
+    /** -1 idle, 0 .. 1 loading, -2 the last file could not be read or held only silence. */
+    [[nodiscard]] float getMatchLoadProgress() const noexcept { return matchProgress.load(); }
+    struct MatchSpectra
+    {
+        dsp::SpectrumMatcher::Spectrum reference {}, source {};
+        double referenceSeconds = 0.0, sourceSeconds = 0.0;
+        juce::String referenceName;
+    };
+    [[nodiscard]] MatchSpectra getMatchSpectra();
+    /** Sets the sliders of the active layout to the match curve (Precision mode unless Perceptual is
+        selected) as one undoable step. False without both spectra. */
+    bool applyMatch (const dsp::SpectrumMatcher::Settings& s);
+
+    // ---- stability (message thread) ----------------------------------------------------------
+    /** Long-term programme levels of the problem finder (31 third-octave bands, dB); false before
+        one second has been analysed. */
+    bool getProgrammeBandLevels (std::array<double, dsp::ProblemFinder::kBands>& levelsDb);
+
     // ---- loudness ----------------------------------------------------------------------------
     void resetIntegratedLoudness() noexcept { loudnessReset.store (true); }
 
@@ -116,6 +152,17 @@ public:
     void copySlot (int from, int to);
     [[nodiscard]] bool isLevelMatched() const noexcept { return levelMatched.load(); }
     void setLevelMatched (bool on) noexcept { levelMatched.store (on); }
+    /** Stores the current curve in a slot (the live state becomes that slot when it was a morph blend). */
+    void storeToSlot (int slot);
+    /** Morph between the stored slots: 0 = A, 1 = B, 2 = C. The slots are not changed; a position
+        between slots leaves a blend that no slot holds until it is stored (or edited, which makes it
+        the active slot's curve again). One undoable step per begin / end. */
+    void beginMorph();
+    void morphTo (double position);
+    void endMorph();
+    [[nodiscard]] bool isMorphing() const noexcept { return morphing; }
+    [[nodiscard]] double getMorphPosition() const noexcept { return morphPosition; }
+    [[nodiscard]] bool isLiveBlend() const noexcept { return liveIsBlend.load(); }
 
     /** Runs one pass of the service work on the calling thread (tests, offline tools). */
     void runServiceOnce();
@@ -126,10 +173,14 @@ protected:
 private:
     class ServiceThread;
     friend class ServiceThread;
+    class MatchLoader;
+    friend class MatchLoader;
 
     juce::AudioProcessorEditor* createEditor() override;
     void timerCallback() override;
-    void publish (const juce::AudioBuffer<float>& input, const juce::AudioBuffer<float>& output, int numChannels, int numSamples) noexcept;
+    void parameterChanged (const juce::String& parameterId, float newValue) override;
+    void publish (const juce::AudioBuffer<float>& input, const juce::AudioBuffer<float>& output, int numChannels, int numSamples,
+                  const float* const* sidechain, int sidechainChannels) noexcept;
     bool serviceDesigns();
     int serviceIdleMilliseconds() const noexcept;
     bool serviceAnalysis (std::vector<float>& scratch);
@@ -166,6 +217,22 @@ private:
     std::array<juce::ValueTree, kNumSlots> slots;
     int activeSlot = 0;
     std::atomic<bool> levelMatched { false };
+    bool morphing = false;
+    double morphPosition = 0.0;
+    std::atomic<bool> liveIsBlend { false }, suppressBlendTracking { false };
+
+    std::atomic<int> adaptiveListenBand { -1 };
+    std::atomic<bool> adaptiveListenDelta { false };
+
+    // Match EQ: captures arrive through two rings (audio thread -> service thread).
+    SpscRing matchRefRing, matchSrcRing;
+    std::vector<float> scMono;
+    std::atomic<bool> captureRef { false }, captureRefSidechain { false }, captureSrc { false };
+    std::mutex matchMutex;
+    dsp::SpectrumMatcher::Accumulator matchRef, matchSrc;
+    juce::String matchRefName;
+    std::unique_ptr<MatchLoader> matchLoader;
+    std::atomic<float> matchProgress { -1.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZygoteEqProcessor)
 };

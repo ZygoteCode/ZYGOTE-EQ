@@ -45,6 +45,9 @@ namespace adaptive
     inline constexpr const char* attack  = "attack";
     inline constexpr const char* release = "release";
     inline constexpr const char* sens    = "sens";
+    // v3 (0.4.0)
+    inline constexpr const char* stereo  = "stereo";
+    inline constexpr const char* source  = "source";
 } // namespace adaptive
 juce::String adaptiveId (int band, const char* field);
 
@@ -58,7 +61,7 @@ bool isGlobalParameter (const juce::String& parameterId);
 juce::String bandId (dsp::LayoutId layout, int band);
 juce::String bandName (dsp::LayoutId layout, int band);
 
-inline constexpr int kStateVersion = 2;
+inline constexpr int kStateVersion = 3;
 inline constexpr std::array<double, dsp::kNumAdaptiveBands> kAdaptiveDefaultHz { 200.0, 800.0, 3000.0, 7000.0 };
 inline constexpr std::array<int, 8> kSlopes { 6, 12, 18, 24, 30, 36, 42, 48 };
 
@@ -70,6 +73,7 @@ const juce::StringArray& slopeChoices();
 const juce::StringArray& phaseChoices();
 const juce::StringArray& qualityChoices();
 const juce::StringArray& gainCompChoices();
+const juce::StringArray& sourceChoices();
 
 /** Reads every parameter through cached atomic pointers (lock-free, audio thread). */
 class ParameterReader
@@ -111,6 +115,8 @@ private:
         std::atomic<float>* attack = nullptr;
         std::atomic<float>* release = nullptr;
         std::atomic<float>* sens = nullptr;
+        std::atomic<float>* stereo = nullptr;
+        std::atomic<float>* source = nullptr;
     };
     std::array<AdaptiveRaw, dsp::kNumAdaptiveBands> adaptive {};
     std::array<std::array<std::atomic<float>*, dsp::kMaxBands>, dsp::kNumLayouts> gains {};

@@ -2,6 +2,8 @@
 
 #include "PluginEditor/PluginEditor.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
+
 namespace zygote::eq
 {
 //==================================================================================================
@@ -28,10 +30,69 @@ private:
 };
 
 //==================================================================================================
+/** Analyses a reference audio file for the match EQ (background thread, any sample rate). */
+class ZygoteEqProcessor::MatchLoader final : public juce::Thread
+{
+public:
+    MatchLoader (ZygoteEqProcessor& p, juce::File f) : juce::Thread ("ZYGOTE EQ match loader"), owner (p), file (std::move (f)) {}
+
+    void run() override
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> audio (formats.createReaderFor (file));
+        if (audio == nullptr || audio->lengthInSamples <= 0 || audio->sampleRate <= 0.0)
+        {
+            owner.matchProgress.store (-2.0f);
+            return;
+        }
+        dsp::SpectrumMatcher::Accumulator acc;
+        acc.prepare (audio->sampleRate);
+        constexpr int block = 65536;
+        const int channels = (int) juce::jlimit (1u, 8u, audio->numChannels);
+        juce::AudioBuffer<float> buffer (channels, block);
+        std::vector<float> mono ((std::size_t) block);
+        const auto length = audio->lengthInSamples;
+        for (juce::int64 pos = 0; pos < length && ! threadShouldExit(); pos += block)
+        {
+            const int n = (int) std::min<juce::int64> (block, length - pos);
+            audio->read (&buffer, 0, n, pos, true, true);
+            for (int i = 0; i < n; ++i)
+            {
+                float s = 0.0f;
+                for (int c = 0; c < channels; ++c)
+                    s += buffer.getSample (c, i);
+                mono[(std::size_t) i] = s / (float) channels;
+            }
+            acc.push (mono.data(), n);
+            owner.matchProgress.store ((float) ((double) (pos + n) / (double) length));
+        }
+        if (threadShouldExit())
+            return;
+        if (! acc.hasData())
+        {
+            owner.matchProgress.store (-2.0f);
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock (owner.matchMutex);
+            owner.matchRef.setPowers (acc.powers(), acc.seconds());
+            owner.matchRefName = file.getFileName();
+        }
+        owner.matchProgress.store (-1.0f);
+    }
+
+private:
+    ZygoteEqProcessor& owner;
+    juce::File file;
+};
+
+//==================================================================================================
 ZygoteEqProcessor::ZygoteEqProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
-                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                          .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)),
       state (*this, &undoManager, "ZYGOTE_EQ_STATE", params::createParameterLayout()),
       reader (state)
 {
@@ -41,6 +102,14 @@ ZygoteEqProcessor::ZygoteEqProcessor()
     analyzerPre.prepare (1 << 15);
     analyzerPost.prepare (1 << 15);
     analysisRing.prepare (1 << 16);
+    matchRefRing.prepare (1 << 17);
+    matchSrcRing.prepare (1 << 17);
+    matchRef.prepare (48000.0);
+    matchSrc.prepare (48000.0);
+    for (auto* p : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
+            if (! params::isGlobalParameter (r->getParameterID()))
+                state.addParameterListener (r->getParameterID(), this);
     detector.prepare (48000.0);
     finder.prepare (48000.0);
     loudnessIn.prepare (48000.0, 2);
@@ -53,7 +122,16 @@ ZygoteEqProcessor::ZygoteEqProcessor()
 ZygoteEqProcessor::~ZygoteEqProcessor()
 {
     stopTimer();
-    service->stopThread (2000);
+    // Never with a timeout: a timed-out stopThread() kills the thread (TerminateThread on Windows),
+    // which can leave a lock (the heap's, a mutex) held for ever. A starved low-priority thread on a
+    // loaded machine may need more than a few seconds to be scheduled; both loops check the exit flag.
+    if (matchLoader != nullptr)
+        matchLoader->stopThread (-1);
+    service->stopThread (-1);
+    for (auto* p : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
+            if (! params::isGlobalParameter (r->getParameterID()))
+                state.removeParameterListener (r->getParameterID(), this);
 }
 
 bool ZygoteEqProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -62,7 +140,15 @@ bool ZygoteEqProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
     const auto& out = layouts.getMainOutputChannelSet();
     if (in != out)
         return false;
-    return in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo();
+    if (in != juce::AudioChannelSet::mono() && in != juce::AudioChannelSet::stereo())
+        return false;
+    if (layouts.inputBuses.size() > 1)
+    {
+        const auto& sc = layouts.getChannelSet (true, 1);
+        if (! sc.isDisabled() && sc != juce::AudioChannelSet::mono() && sc != juce::AudioChannelSet::stereo())
+            return false;
+    }
+    return true;
 }
 
 int ZygoteEqProcessor::latencyForCurrentParameters() const noexcept
@@ -74,7 +160,7 @@ int ZygoteEqProcessor::latencyForCurrentParameters() const noexcept
 void ZygoteEqProcessor::prepareToPlay (double sampleRate, int maximumExpectedSamplesPerBlock)
 {
     currentSampleRate.store (sampleRate);
-    const int channels = juce::jmax (1, getTotalNumInputChannels());
+    const int channels = juce::jmax (1, getMainBusNumInputChannels());
     {
         std::lock_guard<std::mutex> lock (serviceMutex); // the service thread must not design meanwhile
         eq.setParameters (reader.read());
@@ -87,6 +173,20 @@ void ZygoteEqProcessor::prepareToPlay (double sampleRate, int maximumExpectedSam
     }
     loudnessIn.prepare (sampleRate, channels);
     loudnessOut.prepare (sampleRate, channels);
+    {
+        // The captured spectra survive a new prepare (hosts call it on every transport start).
+        std::lock_guard<std::mutex> lock (matchMutex);
+        for (auto* acc : { &matchRef, &matchSrc })
+        {
+            const auto powers = acc->powers();
+            const double seconds = acc->seconds();
+            const bool had = acc->hasData();
+            acc->prepare (sampleRate);
+            if (had)
+                acc->setPowers (powers, seconds);
+        }
+    }
+    scMono.assign ((std::size_t) juce::jmax (1, maximumExpectedSamplesPerBlock), 0.0f);
     inputCopy.setSize (2, juce::jmax (1, maximumExpectedSamplesPerBlock), false, true, false);
     monoScratch.assign ((std::size_t) juce::jmax (1, maximumExpectedSamplesPerBlock), 0.0f);
     setLatencySamples (eq.getLatencySamples());
@@ -103,10 +203,21 @@ void ZygoteEqProcessor::timerCallback()
 void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    const int numIn = getTotalNumInputChannels();
+    const int numIn = getMainBusNumInputChannels();
     const int numSamples = buffer.getNumSamples();
-    for (int c = numIn; c < getTotalNumOutputChannels(); ++c)
+    for (int c = numIn; c < getMainBusNumOutputChannels(); ++c)
         buffer.clear (c, 0, numSamples);
+
+    // Optional sidechain (second input bus) for the adaptive bands and the match capture.
+    const float* sidechain[2] = { nullptr, nullptr };
+    int sidechainChannels = 0;
+    if (getBusCount (true) > 1 && getBus (true, 1) != nullptr && getBus (true, 1)->isEnabled())
+    {
+        const auto sc = getBusBuffer (buffer, true, 1);
+        sidechainChannels = juce::jmin (2, sc.getNumChannels());
+        for (int c = 0; c < sidechainChannels; ++c)
+            sidechain[c] = sc.getReadPointer (c);
+    }
 
     const int channels = juce::jmin (numIn, dsp::EqProcessor::kMaxChannels);
     // Keep a copy of the input for the pre-EQ analyser and meters (sizes beyond the announced
@@ -132,8 +243,9 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     eq.setParameters (p);
     eq.setAudition (auditionOn.load (std::memory_order_relaxed), auditionFreq.load (std::memory_order_relaxed),
                     auditionQ.load (std::memory_order_relaxed));
-    eq.process (buffer.getArrayOfWritePointers(), channels, numSamples);
-    publish (haveCopy ? inputCopy : buffer, buffer, channels, haveCopy ? numSamples : 0);
+    eq.setAdaptiveListen (adaptiveListenBand.load (std::memory_order_relaxed), adaptiveListenDelta.load (std::memory_order_relaxed));
+    eq.process (buffer.getArrayOfWritePointers(), channels, numSamples, sidechainChannels > 0 ? sidechain : nullptr, sidechainChannels);
+    publish (haveCopy ? inputCopy : buffer, buffer, channels, haveCopy ? numSamples : 0, sidechain, sidechainChannels);
 }
 
 void ZygoteEqProcessor::processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&)
@@ -143,7 +255,7 @@ void ZygoteEqProcessor::processBlockBypassed (juce::AudioBuffer<float>&, juce::M
 }
 
 void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const juce::AudioBuffer<float>& output,
-                                 int numChannels, int numSamples) noexcept
+                                 int numChannels, int numSamples, const float* const* sidechain, int sidechainChannels) noexcept
 {
     const auto& t = eq.getBlockTelemetry();
     for (int c = 0; c < 2; ++c)
@@ -164,6 +276,8 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
     meters.playingLatency.store (t.latencySamples, relaxed);
     meters.linearPlaying.store (t.linearPlaying, relaxed);
     meters.phaseSwitching.store (t.phaseSwitching, relaxed);
+    meters.sidechainPresent.store (t.sidechainPresent, relaxed);
+    MeterState::raise (meters.sidechainPeak, t.sidechainPeak);
 
     if (numSamples <= 0 || numChannels <= 0 || (int) monoScratch.size() < numSamples)
         return;
@@ -196,6 +310,24 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
     analyzerPre.push (monoScratch.data(), numSamples);
     if (resonanceOn.load (relaxed) || problemsOn.load (relaxed))
         analysisRing.push (monoScratch.data(), numSamples);
+    if (captureSrc.load (relaxed))
+        matchSrcRing.push (monoScratch.data(), numSamples);
+    if (captureRef.load (relaxed))
+    {
+        if (! captureRefSidechain.load (relaxed))
+            matchRefRing.push (monoScratch.data(), numSamples);
+        else if (sidechainChannels > 0 && (int) scMono.size() >= numSamples)
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                float s = 0.0f;
+                for (int c = 0; c < sidechainChannels; ++c)
+                    s += sidechain[c][i];
+                scMono[(std::size_t) i] = s / (float) sidechainChannels;
+            }
+            matchRefRing.push (scMono.data(), numSamples);
+        }
+    }
     mono (output);
     analyzerPost.push (monoScratch.data(), numSamples);
 }
@@ -240,6 +372,14 @@ bool ZygoteEqProcessor::serviceAnalysis (std::vector<float>& scratch)
             finder.reset();
         }
     }
+    // Match EQ captures.
+    for (auto* ring : { &matchRefRing, &matchSrcRing })
+        while ((got = ring->pop (scratch.data(), (int) scratch.size())) > 0)
+        {
+            std::lock_guard<std::mutex> lock (matchMutex);
+            (ring == &matchRefRing ? matchRef : matchSrc).push (scratch.data(), got);
+            worked = true;
+        }
     return worked;
 }
 
@@ -247,7 +387,8 @@ int ZygoteEqProcessor::serviceIdleMilliseconds() const noexcept
 {
     // Linear-phase designs are possible only with linear phase selected, analysis only when switched on;
     // otherwise the thread wakes 20 times a second instead of 250.
-    const bool possible = reader.read().phase == dsp::PhaseMode::Linear || resonanceOn.load() || problemsOn.load();
+    const bool possible = reader.read().phase == dsp::PhaseMode::Linear || resonanceOn.load() || problemsOn.load() || captureRef.load()
+                          || captureSrc.load();
     return possible ? 10 : 50;
 }
 
@@ -284,6 +425,92 @@ void ZygoteEqProcessor::setAudition (bool on, double frequencyHz, double q) noex
     auditionOn.store (on);
 }
 
+void ZygoteEqProcessor::setAdaptiveListen (int band, bool delta) noexcept
+{
+    adaptiveListenDelta.store (delta);
+    adaptiveListenBand.store (band >= 0 && band < dsp::kNumAdaptiveBands ? band : -1);
+}
+
+bool ZygoteEqProcessor::getProgrammeBandLevels (std::array<double, dsp::ProblemFinder::kBands>& levelsDb)
+{
+    std::lock_guard<std::mutex> lock (analysisMutex);
+    if (finder.analysedSeconds() < 1.0)
+        return false;
+    (void) finder.findings(); // refreshes the band levels
+    levelsDb = finder.bandLevelsDb();
+    return true;
+}
+
+//==================================================================================================
+void ZygoteEqProcessor::setMatchCapture (bool reference, bool referenceFromSidechain, bool source) noexcept
+{
+    captureRefSidechain.store (referenceFromSidechain);
+    captureRef.store (reference);
+    captureSrc.store (source);
+}
+
+void ZygoteEqProcessor::clearMatch (bool reference, bool source)
+{
+    std::lock_guard<std::mutex> lock (matchMutex);
+    if (reference)
+    {
+        matchRef.reset();
+        matchRefName.clear();
+    }
+    if (source)
+        matchSrc.reset();
+}
+
+bool ZygoteEqProcessor::loadMatchReference (const juce::File& file)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (matchLoader != nullptr && matchLoader->isThreadRunning())
+        return false;
+    if (! file.existsAsFile())
+        return false;
+    matchLoader = std::make_unique<MatchLoader> (*this, file);
+    matchProgress.store (0.0f);
+    matchLoader->startThread (juce::Thread::Priority::low);
+    return true;
+}
+
+ZygoteEqProcessor::MatchSpectra ZygoteEqProcessor::getMatchSpectra()
+{
+    std::lock_guard<std::mutex> lock (matchMutex);
+    MatchSpectra m;
+    m.reference = matchRef.powers();
+    m.source = matchSrc.powers();
+    m.referenceSeconds = matchRef.seconds();
+    m.sourceSeconds = matchSrc.seconds();
+    m.referenceName = matchRefName;
+    return m;
+}
+
+bool ZygoteEqProcessor::applyMatch (const dsp::SpectrumMatcher::Settings& s)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    const auto m = getMatchSpectra();
+    if (! (m.referenceSeconds > 0.0) || ! (m.sourceSeconds > 0.0))
+        return false;
+    const auto p = reader.read();
+    std::array<double, dsp::kMaxBands> sliders {};
+    dsp::SpectrumMatcher::slidersFor (m.reference, m.source, s, p.layout, sliders.data());
+    undoManager.beginNewTransaction ("Apply match EQ");
+    auto set = [] (juce::RangedAudioParameter* r, float plainValue) {
+        if (r == nullptr)
+            return;
+        r->beginChangeGesture();
+        r->setValueNotifyingHost (r->convertTo0to1 (plainValue));
+        r->endChangeGesture();
+    };
+    if (p.mode != dsp::BandMode::Precision && p.mode != dsp::BandMode::Perceptual)
+        set (state.getParameter (params::id::mode), (float) static_cast<int> (dsp::BandMode::Precision));
+    const auto& layout = dsp::bandLayout (p.layout);
+    for (int b = 0; b < layout.numBands; ++b)
+        set (state.getParameter (params::bandId (p.layout, b)), (float) sliders[(std::size_t) b]);
+    return true;
+}
+
 //==================================================================================================
 juce::ValueTree ZygoteEqProcessor::snapshot() const
 {
@@ -312,14 +539,17 @@ void ZygoteEqProcessor::applySnapshot (const juce::ValueTree& t)
 void ZygoteEqProcessor::selectSlot (int slot)
 {
     slot = juce::jlimit (0, kNumSlots - 1, slot);
-    if (slot == activeSlot)
+    if (slot == activeSlot && ! liveIsBlend.load())
         return;
-    slots[(std::size_t) activeSlot] = snapshot();
+    // A morph blend belongs to no slot: it is not written over the active slot.
+    if (! liveIsBlend.load())
+        slots[(std::size_t) activeSlot] = snapshot();
     if (slots[(std::size_t) slot].isValid())
         applySnapshot (slots[(std::size_t) slot]);
     else
         slots[(std::size_t) slot] = snapshot(); // an empty slot starts as a copy of the current curve
     activeSlot = slot;
+    liveIsBlend.store (false);
 }
 
 void ZygoteEqProcessor::copySlot (int from, int to)
@@ -328,11 +558,95 @@ void ZygoteEqProcessor::copySlot (int from, int to)
     to = juce::jlimit (0, kNumSlots - 1, to);
     if (from == to)
         return;
-    if (from == activeSlot || ! slots[(std::size_t) from].isValid())
+    if ((from == activeSlot && ! liveIsBlend.load()) || ! slots[(std::size_t) from].isValid())
         slots[(std::size_t) from] = snapshot();
     slots[(std::size_t) to] = slots[(std::size_t) from].createCopy();
     if (to == activeSlot)
         applySnapshot (slots[(std::size_t) to]);
+}
+
+void ZygoteEqProcessor::storeToSlot (int slot)
+{
+    slot = juce::jlimit (0, kNumSlots - 1, slot);
+    slots[(std::size_t) slot] = snapshot();
+    if (liveIsBlend.load())
+    {
+        activeSlot = slot; // the stored blend is now that slot's curve
+        liveIsBlend.store (false);
+    }
+}
+
+void ZygoteEqProcessor::beginMorph()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (morphing)
+        return;
+    if (! liveIsBlend.load())
+        slots[(std::size_t) activeSlot] = snapshot(); // keep the edits of the active slot
+    for (auto& s : slots)
+        if (! s.isValid())
+            s = slots[(std::size_t) activeSlot].createCopy();
+    undoManager.beginNewTransaction ("Morph A/B/C");
+    morphing = true;
+    morphPosition = (double) activeSlot;
+    for (auto* p : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
+            if (! params::isGlobalParameter (r->getParameterID()))
+                r->beginChangeGesture();
+}
+
+void ZygoteEqProcessor::morphTo (double position)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (! morphing)
+        beginMorph();
+    morphPosition = juce::jlimit (0.0, (double) (kNumSlots - 1), position);
+    const int i = juce::jmin (kNumSlots - 2, (int) std::floor (morphPosition));
+    const double u = morphPosition - i;
+    const auto& a = slots[(std::size_t) i];
+    const auto& b = slots[(std::size_t) i + 1];
+    suppressBlendTracking.store (true);
+    for (auto* p : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
+        {
+            const juce::Identifier pid (r->getParameterID());
+            if (params::isGlobalParameter (r->getParameterID()) || ! a.hasProperty (pid) || ! b.hasProperty (pid))
+                continue;
+            const float va = (float) (double) a.getProperty (pid), vb = (float) (double) b.getProperty (pid);
+            // Continuous parameters move linearly in their normalised range (dB for gains, log for
+            // frequency and Q); choices and switches change at the midpoint.
+            const float v = r->isDiscrete() || r->isBoolean() ? (u < 0.5 ? va : vb) : va + (float) u * (vb - va);
+            if (r->getValue() != v)
+                r->setValueNotifyingHost (v);
+        }
+    suppressBlendTracking.store (false);
+    liveIsBlend.store (true);
+}
+
+void ZygoteEqProcessor::endMorph()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (! morphing)
+        return;
+    for (auto* p : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
+            if (! params::isGlobalParameter (r->getParameterID()))
+                r->endChangeGesture();
+    morphing = false;
+    const double nearest = std::round (morphPosition);
+    if (std::abs (morphPosition - nearest) < 1.0e-3)
+    {
+        activeSlot = (int) nearest; // landed on a slot: the live curve is that slot
+        liveIsBlend.store (false);
+    }
+}
+
+void ZygoteEqProcessor::parameterChanged (const juce::String&, float)
+{
+    // Any change that is not the morph itself (an edit, automation, a preset) makes the live curve
+    // the active slot's curve again.
+    if (! suppressBlendTracking.load())
+        liveIsBlend.store (false);
 }
 
 //==================================================================================================
@@ -351,9 +665,10 @@ void ZygoteEqProcessor::getStateInformation (juce::MemoryBlock& destData)
     juce::ValueTree abc ("ABC");
     abc.setProperty ("active", activeSlot, nullptr);
     abc.setProperty ("levelMatch", levelMatched.load(), nullptr);
+    abc.setProperty ("blend", liveIsBlend.load(), nullptr);
     for (int s = 0; s < kNumSlots; ++s)
     {
-        auto slot = s == activeSlot ? snapshot() : slots[(std::size_t) s];
+        auto slot = (s == activeSlot && ! liveIsBlend.load()) ? snapshot() : slots[(std::size_t) s];
         if (slot.isValid())
         {
             auto copy = slot.createCopy();
@@ -362,6 +677,28 @@ void ZygoteEqProcessor::getStateInformation (juce::MemoryBlock& destData)
         }
     }
     tree.appendChild (abc, nullptr);
+    {
+        // Match EQ spectra (1/24-octave band powers), so a session keeps its reference.
+        const auto m = getMatchSpectra();
+        juce::ValueTree match ("MATCH");
+        auto encode = [] (const dsp::SpectrumMatcher::Spectrum& s) {
+            juce::MemoryBlock block;
+            for (double v : s)
+            {
+                const float f = (float) v;
+                block.append (&f, sizeof (f));
+            }
+            return block.toBase64Encoding();
+        };
+        match.setProperty ("refSeconds", m.referenceSeconds, nullptr);
+        match.setProperty ("srcSeconds", m.sourceSeconds, nullptr);
+        match.setProperty ("refName", m.referenceName, nullptr);
+        if (m.referenceSeconds > 0.0)
+            match.setProperty ("ref", encode (m.reference), nullptr);
+        if (m.sourceSeconds > 0.0)
+            match.setProperty ("src", encode (m.source), nullptr);
+        tree.appendChild (match, nullptr);
+    }
     if (auto xml = tree.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -376,6 +713,10 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
     auto abc = tree.getChildWithName ("ABC");
     if (abc.isValid())
         tree.removeChild (abc, nullptr);
+    auto match = tree.getChildWithName ("MATCH");
+    if (match.isValid())
+        tree.removeChild (match, nullptr);
+    suppressBlendTracking.store (true);
     state.replaceState (tree);
 
     if (version < 2)
@@ -391,15 +732,26 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
                     r->setValueNotifyingHost (r->getDefaultValue());
             }
     }
+    if (version < 3)
+    {
+        // Version 2 had no stereo route or sidechain source per adaptive band: their defaults apply.
+        for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
+            for (const char* field : { params::adaptive::stereo, params::adaptive::source })
+                if (auto* r = state.getParameter (params::adaptiveId (b, field)))
+                    r->setValueNotifyingHost (r->getDefaultValue());
+    }
+    suppressBlendTracking.store (false);
 
     for (auto& s : slots)
         s = {};
     activeSlot = 0;
     levelMatched.store (false);
+    liveIsBlend.store (false);
     if (abc.isValid())
     {
         activeSlot = juce::jlimit (0, kNumSlots - 1, (int) abc.getProperty ("active", 0));
         levelMatched.store ((bool) abc.getProperty ("levelMatch", false));
+        liveIsBlend.store ((bool) abc.getProperty ("blend", false));
         for (const auto& child : abc)
         {
             const int index = (int) child.getProperty ("index", -1);
@@ -409,6 +761,31 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
                 copy.removeProperty ("index", nullptr);
                 slots[(std::size_t) index] = copy;
             }
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock (matchMutex);
+        matchRef.reset();
+        matchSrc.reset();
+        matchRefName.clear();
+        if (match.isValid())
+        {
+            auto decode = [] (const juce::var& v, dsp::SpectrumMatcher::Spectrum& out) {
+                juce::MemoryBlock block;
+                if (! block.fromBase64Encoding (v.toString()) || block.getSize() != sizeof (float) * out.size())
+                    return false;
+                const auto* f = static_cast<const float*> (block.getData());
+                for (std::size_t i = 0; i < out.size(); ++i)
+                    out[i] = std::isfinite (f[i]) ? std::max (0.0, (double) f[i]) : 0.0;
+                return true;
+            };
+            dsp::SpectrumMatcher::Spectrum s {};
+            const double refSeconds = match.getProperty ("refSeconds", 0.0), srcSeconds = match.getProperty ("srcSeconds", 0.0);
+            if (refSeconds > 0.0 && decode (match.getProperty ("ref"), s))
+                matchRef.setPowers (s, refSeconds);
+            if (srcSeconds > 0.0 && decode (match.getProperty ("src"), s))
+                matchSrc.setPowers (s, srcSeconds);
+            matchRefName = match.getProperty ("refName", juce::String()).toString();
         }
     }
     setLatencySamples (latencyForCurrentParameters());

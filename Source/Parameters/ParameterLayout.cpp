@@ -47,7 +47,7 @@ const juce::StringArray& layoutChoices()
 
 const juce::StringArray& modeChoices()
 {
-    static const juce::StringArray c { "Classic", "Precision", "Musical" };
+    static const juce::StringArray c { "Classic", "Precision", "Musical", "Perceptual" };
     return c;
 }
 
@@ -66,6 +66,12 @@ const juce::StringArray& phaseChoices()
 const juce::StringArray& qualityChoices()
 {
     static const juce::StringArray c { "Standard", "High", "Max", "Ultra" };
+    return c;
+}
+
+const juce::StringArray& sourceChoices()
+{
+    static const juce::StringArray c { "Internal", "Sidechain" };
     return c;
 }
 
@@ -169,6 +175,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         auto sensRange = logRange (0.25f, 4.0f);
         p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { adaptiveId (b, adaptive::sens), 2 }, n + "Sensitivity",
                                                                   sensRange, 1.0f, xAttr));
+        p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { adaptiveId (b, adaptive::stereo), 3 }, n + "Stereo",
+                                                                   stereoChoices(), 0));
+        p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { adaptiveId (b, adaptive::source), 3 }, n + "Detector Source",
+                                                                   sourceChoices(), 0));
     }
     return { p.begin(), p.end() };
 }
@@ -214,6 +224,8 @@ ParameterReader::ParameterReader (juce::AudioProcessorValueTreeState& s)
         a.attack = raw (s, adaptiveId (b, adaptive::attack));
         a.release = raw (s, adaptiveId (b, adaptive::release));
         a.sens = raw (s, adaptiveId (b, adaptive::sens));
+        a.stereo = raw (s, adaptiveId (b, adaptive::stereo));
+        a.source = raw (s, adaptiveId (b, adaptive::source));
     }
     for (int l = 0; l < dsp::kNumLayouts; ++l)
     {
@@ -259,6 +271,8 @@ dsp::EqParameters ParameterReader::read() const noexcept
         s.attackMs = a.attack->load (relaxed);
         s.releaseMs = a.release->load (relaxed);
         s.sensitivity = a.sens->load (relaxed);
+        s.stereo = static_cast<dsp::StereoMode> (std::clamp (juce::roundToInt (a.stereo->load (relaxed)), 0, dsp::kNumStereoModes - 1));
+        s.sidechain = juce::roundToInt (a.source->load (relaxed)) == 1;
     }
     for (int l = 0; l < dsp::kNumLayouts; ++l)
         for (int b = 0; b < dsp::bandLayout (static_cast<dsp::LayoutId> (l)).numBands; ++b)

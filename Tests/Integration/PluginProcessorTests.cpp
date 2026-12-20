@@ -1,9 +1,11 @@
+#include "DSP/Filters/BiquadDesign.h"
 #include "DSP/ZPBA/EqDesign.h"
 #include "PluginProcessor/PluginProcessor.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <functional>
 #include <set>
 
 using namespace zygote::eq;
@@ -24,12 +26,12 @@ float getParam (juce::AudioProcessorValueTreeState& s, const juce::String& id)
 }
 } // namespace
 
-TEST_CASE ("Parameter set: 114 parameters with unique stable IDs", "[plugin]")
+TEST_CASE ("Parameter set: 122 parameters with unique stable IDs", "[plugin]")
 {
     juce::ScopedJuceInitialiser_GUI juce;
     ZygoteEqProcessor proc;
     const auto& params = proc.getParameters();
-    CHECK (params.size() == 114); // 70 of version 1 + phase, quality, 2 gain compensation + 4 x 10 adaptive
+    CHECK (params.size() == 122); // 70 of version 1 + phase, quality, 2 gain compensation + 4 x 10 adaptive + 4 x 2 (v3)
     std::set<juce::String> ids;
     for (auto* p : params)
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
@@ -37,7 +39,8 @@ TEST_CASE ("Parameter set: 114 parameters with unique stable IDs", "[plugin]")
     CHECK (ids.size() == (size_t) params.size());
     for (const char* id : { "layout", "mode", "scale", "width", "hpOn", "hpFreq", "hpSlope", "lpOn", "lpFreq", "lpSlope",
                             "inputGain", "outputGain", "stereo", "bypass", "g10_01", "g10_10", "g15_15", "g31_01", "g31_31",
-                            "phase", "linQuality", "gainComp", "gainCompWeight", "a1_on", "a1_freq", "a4_sens" })
+                            "phase", "linQuality", "gainComp", "gainCompWeight", "a1_on", "a1_freq", "a4_sens", "a1_stereo",
+                            "a4_source" })
         CHECK (ids.count (id) == 1);
     CHECK (proc.getBypassParameter() != nullptr);
 }
@@ -73,12 +76,20 @@ TEST_CASE ("Mono and stereo layouts are supported, mismatched ones are not", "[p
     ZygoteEqProcessor proc;
     juce::AudioProcessor::BusesLayout l;
     l.inputBuses.add (juce::AudioChannelSet::mono());
+    l.inputBuses.add (juce::AudioChannelSet::disabled()); // sidechain
     l.outputBuses.add (juce::AudioChannelSet::mono());
     CHECK (proc.checkBusesLayoutSupported (l));
     l.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
     CHECK_FALSE (proc.checkBusesLayoutSupported (l));
     l.inputBuses.getReference (0) = juce::AudioChannelSet::stereo();
     CHECK (proc.checkBusesLayoutSupported (l));
+    // Sidechain: mono or stereo, nothing wider.
+    l.inputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+    CHECK (proc.checkBusesLayoutSupported (l));
+    l.inputBuses.getReference (1) = juce::AudioChannelSet::mono();
+    CHECK (proc.checkBusesLayoutSupported (l));
+    l.inputBuses.getReference (1) = juce::AudioChannelSet::create5point1();
+    CHECK_FALSE (proc.checkBusesLayoutSupported (l));
 }
 
 TEST_CASE ("State survives a save / restore cycle", "[plugin]")
@@ -304,4 +315,210 @@ TEST_CASE ("Loudness, adaptive and analysis data reach the GUI side", "[plugin]"
         INFO ("candidate " << c.frequency << " Hz, confidence " << c.confidence);
         CHECK (c.confidence < 0.6);
     }
+}
+
+TEST_CASE ("Version 2 states load with the defaults of the version 3 settings", "[plugin]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor a, b;
+    setParam (a.getValueTreeState(), "a2_freq", 5000.0f);
+    juce::MemoryBlock data;
+    a.getStateInformation (data);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (data.getData(), (int) data.getSize());
+    REQUIRE (xml != nullptr);
+    auto tree = juce::ValueTree::fromXml (*xml);
+    tree.setProperty ("stateVersion", 2, nullptr);
+    for (int i = tree.getNumChildren(); --i >= 0;)
+    {
+        const auto id = tree.getChild (i).getProperty ("id").toString();
+        if (id.endsWith ("_stereo") || id.endsWith ("_source") || tree.getChild (i).hasType ("MATCH"))
+            tree.removeChild (i, nullptr);
+    }
+    juce::MemoryBlock v2;
+    juce::AudioProcessor::copyXmlToBinary (*tree.createXml(), v2);
+    auto& sb = b.getValueTreeState();
+    setParam (sb, "a1_stereo", 2.0f);
+    setParam (sb, "a1_source", 1.0f);
+    b.setStateInformation (v2.getData(), (int) v2.getSize());
+    CHECK (getParam (sb, "a2_freq") == Approx (5000.0f).margin (0.5f));
+    CHECK (getParam (sb, "a1_stereo") == 0.0f);
+    CHECK (getParam (sb, "a1_source") == 0.0f);
+}
+
+TEST_CASE ("A/B/C morph blends the stored slots without changing them; store keeps a blend", "[plugin][abc]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    auto& s = proc.getValueTreeState();
+    setParam (s, "g31_10", 0.0f);
+    setParam (s, "mode", 0.0f); // Classic
+    proc.selectSlot (1);
+    setParam (s, "g31_10", 12.0f);
+    setParam (s, "mode", 2.0f); // Musical
+    proc.selectSlot (0);
+
+    proc.beginMorph();
+    proc.morphTo (0.5);
+    CHECK (getParam (s, "g31_10") == Approx (6.0f).margin (0.01f));
+    proc.morphTo (0.4);
+    CHECK (getParam (s, "mode") == 0.0f); // discrete: switches at the midpoint
+    proc.morphTo (0.6);
+    CHECK (getParam (s, "mode") == 2.0f);
+    proc.endMorph();
+    CHECK (proc.isLiveBlend());
+
+    // The blend is not written over the active slot.
+    proc.selectSlot (1);
+    CHECK (getParam (s, "g31_10") == Approx (12.0f).margin (1.0e-3));
+    proc.selectSlot (0);
+    CHECK (getParam (s, "g31_10") == Approx (0.0f).margin (1.0e-3));
+
+    // Landing on a slot makes it active; storing a blend puts it in a slot.
+    proc.morphTo (1.0);
+    proc.endMorph();
+    CHECK (proc.getActiveSlot() == 1);
+    CHECK_FALSE (proc.isLiveBlend());
+    proc.morphTo (0.25);
+    proc.endMorph();
+    CHECK (proc.isLiveBlend());
+    proc.storeToSlot (2);
+    CHECK (proc.getActiveSlot() == 2);
+    CHECK_FALSE (proc.isLiveBlend());
+    proc.selectSlot (0);
+    proc.selectSlot (2);
+    CHECK (getParam (s, "g31_10") == Approx (3.0f).margin (0.01f));
+
+    // An edit after a morph makes the live curve the active slot's curve again.
+    proc.morphTo (1.5);
+    proc.endMorph();
+    CHECK (proc.isLiveBlend());
+    setParam (s, "g31_11", 2.0f);
+    CHECK_FALSE (proc.isLiveBlend());
+}
+
+namespace
+{
+void processStereo (ZygoteEqProcessor& proc, juce::AudioBuffer<float>& buffer, int blocks,
+                    const std::function<void (juce::AudioBuffer<float>&, int)>& fill)
+{
+    juce::MidiBuffer midi;
+    for (int b = 0; b < blocks; ++b)
+    {
+        fill (buffer, b);
+        proc.processBlock (buffer, midi);
+        if (b % 8 == 0)
+            proc.runServiceOnce();
+    }
+    proc.runServiceOnce();
+}
+} // namespace
+
+TEST_CASE ("Match EQ: captures, apply to the sliders through ZPBA, state round trip", "[plugin][match]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    auto& s = proc.getValueTreeState();
+    proc.setPlayConfigDetails (2, 2, 48000.0, 512);
+    proc.prepareToPlay (48000.0, 512);
+    setParam (s, "mode", 0.0f); // Classic: apply switches to Precision
+    juce::AudioBuffer<float> buffer (2, 512);
+    juce::Random rng (11);
+    zygote::eq::dsp::Biquad shelf;
+    shelf.setCoefficients (zygote::eq::dsp::design::lowShelfBilinear (150.0, 0.7071, 6.0, 48000.0));
+    // Reference: white noise with +6 dB below about 150 Hz; source: plain white noise.
+    proc.setMatchCapture (true, false, false);
+    processStereo (proc, buffer, 1000, [&] (juce::AudioBuffer<float>& buf, int) {
+        for (int i = 0; i < 512; ++i)
+        {
+            const float v = (float) shelf.process (0.2 * (rng.nextFloat() - 0.5f));
+            buf.setSample (0, i, v);
+            buf.setSample (1, i, v);
+        }
+    });
+    proc.setMatchCapture (false, false, true);
+    processStereo (proc, buffer, 1000, [&] (juce::AudioBuffer<float>& buf, int) {
+        for (int i = 0; i < 512; ++i)
+        {
+            const float v = 0.2f * (rng.nextFloat() - 0.5f);
+            buf.setSample (0, i, v);
+            buf.setSample (1, i, v);
+        }
+    });
+    proc.setMatchCapture (false, false, false);
+    const auto spectra = proc.getMatchSpectra();
+    INFO ("captured " << spectra.referenceSeconds << " s reference, " << spectra.sourceSeconds << " s source");
+    REQUIRE (spectra.referenceSeconds > 9.5);
+    REQUIRE (spectra.sourceSeconds > 9.5);
+    REQUIRE (proc.applyMatch ({}));
+    CHECK (getParam (s, "mode") == 1.0f); // Precision
+    // Low sliders (31.5, 40, 50 Hz) against high ones (2 - 5 kHz), compared with the shelf itself.
+    auto mean = [&] (std::initializer_list<int> bands) {
+        double sum = 0.0;
+        for (int b : bands)
+            sum += getParam (s, "g31_" + juce::String (b).paddedLeft ('0', 2));
+        return sum / (double) bands.size();
+    };
+    auto shelfDb = [&] (std::initializer_list<double> freqs) {
+        double sum = 0.0;
+        for (double f : freqs)
+            sum += 20.0 * std::log10 (std::abs (shelf.coefficients().response (2.0 * juce::MathConstants<double>::pi * f / 48000.0)));
+        return sum / (double) freqs.size();
+    };
+    const double measured = mean ({ 3, 4, 5 }) - mean ({ 21, 22, 23, 24, 25 });
+    const double expected = shelfDb ({ 31.5, 40.0, 50.0 }) - shelfDb ({ 2000.0, 2500.0, 3150.0, 4000.0, 5000.0 });
+    INFO ("low minus high sliders " << measured << " dB, shelf " << expected << " dB");
+    CHECK (measured == Approx (expected).margin (0.75));
+
+    juce::MemoryBlock data;
+    proc.getStateInformation (data);
+    ZygoteEqProcessor other;
+    other.setStateInformation (data.getData(), (int) data.getSize());
+    const auto restored = other.getMatchSpectra();
+    CHECK (restored.referenceSeconds == Approx (spectra.referenceSeconds));
+    CHECK (restored.sourceSeconds == Approx (spectra.sourceSeconds));
+    for (size_t b = 0; b < restored.reference.size(); ++b)
+        CHECK (restored.reference[b] == Approx (spectra.reference[b]).epsilon (1.0e-6).margin (1.0e-30));
+}
+
+TEST_CASE ("Sidechain bus drives an adaptive band set to sidechain detection", "[plugin][sidechain]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    juce::AudioProcessor::BusesLayout l;
+    l.inputBuses.add (juce::AudioChannelSet::stereo());
+    l.inputBuses.add (juce::AudioChannelSet::stereo());
+    l.outputBuses.add (juce::AudioChannelSet::stereo());
+    REQUIRE (proc.setBusesLayout (l));
+    proc.prepareToPlay (48000.0, 480);
+    auto& s = proc.getValueTreeState();
+    setParam (s, "a1_on", 1.0f);
+    setParam (s, "a1_freq", 2000.0f);
+    setParam (s, "a1_detect", 1.0f); // absolute
+    setParam (s, "a1_thresh", -40.0f);
+    setParam (s, "a1_range", 9.0f);
+    setParam (s, "a1_source", 1.0f); // sidechain
+    juce::AudioBuffer<float> buffer (4, 480);
+    juce::Random rng (3);
+    long n = 0;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        processStereo (proc, buffer, 200, [&] (juce::AudioBuffer<float>& buf, int) {
+            for (int i = 0; i < 480; ++i, ++n)
+            {
+                const float main = 0.1f * (rng.nextFloat() - 0.5f);
+                const float side = pass == 1 ? (float) (0.3 * std::sin (2.0 * juce::MathConstants<double>::pi * 2000.0 * (double) n / 48000.0)) : 0.0f;
+                buf.setSample (0, i, main);
+                buf.setSample (1, i, main);
+                buf.setSample (2, i, side);
+                buf.setSample (3, i, side);
+            }
+        });
+        const float gain = proc.getMeters().adaptiveGainDb[0].load();
+        INFO ("pass " << pass << ": adaptive gain " << gain << " dB");
+        if (pass == 0)
+            CHECK (gain == 0.0f);
+        else
+            CHECK (gain == Approx (-9.0f).margin (0.1f));
+    }
+    CHECK (proc.getMeters().sidechainPresent.load());
 }
