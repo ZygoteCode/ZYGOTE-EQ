@@ -257,6 +257,19 @@ void ResponseDisplay::paint (juce::Graphics& g)
         g.drawVerticalLine ((int) x, r.getY() + 10.0f, r.getBottom());
     }
 
+    // Stability: where the realised curve rises above the target between bands.
+    for (const auto& pk : overlays.stabilityPeaks)
+    {
+        const float x = xFor (pk.frequencyHz);
+        const float y = juce::jlimit (r.getY() + 16.0f, r.getBottom() - 4.0f, yFor (pk.levelDb)) - 8.0f;
+        juce::Path warn;
+        warn.addTriangle (x - 5.0f, y - 8.0f, x + 5.0f, y - 8.0f, x, y);
+        g.setColour (colours::meterMid);
+        g.fillPath (warn);
+        g.setFont (font (10.5f, true));
+        g.drawText ("+" + juce::String (pk.excessDb, 1), juce::Rectangle<float> (x - 24.0f, y - 22.0f, 48.0f, 12.0f), juce::Justification::centred);
+    }
+
     // Band markers at the slider values.
     for (size_t b = 0; b < curves.centres.size() && b < curves.sliderDb.size(); ++b)
     {
@@ -269,6 +282,18 @@ void ResponseDisplay::paint (juce::Graphics& g)
         g.fillEllipse (juce::Rectangle<float> (d, d).withCentre ({ x, y }));
         g.setColour (colours::background);
         g.drawEllipse (juce::Rectangle<float> (d, d).withCentre ({ x, y }), 1.0f);
+    }
+    if (overlays.listenLabel.isNotEmpty())
+    {
+        g.setColour (colours::accent);
+        g.setFont (font (11.5f, true));
+        g.drawText (overlays.listenLabel, r.withHeight (16.0f).translated (0.0f, 4.0f), juce::Justification::centredTop);
+    }
+    if (drawMode)
+    {
+        g.setColour (colours::selection.withAlpha (0.8f));
+        g.setFont (font (11.0f, true));
+        g.drawText ("DRAW", r.withHeight (16.0f).translated (8.0f, 4.0f), juce::Justification::topLeft);
     }
     g.restoreState();
 
@@ -319,12 +344,61 @@ void ResponseDisplay::mouseExit (const juce::MouseEvent&)
     repaint();
 }
 
+void ResponseDisplay::setDrawMode (bool on)
+{
+    drawMode = on;
+    setMouseCursor (on ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+    repaint();
+}
+
+void ResponseDisplay::drawStroke (juce::Point<float> from, juce::Point<float> to)
+{
+    // Every band whose centre lies on the segment takes the gain of the segment at that centre; a
+    // click (no movement) sets the nearest band.
+    const float x0 = juce::jmin (from.x, to.x), x1 = juce::jmax (from.x, to.x);
+    auto setBand = [this] (int b, float y) {
+        const float value = std::round (juce::jlimit (-18.0f, 18.0f, dbFor (y)) * 10.0f) / 10.0f;
+        if (std::find (drawnBands.begin(), drawnBands.end(), b) == drawnBands.end())
+        {
+            drawnBands.push_back (b);
+            if (onBandGestureBegin)
+                onBandGestureBegin (b);
+        }
+        if (onBandValue)
+            onBandValue (b, value);
+    };
+    bool any = false;
+    for (size_t b = 0; b < curves.centres.size(); ++b)
+    {
+        const float x = xFor (curves.centres[b]);
+        if (x < x0 || x > x1)
+            continue;
+        const float t = x1 > x0 ? (x - from.x) / (to.x - from.x) : 1.0f;
+        setBand ((int) b, from.y + t * (to.y - from.y));
+        any = true;
+    }
+    if (! any && from == to)
+    {
+        const int b = bandNear (to);
+        if (b >= 0)
+            setBand (b, to.y);
+    }
+}
+
 void ResponseDisplay::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isAltDown() && onAudition)
     {
         auditionDrag = true;
         onAudition (true, hzFor (e.position.x));
+        return;
+    }
+    if (drawMode || e.mods.isCommandDown())
+    {
+        drawing = true;
+        drawnBands.clear();
+        lastDraw = e.position;
+        drawStroke (e.position, e.position);
         return;
     }
     dragBand = bandNear (e.position);
@@ -346,6 +420,12 @@ void ResponseDisplay::mouseDrag (const juce::MouseEvent& e)
             onAudition (true, hzFor (e.position.x));
         return;
     }
+    if (drawing)
+    {
+        drawStroke (lastDraw, e.position);
+        lastDraw = e.position;
+        return;
+    }
     if (dragBand < 0)
         return;
     const float dbPerPixel = 2.0f * options.rangeDb / plot().getHeight() * (e.mods.isShiftDown() ? 0.2f : 1.0f);
@@ -361,6 +441,15 @@ void ResponseDisplay::mouseUp (const juce::MouseEvent&)
         auditionDrag = false;
         if (onAudition)
             onAudition (false, 1000.0f);
+        return;
+    }
+    if (drawing)
+    {
+        drawing = false;
+        if (onBandGestureEnd)
+            for (int b : drawnBands)
+                onBandGestureEnd (b);
+        drawnBands.clear();
         return;
     }
     if (dragBand >= 0 && onBandGestureEnd)

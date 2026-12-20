@@ -79,6 +79,8 @@ public:
         double lowHz = 30.0, highHz = 18000.0; // matched range (level alignment and fade)
     };
 
+    /** Power smoothing over a window of octaves (rectangular on the log axis); bands without data stay 0. */
+    static Spectrum smoothPower (const Spectrum& p, double octaves) noexcept;
     /** Match curve per band, dB. Bands where either spectrum has no energy read 0 dB. */
     static Spectrum matchCurve (const Spectrum& reference, const Spectrum& source, const Settings& s) noexcept;
     /** A per-band curve at frequency f (linear interpolation on the log axis, flat outside). */

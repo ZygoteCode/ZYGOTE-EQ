@@ -4,12 +4,15 @@
 
 #include "DSP/Analysis/SpectrumAnalyzer.h"
 #include "DSP/ZPBA/EqDesign.h"
+#include "DSP/ZPBA/Stability.h"
 #include "Parameters/ParameterLayout.h"
 #include "UI/AdaptivePanel.h"
 #include "UI/AnalysisPanel.h"
 #include "UI/BandSliders.h"
 #include "UI/Controls.h"
+#include "UI/MatchPanel.h"
 #include "UI/Meters.h"
+#include "UI/MorphStrip.h"
 #include "UI/PresetBar.h"
 #include "UI/ResponseDisplay.h"
 #include "UI/ZygoteLookAndFeel.h"
@@ -37,8 +40,10 @@ public:
     /** Pulls meters, analyser data and parameter changes from the processor (also used by the
         off-screen snapshot tool). */
     void refreshFromProcessor();
-    /** Shows one page of the bottom area: 0 graphic faders, 1 adaptive bands, 2 analysis. */
+    /** Shows one page of the bottom area: 0 graphic faders, 1 adaptive bands, 2 analysis, 3 match. */
     void showPage (int page);
+    /** Draw mode of the response display (the DRAW switch). */
+    void setDrawMode (bool on);
 
 private:
     void timerCallback() override { refreshFromProcessor(); }
@@ -51,6 +56,11 @@ private:
     void setBandValue (int band, float db);
     void setParameter (const juce::String& id, float value);
     void useResonance (const ui::AnalysisPanel::Resonance& r);
+    /** Listening sources are exclusive: starting one stops the others. */
+    void listenBandPass (bool on, double frequencyHz, double q);
+    void listenAdaptive (int band, bool delta, bool on);
+    void refreshMatch();
+    void updateLevelChange();
     void applyProblem (const ui::AnalysisPanel::Problem& p);
 
     ZygoteEqProcessor& processor;
@@ -68,13 +78,18 @@ private:
     ui::SegmentedChoice phaseSelector, gainCompSelector;
     ui::ChoiceBox qualityBox, gainCompWeightBox;
     juce::TextButton slotButtons[3] { juce::TextButton ("A"), juce::TextButton ("B"), juce::TextButton ("C") };
+    ui::MorphStrip morphStrip;
+    juce::TextButton drawButton { "DRAW" };
     juce::TextButton copyButton { "COPY" }, matchButton { "MATCH" };
-    juce::TextButton pageButtons[3] { juce::TextButton ("GRAPHIC"), juce::TextButton ("ADAPTIVE"), juce::TextButton ("ANALYSIS") };
+    juce::TextButton pageButtons[4] { juce::TextButton ("GRAPHIC"), juce::TextButton ("ADAPTIVE"), juce::TextButton ("ANALYSIS"),
+                                      juce::TextButton ("MATCH") };
 
     ui::ResponseDisplay display;
     ui::BandSliders bands;
     ui::AdaptivePanel adaptivePanel;
     ui::AnalysisPanel analysisPanel;
+    ui::MatchPanel matchPanel;
+    std::unique_ptr<juce::FileChooser> fileChooser;
     ui::LevelMeter inputMeter { "IN" }, outputMeter { "OUT" };
     juce::TextButton loudnessReset { "RESET" };
     ui::Knob inputGain, outputGain, scale, width, hpFreq, lpFreq;
@@ -88,6 +103,11 @@ private:
     double averagingSeconds = 0.25, peakFallDbPerSecond = 12.0, analyzerRate = 0.0;
 
     dsp::GraphicSolver solver;
+    dsp::EqDesign lastDesign;
+    dsp::StabilityReport stability;
+    double levelChange = 0.0, inPeakHoldDb = -120.0, outPeakHoldDb = -120.0, inHoldTime = 0.0, outHoldTime = 0.0;
+    bool levelFromProgramme = false;
+    int levelTick = 0;
     dsp::EqParameters lastParams;
     bool haveParams = false;
     dsp::LayoutId shownLayout = dsp::LayoutId::Third31;

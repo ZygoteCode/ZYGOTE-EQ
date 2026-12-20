@@ -45,6 +45,12 @@ public:
         std::vector<std::pair<float, float>> problemRegions; // low, high (Hz)
         bool auditioning = false;
         float auditionHz = 1000.0f, auditionQ = 4.0f;
+        juce::String listenLabel; // adaptive band listening, shown at the top
+        struct StabilityPeak
+        {
+            float frequencyHz = 1000.0f, levelDb = 0.0f, excessDb = 0.0f;
+        };
+        std::vector<StabilityPeak> stabilityPeaks; // realised curve above the target between bands
     };
 
     struct Options
@@ -78,6 +84,11 @@ public:
     /** Alt + drag: audition the input around the frequency under the mouse (on = false stops). */
     std::function<void (bool on, float frequencyHz)> onAudition;
 
+    /** Draw mode (or Ctrl + drag): dragging across the display sets every band the path crosses to
+        the gain under the path (one gesture per band, so the whole stroke is one undo step). */
+    void setDrawMode (bool on);
+    [[nodiscard]] bool isDrawMode() const noexcept { return drawMode; }
+
 private:
     juce::Rectangle<float> plot() const;
     float xFor (float hz) const;
@@ -87,12 +98,15 @@ private:
     float ySpectrum (float dbfs) const;
     int bandNear (juce::Point<float> p) const;
     juce::Path curvePath (const std::vector<float>& db) const;
+    void drawStroke (juce::Point<float> from, juce::Point<float> to);
     void drawSpectrum (juce::Graphics&, const dsp::SpectrumAnalyzer& a, bool filled, juce::Colour c) const;
 
     Curves curves;
     Options options;
     Overlays overlays;
-    bool auditionDrag = false;
+    bool auditionDrag = false, drawMode = false, drawing = false;
+    juce::Point<float> lastDraw;
+    std::vector<int> drawnBands;
     const dsp::SpectrumAnalyzer* pre = nullptr;
     const dsp::SpectrumAnalyzer* post = nullptr;
     int dragBand = -1, hoverBand = -1;

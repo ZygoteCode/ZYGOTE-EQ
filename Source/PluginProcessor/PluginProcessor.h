@@ -129,6 +129,9 @@ public:
     /** Sets the sliders of the active layout to the match curve (Precision mode unless Perceptual is
         selected) as one undoable step. False without both spectra. */
     bool applyMatch (const dsp::SpectrumMatcher::Settings& s);
+    /** Match settings of the editor (kept with the session). */
+    [[nodiscard]] dsp::SpectrumMatcher::Settings getMatchSettings();
+    void setMatchSettings (const dsp::SpectrumMatcher::Settings& s);
 
     // ---- stability (message thread) ----------------------------------------------------------
     /** Long-term programme levels of the problem finder (31 third-octave bands, dB); false before
@@ -231,6 +234,7 @@ private:
     std::mutex matchMutex;
     dsp::SpectrumMatcher::Accumulator matchRef, matchSrc;
     juce::String matchRefName;
+    dsp::SpectrumMatcher::Settings matchSettings;
     std::unique_ptr<MatchLoader> matchLoader;
     std::atomic<float> matchProgress { -1.0f };
 

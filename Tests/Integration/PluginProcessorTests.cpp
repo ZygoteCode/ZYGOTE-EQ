@@ -1,5 +1,6 @@
 #include "DSP/Filters/BiquadDesign.h"
 #include "DSP/ZPBA/EqDesign.h"
+#include "PluginEditor/PluginEditor.h"
 #include "PluginProcessor/PluginProcessor.h"
 
 #include <catch2/catch_approx.hpp>
@@ -521,4 +522,77 @@ TEST_CASE ("Sidechain bus drives an adaptive band set to sidechain detection", "
             CHECK (gain == Approx (-9.0f).margin (0.1f));
     }
     CHECK (proc.getMeters().sidechainPresent.load());
+}
+
+namespace
+{
+/** A synthetic mouse event on a component (position in its own coordinates). */
+juce::MouseEvent mouseAt (juce::Component& c, juce::Point<float> p, juce::ModifierKeys mods, juce::Point<float> down, bool dragged)
+{
+    const auto now = juce::Time::getCurrentTime();
+    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, mods, juce::MouseInputSource::defaultPressure,
+                             juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                             juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, &c, &c, now, down, now, 1,
+                             dragged);
+}
+} // namespace
+
+TEST_CASE ("Editor: a drawn stroke sets the faders it crosses; the morph strip blends the slots", "[plugin][gui]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    auto& s = proc.getValueTreeState();
+    std::unique_ptr<juce::AudioProcessorEditor> base (proc.createEditorAndMakeActive());
+    auto* editor = dynamic_cast<ZygoteEqEditor*> (base.get());
+    REQUIRE (editor != nullptr);
+    editor->setSize (1280, 860);
+    editor->refreshFromProcessor();
+
+    SECTION ("draw: a horizontal stroke in the upper half sets every crossed fader to the same boost, as one undo step")
+    {
+        auto* display = editor->findChildWithID ("display");
+        REQUIRE (display != nullptr);
+        editor->setDrawMode (true);
+        const float y = (float) display->getHeight() * 0.3f;
+        const juce::Point<float> start (2.0f, y), end ((float) display->getWidth() - 2.0f, y);
+        const auto mods = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
+        proc.getUndoManager().beginNewTransaction();
+        display->mouseDown (mouseAt (*display, start, mods, start, false));
+        for (int i = 1; i <= 20; ++i)
+        {
+            const auto p = start + (end - start) * ((float) i / 20.0f);
+            display->mouseDrag (mouseAt (*display, p, mods, start, true));
+        }
+        display->mouseUp (mouseAt (*display, end, {}, start, true));
+        (void) s.copyState(); // flushes the parameter values into the state tree (a timer does it in a host)
+        const float first = getParam (s, "g31_01");
+        INFO ("drawn value " << first << " dB");
+        CHECK (first > 3.0f);
+        for (int b = 1; b <= 31; ++b)
+            CHECK (getParam (s, "g31_" + juce::String (b).paddedLeft ('0', 2)) == Approx (first).margin (0.051f));
+        REQUIRE (proc.getUndoManager().undo());
+        for (int b = 1; b <= 31; ++b)
+            CHECK (getParam (s, "g31_" + juce::String (b).paddedLeft ('0', 2)) == 0.0f);
+    }
+    SECTION ("morph strip: dragging to the middle between A and B blends their curves")
+    {
+        setParam (s, "g31_10", 0.0f);
+        proc.selectSlot (1);
+        setParam (s, "g31_10", 10.0f);
+        proc.selectSlot (0);
+        editor->resized();
+        auto* strip = editor->findChildWithID ("morph");
+        REQUIRE (strip != nullptr);
+        const float a = 17.0f, b = 17.0f + ((float) strip->getWidth() - 34.0f) * 0.5f;
+        const juce::Point<float> start (a, 3.0f), middle ((a + b) * 0.5f, 3.0f);
+        const auto mods = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
+        strip->mouseDown (mouseAt (*strip, start, mods, start, false));
+        strip->mouseDrag (mouseAt (*strip, middle, mods, start, true));
+        strip->mouseUp (mouseAt (*strip, middle, {}, start, true));
+        INFO ("blend " << getParam (s, "g31_10") << " dB at position " << proc.getMorphPosition());
+        CHECK (proc.getMorphPosition() == Approx (0.5).margin (0.03));
+        CHECK (getParam (s, "g31_10") == Approx (5.0f).margin (0.3f));
+        CHECK (proc.isLiveBlend());
+    }
+    base.reset();
 }

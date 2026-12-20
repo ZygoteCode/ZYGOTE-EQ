@@ -131,30 +131,26 @@ void SpectrumMatcher::Accumulator::setPowers (const Spectrum& p, double secondsA
     analysedSeconds = secondsAnalysed;
 }
 
-namespace
+SpectrumMatcher::Spectrum SpectrumMatcher::smoothPower (const Spectrum& p, double octaves) noexcept
 {
-    /** Power smoothing over +-half octaves (rectangular on the log axis), bands without data skipped. */
-    SpectrumMatcher::Spectrum smoothPower (const SpectrumMatcher::Spectrum& p, double octaves) noexcept
+    SpectrumMatcher::Spectrum out {};
+    const int half = std::max (0, (int) std::lround (0.5 * octaves * SpectrumMatcher::kBandsPerOctave));
+    for (int b = 0; b < SpectrumMatcher::kBands; ++b)
     {
-        SpectrumMatcher::Spectrum out {};
-        const int half = std::max (0, (int) std::lround (0.5 * octaves * SpectrumMatcher::kBandsPerOctave));
-        for (int b = 0; b < SpectrumMatcher::kBands; ++b)
-        {
-            if (! (p[(std::size_t) b] > 0.0))
-                continue;
-            double s = 0.0;
-            int count = 0;
-            for (int k = std::max (0, b - half); k <= std::min (SpectrumMatcher::kBands - 1, b + half); ++k)
-                if (p[(std::size_t) k] > 0.0)
-                {
-                    s += p[(std::size_t) k];
-                    ++count;
-                }
-            out[(std::size_t) b] = s / count;
-        }
-        return out;
+        if (! (p[(std::size_t) b] > 0.0))
+            continue;
+        double s = 0.0;
+        int count = 0;
+        for (int k = std::max (0, b - half); k <= std::min (SpectrumMatcher::kBands - 1, b + half); ++k)
+            if (p[(std::size_t) k] > 0.0)
+            {
+                s += p[(std::size_t) k];
+                ++count;
+            }
+        out[(std::size_t) b] = s / count;
     }
-} // namespace
+    return out;
+}
 
 SpectrumMatcher::Spectrum SpectrumMatcher::matchCurve (const Spectrum& reference, const Spectrum& source, const Settings& s) noexcept
 {

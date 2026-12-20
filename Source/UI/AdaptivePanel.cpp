@@ -33,22 +33,53 @@ AdaptivePanel::AdaptivePanel (juce::AudioProcessorValueTreeState& state)
         band.detect = std::make_unique<ChoiceBox> (state, id (a::detect), "",
                                                    "Relative: compares the band with its neighbourhood (independent of the input gain). "
                                                    "Absolute: compares the band level with the threshold in dBFS.");
+        band.stereo = std::make_unique<ChoiceBox> (state, id (a::stereo), "",
+                                                   "Channels the band detects from and acts on: both (linked), the mid or side signal, or "
+                                                   "one channel only.");
+        band.source = std::make_unique<ChoiceBox> (state, id (a::source), "",
+                                                   "Detector source: the band's own input, or the sidechain input (routed by the stereo "
+                                                   "setting; with no sidechain connected the band does not act).");
+        band.delta.setButtonText (juce::String (juce::CharPointer_UTF8 ("\xce\x94")));
+        band.listen.setTooltip ("Listen to what this band's detector hears (its band of the input or sidechain).");
+        band.delta.setTooltip ("Listen to what this band changes (output minus input of the band): only the cut or boost.");
+        for (auto* button : { &band.listen, &band.delta })
+        {
+            button->setClickingTogglesState (true);
+            const bool isDelta = button == &band.delta;
+            button->onClick = [this, b, button, isDelta] {
+                if (onListen)
+                    onListen (b, isDelta, button->getToggleState());
+            };
+        }
         for (juce::Component* c : std::initializer_list<juce::Component*> { band.on.get(), band.freq.get(), band.q.get(), band.thresh.get(),
                                                                              band.range.get(), band.attack.get(), band.release.get(),
-                                                                             band.sens.get(), band.dir.get(), band.detect.get() })
+                                                                             band.sens.get(), band.dir.get(), band.detect.get(),
+                                                                             band.stereo.get(), band.source.get(), &band.listen, &band.delta })
             addAndMakeVisible (c);
     }
 }
 
 void AdaptivePanel::setLive (const std::array<float, dsp::kNumAdaptiveBands>& gainDb, const std::array<float, dsp::kNumAdaptiveBands>& levelDb,
-                             const std::array<bool, dsp::kNumAdaptiveBands>& on, const std::array<bool, dsp::kNumAdaptiveBands>& relative)
+                             const std::array<bool, dsp::kNumAdaptiveBands>& on, const std::array<bool, dsp::kNumAdaptiveBands>& relative,
+                             const std::array<bool, dsp::kNumAdaptiveBands>& usesSidechain, bool sidechainPresent)
 {
     gain = gainDb;
     level = levelDb;
     enabled = on;
     relativeMode = relative;
+    sidechainUse = usesSidechain;
+    sidechainConnected = sidechainPresent;
     for (const auto& b : bands)
         repaint (b.meter);
+}
+
+void AdaptivePanel::setListening (int band, bool delta)
+{
+    for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
+    {
+        bands[(size_t) b].listen.setToggleState (b == band && ! delta, juce::dontSendNotification);
+        bands[(size_t) b].delta.setToggleState (b == band && delta, juce::dontSendNotification);
+    }
 }
 
 void AdaptivePanel::paint (juce::Graphics& g)
@@ -68,10 +99,13 @@ void AdaptivePanel::paint (juce::Graphics& g)
         g.fillRect (juce::Rectangle<float> (juce::jmin (mid, x), m.getY() + 2.0f, std::abs (x - mid), m.getHeight() - 4.0f));
         g.setColour (c::panelEdge);
         g.drawVerticalLine ((int) mid, m.getY(), m.getBottom());
-        g.setColour (c::textSecondary);
         g.setFont (font (11.0f));
-        const juce::String text = juce::String (gain[(size_t) b], 1) + " dB   |   detector "
-                                  + juce::String (level[(size_t) b], 1) + (relativeMode[(size_t) b] ? " dB rel." : " dBFS");
+        const bool missing = sidechainUse[(size_t) b] && ! sidechainConnected;
+        g.setColour (missing ? c::meterMid : c::textSecondary);
+        const juce::String text = missing ? juce::String ("no sidechain connected: the band does not act")
+                                          : juce::String (gain[(size_t) b], 1) + " dB   |   detector " + juce::String (level[(size_t) b], 1)
+                                                + (relativeMode[(size_t) b] ? " dB rel." : " dBFS")
+                                                + (sidechainUse[(size_t) b] ? "  (SC)" : "");
         g.drawText (text, m.translated (0.0f, m.getHeight() + 1.0f).withHeight (14.0f), juce::Justification::centred);
     }
 }
@@ -87,10 +121,16 @@ void AdaptivePanel::resized()
         band.area = r.removeFromLeft (w);
         r.removeFromLeft (gap);
         auto a = band.area.reduced (6, 4);
-        band.on->setBounds (a.removeFromTop (22));
+        auto header = a.removeFromTop (22);
+        band.delta.setBounds (header.removeFromRight (28).reduced (1, 1));
+        band.listen.setBounds (header.removeFromRight (56).reduced (1, 1));
+        band.on->setBounds (header);
         band.meter = a.removeFromTop (10).reduced (2, 0);
         a.removeFromTop (16); // read-out under the bar
-        auto boxes = a.removeFromBottom (24);
+        auto routing = a.removeFromBottom (22);
+        band.stereo->setBounds (routing.removeFromLeft (routing.getWidth() / 2).reduced (2, 1));
+        band.source->setBounds (routing.reduced (2, 1));
+        auto boxes = a.removeFromBottom (22);
         band.dir->setBounds (boxes.removeFromLeft (boxes.getWidth() / 2).reduced (2, 1));
         band.detect->setBounds (boxes.reduced (2, 1));
         a.removeFromBottom (2);

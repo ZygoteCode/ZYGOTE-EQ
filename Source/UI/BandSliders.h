@@ -11,16 +11,23 @@
 namespace zygote::eq::ui
 {
 /** Vertical fader of one graphic band. Ctrl/Cmd-click toggles its selection; right-click opens
-    the band menu; everything else (drag, Shift for fine velocity mode, double-click to 0 dB,
-    arrow keys, accessibility) is the standard JUCE slider behaviour. */
+    the band menu; Alt-click (held) listens to the band alone; everything else (drag, Shift for
+    fine velocity mode, double-click to 0 dB, arrow keys, accessibility) is the standard JUCE
+    slider behaviour. */
 class BandFader final : public juce::Slider
 {
 public:
     BandFader();
     void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp (const juce::MouseEvent& e) override;
 
     std::function<void()> onToggleSelection;
     std::function<void()> onContextMenu;
+    std::function<void (bool on)> onListen;
+
+private:
+    bool listening = false;
 };
 
 /** The graphic band section: one fader per band of the active layout, bound to that layout's own
@@ -42,6 +49,8 @@ public:
     void resized() override;
 
     std::function<void()> onSelectionChanged;
+    /** Alt-click on a fader: listen to that band alone while the button is held. */
+    std::function<void (int band, bool on)> onListenBand;
 
 private:
     void sliderValueChanged (juce::Slider*) override;

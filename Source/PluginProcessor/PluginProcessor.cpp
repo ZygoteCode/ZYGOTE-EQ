@@ -486,6 +486,18 @@ ZygoteEqProcessor::MatchSpectra ZygoteEqProcessor::getMatchSpectra()
     return m;
 }
 
+dsp::SpectrumMatcher::Settings ZygoteEqProcessor::getMatchSettings()
+{
+    std::lock_guard<std::mutex> lock (matchMutex);
+    return matchSettings;
+}
+
+void ZygoteEqProcessor::setMatchSettings (const dsp::SpectrumMatcher::Settings& s)
+{
+    std::lock_guard<std::mutex> lock (matchMutex);
+    matchSettings = s;
+}
+
 bool ZygoteEqProcessor::applyMatch (const dsp::SpectrumMatcher::Settings& s)
 {
     JUCE_ASSERT_MESSAGE_THREAD
@@ -693,6 +705,12 @@ void ZygoteEqProcessor::getStateInformation (juce::MemoryBlock& destData)
         match.setProperty ("refSeconds", m.referenceSeconds, nullptr);
         match.setProperty ("srcSeconds", m.sourceSeconds, nullptr);
         match.setProperty ("refName", m.referenceName, nullptr);
+        const auto ms = getMatchSettings();
+        match.setProperty ("amount", ms.amount, nullptr);
+        match.setProperty ("smoothing", ms.smoothingOctaves, nullptr);
+        match.setProperty ("range", ms.rangeDb, nullptr);
+        match.setProperty ("low", ms.lowHz, nullptr);
+        match.setProperty ("high", ms.highHz, nullptr);
         if (m.referenceSeconds > 0.0)
             match.setProperty ("ref", encode (m.reference), nullptr);
         if (m.sourceSeconds > 0.0)
@@ -786,6 +804,13 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
             if (srcSeconds > 0.0 && decode (match.getProperty ("src"), s))
                 matchSrc.setPowers (s, srcSeconds);
             matchRefName = match.getProperty ("refName", juce::String()).toString();
+            dsp::SpectrumMatcher::Settings ms;
+            ms.amount = juce::jlimit (0.0, 1.0, (double) match.getProperty ("amount", ms.amount));
+            ms.smoothingOctaves = juce::jlimit (1.0 / 24.0, 3.0, (double) match.getProperty ("smoothing", ms.smoothingOctaves));
+            ms.rangeDb = juce::jlimit (1.0, 24.0, (double) match.getProperty ("range", ms.rangeDb));
+            ms.lowHz = juce::jlimit (16.0, 1000.0, (double) match.getProperty ("low", ms.lowHz));
+            ms.highHz = juce::jlimit (1000.0, 22000.0, (double) match.getProperty ("high", ms.highHz));
+            matchSettings = ms;
         }
     }
     setLatencySamples (latencyForCurrentParameters());

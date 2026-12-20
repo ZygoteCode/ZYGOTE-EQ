@@ -29,7 +29,31 @@ void BandFader::mouseDown (const juce::MouseEvent& e)
             onToggleSelection();
         return;
     }
+    if (e.mods.isAltDown() && onListen)
+    {
+        listening = true; // the value does not move while listening
+        onListen (true);
+        return;
+    }
     juce::Slider::mouseDown (e);
+}
+
+void BandFader::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! listening)
+        juce::Slider::mouseDrag (e);
+}
+
+void BandFader::mouseUp (const juce::MouseEvent& e)
+{
+    if (listening)
+    {
+        listening = false;
+        if (onListen)
+            onListen (false);
+        return;
+    }
+    juce::Slider::mouseUp (e);
 }
 
 //==================================================================================================
@@ -73,6 +97,10 @@ void BandSliders::setLayout (dsp::LayoutId l)
             updateFaderSelectionLook();
         };
         f->onContextMenu = [this, b] { showMenu (b); };
+        f->onListen = [this, b] (bool on) {
+            if (onListenBand)
+                onListenBand (b, on);
+        };
         f->addListener (this);
         addAndMakeVisible (f);
         attachments.add (new juce::AudioProcessorValueTreeState::SliderAttachment (state, params::bandId (layout, b), *f));

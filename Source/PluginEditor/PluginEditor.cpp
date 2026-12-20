@@ -30,11 +30,14 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
       reader (p.getValueTreeState()),
       presetBar (p.getPresetManager(), p.getValueTreeState()),
       bypass (p.getValueTreeState(), params::id::bypass, "BYPASS", "Click-free bypass (20 ms cross-fade), aligned with the latency."),
-      modeSelector (p.getValueTreeState(), params::id::mode, { "CLASSIC", "PRECISION", "MUSICAL" }, "Band mode",
+      modeSelector (p.getValueTreeState(), params::id::mode, { "CLASSIC", "PRECISION", "MUSICAL", "PERCEPTUAL" }, "Band mode",
                     { "Classic: constant-Q bands at the slider gains. Neighbouring bands add up, as on a traditional graphic EQ.",
                       "Precision (ZPBA): the sliders are target gains; the band filters are solved so the summed response hits "
                       "every slider at its band centre.",
-                      "Musical: proportional-Q bands, wide for small moves and narrower for large ones (Width scales them)." }),
+                      "Musical: proportional-Q bands, wide for small moves and narrower for large ones (Width scales them).",
+                      "Perceptual: the Precision bands, solved for the smallest error the ear resolves between the band centres "
+                      "(auditory filter widths, ERB). Between centres the curve follows the sliders more closely; at the centres "
+                      "it may miss a steep setting by a fraction of a dB." }),
       layoutSelector (p.getValueTreeState(), params::id::layout, { "10", "15", "31" }, "Band layout",
                       { "10 bands, one octave apart (31.5 Hz - 16 kHz).", "15 bands, two-thirds of an octave apart (25 Hz - 16 kHz).",
                         "31 bands, one-third of an octave apart (20 Hz - 20 kHz)." }),
@@ -49,8 +52,8 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
                           "Compensate the level change the curve would cause on a reference spectrum (-4.5 dB/octave).",
                           "Compensate the level change the curve causes on the long-term spectrum of the input (measured over 5 s)." }),
       qualityBox (p.getValueTreeState(), params::id::linQuality, "Quality",
-                  "Length of the linear-phase FIR: Standard 4096, High 8192, Max 16384 taps at 48 kHz. Longer = more accurate at "
-                  "low frequencies, more latency."),
+                  "Length of the linear-phase FIR: Standard 4096, High 8192, Max 16384, Ultra 32768 taps at 48 kHz (latency: half "
+                  "the length). Longer = more accurate at low frequencies, more latency."),
       gainCompWeightBox (p.getValueTreeState(), params::id::gainCompWeight, "Weighting",
                          "RMS: plain power. Loudness: K-weighted power (BS.1770), closer to perceived loudness."),
       bands (p.getValueTreeState()),
@@ -110,16 +113,27 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
         slotButtons[s].setTooltip (slotTips[s]);
         slotButtons[s].onClick = [this, s] { processor.selectSlot (s); };
     }
-    copyButton.setTooltip ("Copy one curve slot to another.");
+    copyButton.setTooltip ("Copy one curve slot to another, or store the current curve (for example a morph blend) in a slot.");
+    morphStrip.setMargin (17.0f);
+    morphStrip.onBegin = [this] { processor.beginMorph(); };
+    morphStrip.onMove = [this] (double position) { processor.morphTo (position); };
+    morphStrip.onEnd = [this] { processor.endMorph(); };
+    styleToggleButton (drawButton, "Draw the curve: drag across the display to set every slider the path crosses (Ctrl + drag "
+                                   "draws without this switch). The whole stroke is one undo step.", false);
+    drawButton.onClick = [this] { display.setDrawMode (drawButton.getToggleState()); };
+    display.setComponentID ("display");
+    morphStrip.setComponentID ("morph");
     copyButton.onClick = [this] { showCopyMenu(); };
     styleToggleButton (matchButton, "Level match: every curve is heard at the loudness of the input (programme gain compensation, "
                                     "K-weighted), so A/B/C comparisons are not decided by volume.", false);
     matchButton.onClick = [this] { processor.setLevelMatched (matchButton.getToggleState()); };
 
     // Pages of the bottom area.
-    const char* pageTips[3] = { "Graphic faders.", "Adaptive bands: act only while their condition holds.",
-                                "Resonance detector and spectral problem finder." };
-    for (int i = 0; i < 3; ++i)
+    const char* pageTips[4] = { "Graphic faders (Alt-click a fader to listen to its band).",
+                                "Adaptive bands: act only while their condition holds.",
+                                "Resonance detector and spectral problem finder.",
+                                "Match EQ: move the programme's long-term spectrum towards a reference." };
+    for (int i = 0; i < 4; ++i)
     {
         pageButtons[i].setRadioGroupId (4712);
         pageButtons[i].setClickingTogglesState (false);
@@ -140,8 +154,39 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
             prm->endChangeGesture();
     };
     display.onAudition = [this] (bool on, float hz) {
-        processor.setAudition (on, hz, 4.0);
+        listenBandPass (on, hz, 4.0);
         analysisPanel.setListening (-1, -1);
+    };
+    bands.onListenBand = [this] (int b, bool on) {
+        // The band alone: a band-pass at its centre with the bandwidth of the current mode.
+        const auto p = reader.read();
+        const auto& layout = dsp::bandLayout (p.layout);
+        if (b < 0 || b >= layout.numBands)
+            return;
+        double q = dsp::GraphicSolver::precisionQ (p.layout);
+        if (p.mode == dsp::BandMode::Classic)
+            q = dsp::GraphicSolver::nominalQ (p.layout);
+        else if (p.mode == dsp::BandMode::Musical)
+            q = dsp::GraphicSolver::musicalQ (p.layout, p.activeGains()[(size_t) b], p.width);
+        listenBandPass (on, layout.centreHz[(size_t) b], q);
+        analysisPanel.setListening (-1, -1);
+    };
+    adaptivePanel.onListen = [this] (int b, bool delta, bool on) { listenAdaptive (b, delta, on); };
+
+    matchPanel.setSettings (processor.getMatchSettings());
+    matchPanel.onCapture = [this] (bool ref, bool fromSidechain, bool src) { processor.setMatchCapture (ref, fromSidechain, src); };
+    matchPanel.onClearReference = [this] { processor.clearMatch (true, false); };
+    matchPanel.onClearSource = [this] { processor.clearMatch (false, true); };
+    matchPanel.onSettingsChanged = [this] (const dsp::SpectrumMatcher::Settings& s) { processor.setMatchSettings (s); };
+    matchPanel.onApply = [this] { processor.applyMatch (matchPanel.getSettings()); };
+    matchPanel.onLoadFile = [this] {
+        fileChooser = std::make_unique<juce::FileChooser> ("Reference audio file", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg");
+        fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this] (const juce::FileChooser& chooser) {
+                                      const auto file = chooser.getResult();
+                                      if (file.existsAsFile())
+                                          processor.loadMatchReference (file);
+                                  });
     };
     bands.onSelectionChanged = [this] {
         if (haveParams)
@@ -150,7 +195,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
 
     analysisPanel.onAnalysisToggled = [this] (bool r, bool pr) { processor.setAnalysisEnabled (r, pr); };
     analysisPanel.onReset = [this] { processor.resetAnalysis(); };
-    analysisPanel.onListen = [this] (bool on, double f, double q) { processor.setAudition (on, f, q); };
+    analysisPanel.onListen = [this] (bool on, double f, double q) { listenBandPass (on, f, q); };
     analysisPanel.onUseResonance = [this] (const ui::AnalysisPanel::Resonance& r) { useResonance (r); };
     analysisPanel.onApplyProblem = [this] (const ui::AnalysisPanel::Problem& pr) { applyProblem (pr); };
     analysisPanel.setAnalysisState (processor.isResonanceAnalysisOn(), processor.isProblemAnalysisOn());
@@ -158,8 +203,9 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     for (juce::Component* comp : std::initializer_list<juce::Component*> {
              &presetBar, &undoButton, &redoButton, &bypass, &modeSelector, &layoutSelector, &stereoBox, &preButton, &postButton,
              &bandsButton, &diffButton, &rangeButton, &analyzerButton, &phaseSelector, &qualityBox, &gainCompSelector,
-             &gainCompWeightBox, &slotButtons[0], &slotButtons[1], &slotButtons[2], &copyButton, &matchButton, &pageButtons[0],
-             &pageButtons[1], &pageButtons[2], &display, &bands, &adaptivePanel, &analysisPanel, &inputMeter, &outputMeter,
+             &gainCompWeightBox, &slotButtons[0], &slotButtons[1], &slotButtons[2], &morphStrip, &copyButton, &matchButton,
+             &drawButton, &pageButtons[0], &pageButtons[1], &pageButtons[2], &pageButtons[3], &display, &bands, &adaptivePanel,
+             &analysisPanel, &matchPanel, &inputMeter, &outputMeter,
              &loudnessReset, &inputGain, &outputGain, &scale, &width, &hpFreq, &lpFreq, &hpOn, &lpOn, &hpSlope, &lpSlope })
         addAndMakeVisible (comp);
 
@@ -187,17 +233,29 @@ ZygoteEqEditor::~ZygoteEqEditor()
 {
     stopTimer();
     processor.setAudition (false, 1000.0, 4.0);
+    processor.setAdaptiveListen (-1, false);
+    if (processor.isMorphing())
+        processor.endMorph();
     setLookAndFeel (nullptr);
 }
 
 void ZygoteEqEditor::showPage (int newPage)
 {
-    page = juce::jlimit (0, 2, newPage);
-    for (int i = 0; i < 3; ++i)
+    page = juce::jlimit (0, 3, newPage);
+    for (int i = 0; i < 4; ++i)
         pageButtons[i].setToggleState (i == page, juce::dontSendNotification);
     bands.setVisible (page == 0);
     adaptivePanel.setVisible (page == 1);
     analysisPanel.setVisible (page == 2);
+    matchPanel.setVisible (page == 3);
+    if (page == 3)
+        refreshMatch();
+}
+
+void ZygoteEqEditor::setDrawMode (bool on)
+{
+    drawButton.setToggleState (on, juce::dontSendNotification);
+    display.setDrawMode (on);
 }
 
 void ZygoteEqEditor::configureAnalyzers()
@@ -247,10 +305,76 @@ void ZygoteEqEditor::showCopyMenu()
         for (int to = 0; to < 3; ++to)
             if (from != to)
                 m.addItem (1 + from * 3 + to, juce::String ("Copy ") + names[from] + " to " + names[to]);
+    m.addSeparator();
+    for (int to = 0; to < 3; ++to)
+        m.addItem (100 + to, juce::String ("Store the current curve in ") + names[to]);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&copyButton), [this] (int r) {
-        if (r > 0)
+        if (r >= 100)
+            processor.storeToSlot (r - 100);
+        else if (r > 0)
             processor.copySlot ((r - 1) / 3, (r - 1) % 3);
     });
+}
+
+void ZygoteEqEditor::listenBandPass (bool on, double frequencyHz, double q)
+{
+    if (on)
+    {
+        processor.setAdaptiveListen (-1, false);
+        adaptivePanel.setListening (-1, false);
+    }
+    processor.setAudition (on, frequencyHz, q);
+}
+
+void ZygoteEqEditor::listenAdaptive (int band, bool delta, bool on)
+{
+    if (on)
+    {
+        processor.setAudition (false, 1000.0, 4.0);
+        analysisPanel.setListening (-1, -1);
+        processor.setAdaptiveListen (band, delta);
+        adaptivePanel.setListening (band, delta);
+    }
+    else
+    {
+        processor.setAdaptiveListen (-1, false);
+        adaptivePanel.setListening (-1, false);
+    }
+}
+
+void ZygoteEqEditor::refreshMatch()
+{
+    const auto spectra = processor.getMatchSpectra();
+    ui::MatchPanel::Model model;
+    model.reference = spectra.reference;
+    model.source = spectra.source;
+    model.referenceSeconds = spectra.referenceSeconds;
+    model.sourceSeconds = spectra.sourceSeconds;
+    model.referenceName = spectra.referenceName;
+    model.capturingRef = processor.isCapturingReference();
+    model.refFromSidechain = processor.isReferenceFromSidechain();
+    model.capturingSrc = processor.isCapturingSource();
+    model.sidechainPresent = processor.getMeters().sidechainPresent.load();
+    model.loadProgress = processor.getMatchLoadProgress();
+    model.layout = reader.read().layout;
+    matchPanel.setModel (model);
+}
+
+void ZygoteEqEditor::updateLevelChange()
+{
+    // Level change of the curve on the programme (problem finder spectrum, when analysed) or on the
+    // reference spectrum of the gain compensation.
+    std::array<double, dsp::ProblemFinder::kBands> levels {};
+    levelFromProgramme = processor.getProgrammeBandLevels (levels);
+    if (levelFromProgramme)
+    {
+        std::array<double, dsp::ProblemFinder::kBands> centres {};
+        for (int b = 0; b < dsp::ProblemFinder::kBands; ++b)
+            centres[(size_t) b] = dsp::ProblemFinder::bandCentreHz (b);
+        levelChange = dsp::levelChangeDb (lastDesign, levels.data(), centres.data(), dsp::ProblemFinder::kBands);
+    }
+    else
+        levelChange = dsp::referenceLevelChangeDb (lastDesign);
 }
 
 void ZygoteEqEditor::setBandValue (int band, float db)
@@ -330,6 +454,9 @@ void ZygoteEqEditor::recomputeCurves (const dsp::EqParameters& p)
 {
     const double fs = processor.getCurrentSampleRate();
     const auto design = dsp::makeDesign (p, fs, solver);
+    lastDesign = design;
+    stability = dsp::analyseStability (design, p);
+    updateLevelChange();
     const auto& layout = dsp::bandLayout (p.layout);
     const float maxF = (float) std::min (20000.0, 0.49 * fs);
 
@@ -368,32 +495,34 @@ void ZygoteEqEditor::recomputeCurves (const dsp::EqParameters& p)
     cv.passFilters = p.hpOn || p.lpOn;
     display.setCurves (std::move (cv));
 
-    // Stability report (docs/MATHEMATICAL_MODEL.md section 5): what the curve really does.
+    // Stability report (docs/MATHEMATICAL_MODEL.md sections 5 and 10): what the curve really does.
+    auto hz = [] (double f) {
+        return f >= 1000.0 ? juce::String (f / 1000.0, 2) + " kHz" : juce::String (juce::roundToInt (f)) + " Hz";
+    };
     juce::String s = juce::String (dsp::bandModeName (p.mode)).toUpperCase() + " - ";
     statusColour = c::textSecondary;
-    if (p.mode == dsp::BandMode::Precision)
+    if (stability.numPeaks > 0)
+    {
+        const auto& pk = stability.peaks[0];
+        s << "the curve rises " << juce::String (pk.excessDb, 1) << " dB above the target at " << hz (pk.frequencyHz);
+        if (stability.numPeaks > 1)
+            s << " (" << (stability.numPeaks - 1) << " more)";
+        s << (p.mode == dsp::BandMode::Classic || p.mode == dsp::BandMode::Musical ? ": neighbouring bands add up"
+                                                                                 : ": target finer than the bands");
+        statusColour = c::meterMid;
+    }
+    else if (p.mode == dsp::BandMode::Precision || p.mode == dsp::BandMode::Perceptual)
     {
         s << "max deviation from the sliders at the band centres " << juce::String (maxDeviation, 2) << " dB";
-        if (design.bands.clamped || maxDeviation > 0.25)
+        if (design.bands.clamped)
         {
-            s << " (target finer than the band resolution: shown curve is the best reachable)";
+            s << " (a band reached its gain limit)";
             statusColour = c::target;
         }
     }
     else
-    {
-        s << "neighbouring bands add up: the response departs from the sliders by up to " << juce::String (maxDeviation, 1)
-          << " dB at the band centres";
-    }
-    s << "   |   peak " << juce::String (peakDb, 1) << " dB at "
-      << (peakHz >= 1000.0f ? juce::String (peakHz / 1000.0f, 2) + " kHz" : juce::String (juce::roundToInt (peakHz)) + " Hz")
-      << ", lowest " << juce::String (troughDb, 1) << " dB";
-    if (peakDb > 15.0f)
-    {
-        s << "   |   large boost: check headroom";
-        statusColour = c::meterHigh;
-    }
-    statusText = s;
+        s << "neighbouring bands add up: up to " << juce::String (maxDeviation, 1) << " dB away from the sliders at the centres";
+    s << "   |   curve peak " << juce::String (peakDb, 1) << " dB at " << hz (peakHz) << ", lowest " << juce::String (troughDb, 1) << " dB";    statusText = s;
     repaint (statusArea);
 }
 
@@ -441,9 +570,23 @@ void ZygoteEqEditor::updateOverlays (const dsp::EqParameters& p)
     o.problemRegions = problemRegions;
     o.auditioning = processor.isAuditioning();
     o.auditionHz = (float) processor.getAuditionFrequency();
+    const int listenBand = processor.getAdaptiveListenBand();
+    if (listenBand >= 0)
+        o.listenLabel = "LISTENING TO ADAPTIVE BAND " + juce::String (listenBand + 1)
+                        + (processor.isAdaptiveListenDelta() ? ": WHAT IT CHANGES (DELTA)" : ": WHAT ITS DETECTOR HEARS");
+    for (int k = 0; k < stability.numPeaks; ++k)
+    {
+        const auto& pk = stability.peaks[(size_t) k];
+        o.stabilityPeaks.push_back ({ (float) pk.frequencyHz, (float) pk.levelDb, (float) pk.excessDb });
+    }
     display.setOverlays (std::move (o));
     if (adaptivePanel.isVisible())
-        adaptivePanel.setLive (gains, levels, enabled, relative);
+    {
+        std::array<bool, dsp::kNumAdaptiveBands> sidechain {};
+        for (int k = 0; k < dsp::kNumAdaptiveBands; ++k)
+            sidechain[(size_t) k] = p.adaptive[(size_t) k].sidechain;
+        adaptivePanel.setLive (gains, levels, enabled, relative, sidechain, m.sidechainPresent.load());
+    }
 }
 
 void ZygoteEqEditor::refreshAnalysis()
@@ -519,8 +662,27 @@ void ZygoteEqEditor::refreshFromProcessor()
 
     auto& m = processor.getMeters();
     const int ch = m.numChannels.load();
-    inputMeter.push (MeterState::take (m.inputPeak[0]), MeterState::take (m.inputPeak[1]), m.inputRmsDb.load(), ch, dt);
-    outputMeter.push (MeterState::take (m.outputPeak[0]), MeterState::take (m.outputPeak[1]), m.outputRmsDb.load(), ch, dt);
+    const float inL = MeterState::take (m.inputPeak[0]), inR = MeterState::take (m.inputPeak[1]);
+    const float outL = MeterState::take (m.outputPeak[0]), outR = MeterState::take (m.outputPeak[1]);
+    inputMeter.push (inL, inR, m.inputRmsDb.load(), ch, dt);
+    outputMeter.push (outL, outR, m.outputRmsDb.load(), ch, dt);
+    // Peak holds (10 s) for the headroom read-out.
+    auto hold = [now] (double& holdDb, double& holdTime, float peak) {
+        const double db = peak > 1.0e-6f ? 20.0 * std::log10 ((double) peak) : -120.0;
+        if (db >= holdDb || now - holdTime > 10.0)
+        {
+            holdDb = db;
+            holdTime = now;
+        }
+    };
+    hold (inPeakHoldDb, inHoldTime, juce::jmax (inL, inR));
+    hold (outPeakHoldDb, outHoldTime, juce::jmax (outL, outR));
+    if (++levelTick >= 30)
+    {
+        levelTick = 0;
+        if (haveParams)
+            updateLevelChange();
+    }
 
     const auto p = reader.read();
     if (p.layout != shownLayout || ! haveParams)
@@ -543,6 +705,10 @@ void ZygoteEqEditor::refreshFromProcessor()
         analysisTick = analysisTick >= 15 ? 0 : analysisTick;
         refreshAnalysis();
     }
+    if (page == 3 && analysisTick % 5 == 0)
+        refreshMatch();
+    morphStrip.setState (processor.isMorphing() || processor.isLiveBlend() ? processor.getMorphPosition() : (double) processor.getActiveSlot(),
+                         processor.isLiveBlend(), processor.isMorphing());
     updateOverlays (p);
 
     width.setEnabled (p.mode == dsp::BandMode::Musical);
@@ -617,10 +783,29 @@ void ZygoteEqEditor::paint (juce::Graphics& g)
     right << "   " << juce::String (fs / 1000.0, 1) << " kHz";
     if (processor.isAuditioning())
         right = "LISTENING " + juce::String (processor.getAuditionFrequency(), 0) + " Hz   " + right;
-    const int rightW = juce::jmin (440, statusArea.getWidth() / 2);
-    g.drawFittedText (statusText, statusArea.reduced (10, 2).withTrimmedRight (rightW), juce::Justification::centredLeft, 1);
+    if (m.sidechainPresent.load())
+        right = "SC   " + right;
+    // Headroom: an estimate from the input peak and the curve's level change on the programme (or on
+    // the reference spectrum), next to the measured output peak.
+    juce::String head;
+    juce::Colour headColour = c::textMuted;
+    if (inPeakHoldDb > -100.0)
+    {
+        const double headroom = dsp::estimatedHeadroomDb (inPeakHoldDb, p.inputGainDb, levelChange, p.outputGainDb, m.gainCompDb.load());
+        head << juce::String (juce::CharPointer_UTF8 ("HEADROOM \xe2\x89\x88 ")) << juce::String (headroom, 1) << " dB"
+             << (levelFromProgramme ? " (programme)" : " (reference)") << "   OUT PK " << juce::String (outPeakHoldDb, 1) << " dBFS   ";
+        headColour = (headroom < 0.0 || outPeakHoldDb > -0.1) ? c::meterHigh : (headroom < 1.0 ? c::meterMid : c::textSecondary);
+    }
+    auto bar = statusArea.reduced (10, 2);
+    const int rightW = juce::jmin (430, bar.getWidth() / 3);
+    auto rightArea = bar.removeFromRight (rightW);
+    const int headW = head.isEmpty() ? 0 : juce::jmin (330, bar.getWidth() / 2);
+    auto headArea = bar.removeFromRight (headW);
+    g.drawFittedText (statusText, bar, juce::Justification::centredLeft, 1);
+    g.setColour (headColour);
+    g.drawFittedText (head, headArea, juce::Justification::centredRight, 1);
     g.setColour (processor.isAuditioning() ? c::accent : c::textMuted);
-    g.drawText (right, statusArea.reduced (10, 2), juce::Justification::centredRight);
+    g.drawFittedText (right, rightArea, juce::Justification::centredRight, 1);
 }
 
 void ZygoteEqEditor::resized()
@@ -640,18 +825,20 @@ void ZygoteEqEditor::resized()
     r.removeFromTop (6);
     auto modeRow = r.removeFromTop (34);
     {
-        modeSelector.setBounds (modeRow.removeFromLeft (330));
-        modeRow.removeFromLeft (14);
-        layoutSelector.setBounds (modeRow.removeFromLeft (170));
-        modeRow.removeFromLeft (14);
-        stereoBox.setBounds (modeRow.removeFromLeft (190));
-        analyzerButton.setBounds (modeRow.removeFromRight (96));
+        modeSelector.setBounds (modeRow.removeFromLeft (410));
+        modeRow.removeFromLeft (12);
+        layoutSelector.setBounds (modeRow.removeFromLeft (150));
+        modeRow.removeFromLeft (12);
+        stereoBox.setBounds (modeRow.removeFromLeft (176));
+        modeRow.removeFromLeft (8);
+        analyzerButton.setBounds (modeRow.removeFromRight (90));
         modeRow.removeFromRight (6);
-        rangeButton.setBounds (modeRow.removeFromRight (86));
+        rangeButton.setBounds (modeRow.removeFromRight (80));
         modeRow.removeFromRight (6);
+        const int toggleW = juce::jlimit (40, 62, modeRow.getWidth() / 4 - 4);
         for (auto* b : { &diffButton, &bandsButton, &postButton, &preButton })
         {
-            b->setBounds (modeRow.removeFromRight (62));
+            b->setBounds (modeRow.removeFromRight (toggleW));
             modeRow.removeFromRight (4);
         }
     }
@@ -677,6 +864,8 @@ void ZygoteEqEditor::resized()
             slotButtons[s].setBounds (row.removeFromRight (34));
             row.removeFromRight (3);
         }
+        // The morph track sits in the gap under the slot buttons, its ticks under their centres.
+        morphStrip.setBounds (slotButtons[0].getX(), processArea.getBottom() + 1, slotButtons[2].getRight() - slotButtons[0].getX(), 7);
     }
     r.removeFromTop (8);
     statusArea = r.removeFromBottom (26);
@@ -721,10 +910,12 @@ void ZygoteEqEditor::resized()
         b.setBounds (tabs.removeFromLeft (96));
         tabs.removeFromLeft (4);
     }
+    drawButton.setBounds (tabs.removeFromRight (64));
     bottom.removeFromTop (4);
     bands.setBounds (bottom);
     adaptivePanel.setBounds (bottom);
     analysisPanel.setBounds (bottom);
+    matchPanel.setBounds (bottom);
     r.removeFromBottom (8);
     display.setBounds (r);
 }
