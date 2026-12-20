@@ -151,5 +151,5 @@ TEST_CASE ("Every factory preset is complete, valid and verified through the DSP
         }
     }
     UNSCOPED_INFO ("factory presets: " << factoryCount);
-    CHECK (factoryCount >= 0);
+    CHECK (factoryCount >= 150); // the product specification asks for at least 150
 }

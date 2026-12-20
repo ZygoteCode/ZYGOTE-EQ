@@ -48,3 +48,31 @@ Il test C++ "Every factory preset is complete, valid and verified through the DS
 a 44.1, 48 e 96 kHz, controlla: nomi dei parametri esistenti, sezioni stabili, soluzione Precision senza saturazione e
 con errore ai centri < 0.05 dB, picco della risposta ≤ +18 dB, variazione di livello su uno spettro rosa (20 Hz–20 kHz,
 potenza uguale per ottava) entro ±6 dB salvo avvertenza esplicita sul livello.
+
+## 4. Libreria di fabbrica (v0.1.0)
+
+165 preset, generati da `factory_presets.py` (`python Resources/Presets/Authoring/factory_presets.py`):
+
+| categoria | preset |
+|---|---|
+| Vocal | 30 |
+| Singing | 21 |
+| Podcast & Broadcast | 16 |
+| Instruments | 33 |
+| Mixing | 17 |
+| Mastering | 14 |
+| Creative | 17 |
+| Technical | 17 |
+
+- Layout e modi: 31 bande Precision 143, Musical 6, Classic 5; 15 bande Precision 3, Musical 2, Classic 1; 10 bande
+  Precision 4, Musical 1. Classic è usato dove la somma tradizionale è voluta (assistenza al feedback, suoni vintage).
+- Modo stereo: 162 Stereo, 2 Side (passa-alto a 120 Hz sul laterale per bassi mono; aria sul laterale), 1 Mid.
+- Slider entro ±8 dB; passa-alto in 134 preset, passa-basso in 30.
+- Variazione di livello su spettro rosa da −8.4 a +0.6 dB (replica Python dei controlli C++); 12 preset che cambiano
+  davvero il contenuto (telefono, radio, banda stretta, suono sottile, lo-fi, megafono) lo dichiarano nelle avvertenze
+  e hanno una compensazione parziale con il guadagno d'uscita, stimata sulla loudness K-pesata di uno spettro di parlato
+  (categorie vocali) o di un mix tipico.
+- Le varianti di una stessa voce sono usi diversi (voce profonda o microfono brillante, condensatore USB o dinamico,
+  lavalier, location rumorosa, sussurro, cori o raddoppi, sub 808, pickup piezo), non copie con intensità diversa.
+- Nei modi Musical e Classic le descrizioni riportano la risposta sommata misurata a 48 kHz, non i valori degli slider
+  (le bande vicine si sommano, fino a circa 1.2–2.5 volte); gli shelf sono descritti con guadagno nominale e punto medio.
