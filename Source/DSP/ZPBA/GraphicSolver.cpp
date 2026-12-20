@@ -11,6 +11,7 @@ const char* bandModeName (BandMode mode) noexcept
         case BandMode::Classic:   return "Classic";
         case BandMode::Precision: return "Precision";
         case BandMode::Musical:   return "Musical";
+        case BandMode::Perceptual: return "Perceptual";
         case BandMode::Count:     break;
     }
     return "Precision";
@@ -63,11 +64,14 @@ BandFilterSet GraphicSolver::solve (LayoutId layoutId, BandMode mode, const doub
             case BandMode::Classic:   out.q[(std::size_t) b] = nominalQ (layoutId); break;
             case BandMode::Musical:   out.q[(std::size_t) b] = musicalQ (layoutId, t, width); break;
             case BandMode::Precision:
+            case BandMode::Perceptual:
             case BandMode::Count:     out.q[(std::size_t) b] = precisionQ (layoutId); break;
         }
     }
     if (mode == BandMode::Precision)
         solvePrecision (layout, out.gainDb.data(), fs, out);
+    else if (mode == BandMode::Perceptual)
+        solvePerceptual (layout, out.gainDb.data(), fs, out);
     return out;
 }
 
@@ -175,6 +179,169 @@ void GraphicSolver::solvePrecision (const BandLayout& layout, const double* slid
     }
 
     out.maxCentreErrorDb = err;
+    for (int b = 0; b < n; ++b)
+        out.clamped = out.clamped || std::abs (g[(std::size_t) b]) >= kMaxFilterGainDb;
+}
+
+namespace
+{
+    /** Glasberg and Moore (1990) equivalent rectangular bandwidth of the auditory filter, Hz. */
+    double erbHz (double f) noexcept
+    {
+        return 24.7 * (4.37 * f / 1000.0 + 1.0);
+    }
+} // namespace
+
+void GraphicSolver::solvePerceptual (const BandLayout& layout, const double* sliders, double fs, BandFilterSet& out) noexcept
+{
+    // Copy the sliders first: out.gainDb is overwritten by the Precision start.
+    std::array<double, kMaxBands> s {};
+    for (int b = 0; b < layout.numBands; ++b)
+        s[(std::size_t) b] = sliders[b];
+    solvePrecision (layout, s.data(), fs, out); // start: exact at the centres
+    int n = 0;
+    while (n < layout.numBands && layout.centreHz[(std::size_t) n] < 0.46 * fs)
+        ++n;
+    bool allZero = true;
+    for (int i = 0; i < n; ++i)
+        allZero = allZero && s[(std::size_t) i] == 0.0;
+    if (allZero || n < 2)
+        return;
+
+    // Points: centres (weight 1) and geometric midpoints (weight min(1, B / ERB)); targets from the
+    // monotone cubic interpolation of the sliders on the log2 axis (as targetCurveDb), which at the
+    // midpoint of a uniform interval is (y0 + y1) / 2 + h (m0 - m1) / 8.
+    const double h = std::log2 (layout.centreHz[1] / layout.centreHz[0]);
+    auto secant = [&] (int i) { return (s[(std::size_t) i + 1] - s[(std::size_t) i]) / h; };
+    auto slope = [&] (int i) {
+        if (i == 0)
+            return secant (0);
+        if (i == n - 1)
+            return secant (n - 2);
+        const double d0 = secant (i - 1), d1 = secant (i);
+        return d0 * d1 <= 0.0 ? 0.0 : 2.0 / (1.0 / d0 + 1.0 / d1);
+    };
+    const double bandwidthFactor = std::pow (2.0, layout.octavesPerBand / 2.0) - std::pow (2.0, -layout.octavesPerBand / 2.0);
+    const int m = 2 * n - 1;
+    for (int j = 0; j < m; ++j)
+    {
+        double f, t, w;
+        if (j % 2 == 0)
+        {
+            f = layout.centreHz[(std::size_t) (j / 2)];
+            t = s[(std::size_t) (j / 2)];
+            w = 1.0;
+        }
+        else
+        {
+            const int i = j / 2;
+            f = std::sqrt (layout.centreHz[(std::size_t) i] * layout.centreHz[(std::size_t) i + 1]);
+            t = 0.5 * (s[(std::size_t) i] + s[(std::size_t) i + 1]) + 0.125 * h * (slope (i) - slope (i + 1));
+            w = std::min (1.0, bandwidthFactor * f / erbHz (f));
+        }
+        pointS2[(std::size_t) j] = BiquadCoefficients::sinHalfSquared (kTwoPi * f / fs);
+        pointTarget[(std::size_t) j] = t;
+        pointWeight[(std::size_t) j] = w * w; // weights on squared residuals
+    }
+
+    const double q = out.q[0];
+    auto& g = out.gainDb;
+    auto evaluate = [&] (const std::array<double, kMaxBands>& gains, bool fill) {
+        for (int b = 0; b < n; ++b)
+            sections[(std::size_t) b] = design::peakingMatched (layout.centreHz[(std::size_t) b], q, gains[(std::size_t) b], fs);
+        double cost = 0.0;
+        for (int j = 0; j < m; ++j)
+        {
+            double product = 1.0;
+            for (int b = 0; b < n; ++b)
+            {
+                const double mag = sections[(std::size_t) b].magnitudeSquared (pointS2[(std::size_t) j]);
+                if (fill)
+                    pointMagnitude[(std::size_t) j][(std::size_t) b] = mag;
+                product *= mag;
+            }
+            const double r = pointTarget[(std::size_t) j] - 10.0 * std::log10 (std::max (product, 1.0e-300));
+            if (fill)
+                pointResidual[(std::size_t) j] = r;
+            cost += pointWeight[(std::size_t) j] * r * r;
+        }
+        return cost;
+    };
+
+    constexpr double probeStep = 0.01;
+    double cost = evaluate (g, true);
+    double mu = 1.0e-3;
+    for (int it = 0; it < kMaxIterations; ++it)
+    {
+        for (int b = 0; b < n; ++b)
+        {
+            const double gb = g[(std::size_t) b];
+            const double step = (gb + probeStep <= kMaxFilterGainDb) ? probeStep : -probeStep;
+            probe[(std::size_t) b] = design::peakingMatched (layout.centreHz[(std::size_t) b], q, gb + step, fs);
+            for (int j = 0; j < m; ++j)
+            {
+                const double ratio = probe[(std::size_t) b].magnitudeSquared (pointS2[(std::size_t) j])
+                                     / pointMagnitude[(std::size_t) j][(std::size_t) b];
+                pointJacobian[(std::size_t) j][(std::size_t) b] = kTenOverLn10 * log1pSmall (ratio - 1.0) / step;
+            }
+        }
+        // Normal equations of the weighted problem (in `magnitude` / `residual`, free here),
+        // Levenberg-Marquardt damping on the diagonal.
+        for (int b = 0; b < n; ++b)
+        {
+            for (int c = b; c < n; ++c)
+            {
+                double acc = 0.0;
+                for (int j = 0; j < m; ++j)
+                    acc += pointWeight[(std::size_t) j] * pointJacobian[(std::size_t) j][(std::size_t) b]
+                           * pointJacobian[(std::size_t) j][(std::size_t) c];
+                magnitude[(std::size_t) b][(std::size_t) c] = magnitude[(std::size_t) c][(std::size_t) b] = acc;
+            }
+            double acc = 0.0;
+            for (int j = 0; j < m; ++j)
+                acc += pointWeight[(std::size_t) j] * pointJacobian[(std::size_t) j][(std::size_t) b] * pointResidual[(std::size_t) j];
+            residual[(std::size_t) b] = acc;
+        }
+        bool improved = false;
+        double maxStep = 0.0;
+        for (int attempt = 0; attempt < 6 && ! improved; ++attempt)
+        {
+            jacobian = magnitude;
+            for (int b = 0; b < n; ++b)
+                jacobian[(std::size_t) b][(std::size_t) b] *= 1.0 + mu;
+            delta = residual;
+            if (! solveLinearSystem (jacobian, delta, n))
+                break;
+            maxStep = 0.0;
+            for (int b = 0; b < n; ++b)
+            {
+                trial[(std::size_t) b] = std::clamp (g[(std::size_t) b] + delta[(std::size_t) b], -kMaxFilterGainDb, kMaxFilterGainDb);
+                maxStep = std::max (maxStep, std::abs (delta[(std::size_t) b]));
+            }
+            const double trialCost = evaluate (trial, false);
+            if (trialCost < cost)
+            {
+                improved = true;
+                const double gained = cost - trialCost;
+                g = trial;
+                cost = evaluate (g, true);
+                mu = std::max (1.0e-6, mu * 0.3);
+                out.iterations = it + 1;
+                if (gained < 1.0e-10 * (1.0 + cost))
+                    maxStep = 0.0; // converged
+            }
+            else
+                mu *= 8.0;
+        }
+        if (! improved || maxStep < 1.0e-5)
+            break;
+    }
+
+    double centreError = 0.0;
+    for (int i = 0; i < n; ++i)
+        centreError = std::max (centreError, std::abs (pointResidual[(std::size_t) (2 * i)]));
+    out.maxCentreErrorDb = centreError;
+    out.clamped = false;
     for (int b = 0; b < n; ++b)
         out.clamped = out.clamped || std::abs (g[(std::size_t) b]) >= kMaxFilterGainDb;
 }

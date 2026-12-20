@@ -7,6 +7,7 @@ add_library(zygote_eq_dsp STATIC
     Analysis/SpectrumAnalyzer.cpp
     Analysis/ResonanceDetector.cpp
     Analysis/ProblemFinder.cpp
+    Analysis/SpectrumMatcher.cpp
     AdaptiveEQ/AdaptiveBand.cpp
     GainCompensation/GainCompensator.cpp
     Metering/LoudnessMeter.cpp
@@ -18,6 +19,7 @@ add_library(zygote_eq_dsp STATIC
     ZPBA/BandLayout.cpp
     ZPBA/GraphicSolver.cpp
     ZPBA/EqDesign.cpp
+    ZPBA/Stability.cpp
     EqProcessor.cpp
 )
 

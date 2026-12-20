@@ -1,5 +1,7 @@
 #include "DSP/ZPBA/EqDesign.h"
 #include "DSP/ZPBA/GraphicSolver.h"
+#include "DSP/ZPBA/Stability.h"
+#include "DSP/Analysis/ProblemFinder.h"
 #include "Support/AllocationCounter.h"
 #include "Support/TargetSets.h"
 
@@ -8,6 +10,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <cstring>
+#include <random>
 
 using namespace zygote::eq::dsp;
 using Catch::Approx;
@@ -137,4 +140,173 @@ TEST_CASE ("Target curve passes through the sliders without overshoot", "[zpba]"
     }
     p.scale = 0.5;
     CHECK (targetCurveDb (p, l.centreHz[3]) == Approx (6.0).margin (1.0e-9));
+}
+
+namespace
+{
+struct DenseError
+{
+    double maxCentre = 0.0, maxDense = 0.0, rmsErb = 0.0, maxFilterGain = 0.0;
+};
+
+double erbRate (double f)
+{
+    return 21.4 * std::log10 (1.0 + 0.00437 * f); // Glasberg and Moore (1990), Cam
+}
+
+/** Errors of the graphic bands against the target curve (targetCurveDb) on a 1/96-octave grid between
+    the first and the last band centre: max, ERB-rate weighted RMS (error per unit of auditory
+    resolution) and max at the centres. */
+DenseError denseError (LayoutId layout, BandMode mode, const std::vector<double>& sliders, double fs)
+{
+    EqParameters p;
+    p.layout = layout;
+    p.mode = mode;
+    auto& g = p.gains[(size_t) static_cast<int> (layout)];
+    for (size_t i = 0; i < sliders.size(); ++i)
+        g[i] = sliders[i];
+    GraphicSolver solver;
+    const auto design = makeDesign (p, fs, solver);
+    const auto& l = bandLayout (layout);
+    DenseError e;
+    double sumW = 0.0, sumE = 0.0;
+    const double step = 1.0 / 96.0;
+    for (double x = std::log2 (l.centreHz[0]); x <= std::log2 (l.centreHz[(size_t) l.numBands - 1]) + 1.0e-9; x += step)
+    {
+        const double f = std::pow (2.0, x);
+        if (f > 0.45 * fs)
+            break;
+        const double err = design.bandsMagnitudeDb (f, fs) - targetCurveDb (p, f);
+        const double w = erbRate (f * std::pow (2.0, step / 2)) - erbRate (f / std::pow (2.0, step / 2));
+        e.maxDense = std::max (e.maxDense, std::abs (err));
+        sumW += w;
+        sumE += w * err * err;
+    }
+    e.rmsErb = std::sqrt (sumE / sumW);
+    for (int i = 0; i < l.numBands; ++i)
+    {
+        if (l.centreHz[(size_t) i] >= 0.46 * fs)
+            break;
+        e.maxCentre = std::max (e.maxCentre, std::abs (design.bandsMagnitudeDb (l.centreHz[(size_t) i], fs) - sliders[(size_t) i]));
+        e.maxFilterGain = std::max (e.maxFilterGain, std::abs (design.bands.gainDb[(size_t) i]));
+    }
+    return e;
+}
+
+std::vector<std::pair<const char*, std::vector<double>>> perceptualPatterns (LayoutId layout)
+{
+    const auto& l = bandLayout (layout);
+    const int n = l.numBands;
+    std::vector<std::pair<const char*, std::vector<double>>> out;
+    std::vector<double> v ((size_t) n);
+    for (int i = 0; i < n; ++i)
+        v[(size_t) i] = 6.0 * std::sin (1.1 * std::log2 (l.centreHz[(size_t) i] / 20.0) + 0.4);
+    out.emplace_back ("smooth", v);
+    for (int i = 0; i < n; ++i)
+        v[(size_t) i] = (i % 2 != 0) ? 6.0 : -6.0;
+    out.emplace_back ("alternating 6", v);
+    for (int i = 0; i < n; ++i)
+        v[(size_t) i] = (i % 2 != 0) ? 12.0 : -12.0;
+    out.emplace_back ("alternating 12", v);
+    for (int i = 0; i < n; ++i)
+        v[(size_t) i] = i == n / 2 ? 12.0 : 0.0;
+    out.emplace_back ("single 12", v);
+    for (int i = 0; i < n; ++i)
+        v[(size_t) i] = i < n / 2 ? 6.0 : -6.0;
+    out.emplace_back ("step 12", v);
+    std::mt19937 rng (5u);
+    std::uniform_real_distribution<double> u (-12.0, 12.0);
+    for (int i = 0; i < n; ++i)
+        v[(size_t) i] = u (rng);
+    out.emplace_back ("random 12", v);
+    return out;
+}
+} // namespace
+
+TEST_CASE ("Perceptual band mode measured against Precision", "[zpba][perceptual]")
+{
+    const double fs = 48000.0;
+    for (auto layout : { LayoutId::Octave10, LayoutId::TwoThirds15, LayoutId::Third31 })
+        for (const auto& [name, sliders] : perceptualPatterns (layout))
+        {
+            const auto pr = denseError (layout, BandMode::Precision, sliders, fs);
+            const auto pe = denseError (layout, BandMode::Perceptual, sliders, fs);
+            INFO ("PCP " << bandLayout (layout).numBands << " bands, " << name << " | Precision: centre " << pr.maxCentre << ", dense max "
+                         << pr.maxDense << ", ERB rms " << pr.rmsErb << ", max filter " << pr.maxFilterGain << " | Perceptual: centre "
+                         << pe.maxCentre << ", dense max " << pe.maxDense << ", ERB rms " << pe.rmsErb << ", max filter " << pe.maxFilterGain);
+            // Measured 2026-12-20 (docs/MEASUREMENTS.md section 9): the ERB-weighted error falls in every
+            // case; the price is a centre error (Precision keeps its 0.005 dB tolerance).
+            CHECK (pe.rmsErb < pr.rmsErb);
+            CHECK (pr.maxCentre <= GraphicSolver::kToleranceDb);
+            CHECK (pe.maxCentre < 2.0);
+        }
+}
+
+TEST_CASE ("Stability: peaks between bands, curve extremes and level change", "[zpba][stability]")
+{
+    const double fs = 48000.0;
+    GraphicSolver solver;
+    auto thirds = [] (EqParameters& p) -> std::array<double, kMaxBands>& { return p.gains[(size_t) static_cast<int> (LayoutId::Third31)]; };
+
+    SECTION ("flat curve: nothing to report")
+    {
+        EqParameters p;
+        const auto d = makeDesign (p, fs, solver);
+        const auto r = analyseStability (d, p);
+        CHECK (r.numPeaks == 0);
+        CHECK (r.curveMaxDb == Approx (0.0).margin (1.0e-9));
+        CHECK (r.maxExcessDb == Approx (0.0).margin (1.0e-9));
+        CHECK (referenceLevelChangeDb (d) == Approx (0.0).margin (1.0e-9));
+    }
+    SECTION ("Classic: adjacent boosts add up; Precision holds the target")
+    {
+        EqParameters p;
+        p.layout = LayoutId::Third31;
+        for (int b : { 16, 17, 18 }) // 800 Hz, 1 kHz, 1.25 kHz
+            thirds (p)[(size_t) b] = 12.0;
+        p.mode = BandMode::Classic;
+        const auto rc = analyseStability (makeDesign (p, fs, solver), p);
+        p.mode = BandMode::Precision;
+        const auto rp = analyseStability (makeDesign (p, fs, solver), p);
+        INFO ("Classic: max " << rc.curveMaxDb << " dB at " << rc.curveMaxHz << " Hz, excess " << rc.maxExcessDb << " dB, peaks "
+                              << rc.numPeaks << "; Precision: max " << rp.curveMaxDb << ", excess " << rp.maxExcessDb << ", peaks " << rp.numPeaks);
+        CHECK (rc.curveMaxDb > 15.0);
+        REQUIRE (rc.numPeaks >= 1);
+        CHECK (rc.peaks[0].frequencyHz > 700.0);
+        CHECK (rc.peaks[0].frequencyHz < 1400.0);
+        CHECK (rc.peaks[0].excessDb > 3.0);
+        CHECK (rp.maxExcessDb < rc.maxExcessDb);
+        CHECK (rp.curveMaxDb < rc.curveMaxDb);
+        CHECK (rc.sliderMaxDb == Approx (12.0));
+    }
+    SECTION ("level change: a +6 dB plateau, and a spectrum in a single band")
+    {
+        EqParameters p;
+        p.layout = LayoutId::Third31;
+        for (auto& v : thirds (p))
+            v = 6.0;
+        const auto d = makeDesign (p, fs, solver);
+        std::array<double, ProblemFinder::kBands> flat {}, centres {};
+        for (int b = 0; b < ProblemFinder::kBands; ++b)
+            centres[(size_t) b] = ProblemFinder::bandCentreHz (b);
+        CHECK (referenceLevelChangeDb (d) == Approx (6.0).margin (0.3));
+        CHECK (levelChangeDb (d, flat.data(), centres.data(), ProblemFinder::kBands) == Approx (6.0).margin (0.3));
+
+        EqParameters one;
+        one.layout = LayoutId::Third31;
+        thirds (one)[17] = 12.0;
+        const auto d1 = makeDesign (one, fs, solver);
+        std::array<double, ProblemFinder::kBands> single {};
+        single.fill (-200.0);
+        single[17] = -20.0;
+        const double change = levelChangeDb (d1, single.data(), centres.data(), ProblemFinder::kBands);
+        INFO ("single-band change " << change);
+        CHECK (change > 8.0);
+        CHECK (change < 12.0);
+    }
+    SECTION ("headroom estimate")
+    {
+        CHECK (estimatedHeadroomDb (-6.0, 0.0, 3.0, -1.0, 0.0) == Approx (4.0));
+        CHECK (estimatedHeadroomDb (-1.0, 2.0, 3.0, 0.0, -1.0) == Approx (-3.0));
+    }
 }

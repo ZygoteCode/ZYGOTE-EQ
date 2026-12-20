@@ -24,6 +24,7 @@ add_executable(zygote_eq_tests
     Unit/ResonanceTests.cpp
     Unit/ProblemFinderTests.cpp
     Unit/ValidationTests.cpp
+    Unit/MatchTests.cpp
 )
 target_include_directories(zygote_eq_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(zygote_eq_tests PRIVATE zygote_eq_dsp Catch2::Catch2WithMain)

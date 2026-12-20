@@ -15,12 +15,18 @@ namespace zygote::eq::dsp
                centres; the filter gains are solved so that the summed response of all bands
                (exact digital responses) equals every slider at its centre.
     Musical    proportional-Q bells: wide and gentle for small settings, narrowing as the gain
-               grows, filter gain = slider (no compensation); the Width control scales the band. */
+               grows, filter gain = slider (no compensation); the Width control scales the band.
+    Perceptual the Precision bands, solved by weighted least squares over the band centres and the
+               points between them (target: the monotone interpolation of the sliders, targetCurveDb):
+               an in-between point weighs min(1, band width / ERB) (Glasberg and Moore 1990), so
+               ripple between centres counts as much as a centre error where the ear resolves it and
+               less where one auditory filter spans several bands (docs/MATHEMATICAL_MODEL.md 3.4). */
 enum class BandMode : int
 {
     Classic = 0,
     Precision,
     Musical,
+    Perceptual,
     Count
 };
 
@@ -61,6 +67,11 @@ public:
 
 private:
     void solvePrecision (const BandLayout& layout, const double* target, double fs, BandFilterSet& out) noexcept;
+    void solvePerceptual (const BandLayout& layout, const double* target, double fs, BandFilterSet& out) noexcept;
+
+    static constexpr int kMaxPoints = 2 * kMaxBands - 1;
+    std::array<double, kMaxPoints> pointS2 {}, pointTarget {}, pointWeight {}, pointResidual {};
+    std::array<std::array<double, kMaxBands>, kMaxPoints> pointMagnitude {}, pointJacobian {};
 
     std::array<BiquadCoefficients, kMaxBands> sections {}, probe {};
     std::array<double, kMaxBands> sinHalf2 {}, residual {}, delta {}, trial {};

@@ -115,13 +115,17 @@ int main()
     const int solves = 2000;
     auto start = std::chrono::steady_clock::now();
     double sink = 0.0;
-    for (int i = 0; i < solves; ++i)
+    for (auto mode : { BandMode::Precision, BandMode::Perceptual })
     {
-        p.gains[2][(std::size_t) (i % 31)] = u (rng);
-        sink += solver.solve (LayoutId::Third31, BandMode::Precision, p.gains[2].data(), 1.0, 48000.0).gainDb[0];
+        start = std::chrono::steady_clock::now();
+        for (int i = 0; i < solves; ++i)
+        {
+            p.gains[2][(std::size_t) (i % 31)] = u (rng);
+            sink += solver.solve (LayoutId::Third31, mode, p.gains[2].data(), 1.0, 48000.0).gainDb[0];
+        }
+        const double us = 1.0e6 * std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count() / solves;
+        std::printf ("ZPBA %s solve, 31 bands: %.1f us per solve (checksum %.3f)\n", bandModeName (mode), us, sink);
     }
-    const double us = 1.0e6 * std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count() / solves;
-    std::printf ("ZPBA Precision solve, 31 bands: %.1f us per solve (checksum %.3f)\n", us, sink);
 
     // Linear-phase design time (service thread work) per quality at 48 kHz.
     for (int q = 0; q < kNumLinearQualities; ++q)
