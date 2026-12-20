@@ -19,6 +19,7 @@ public:
         double frequency = 0.0, q = 0.0, confidence = 0.0, cutDb = 0.0, prominenceDb = 0.0;
         double sProm = 0.0, sPers = 0.0, sStab = 0.0, sHarm = 0.0, sCross = 0.0;
         bool qLowerBound = false;
+        bool fromPartials = false;
     };
 
     struct Problem

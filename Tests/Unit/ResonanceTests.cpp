@@ -127,6 +127,23 @@ TEST_CASE ("A resonance under a melody with noise is found, the partials are not
             CHECK (x.confidence < r->confidence);
 }
 
+TEST_CASE ("A resonance seen only through the partials of a clean melody is found", "[resonance]")
+{
+    // Research acceptance test: the sawtooth melody through the resonance, without any noise. Only the
+    // partials sample the resonance (2nd harmonics of D3, D#3 and E3 fall within its bandwidth).
+    const auto c = analyse (throughBell (melody ((int) (12 * kFs)), 315.0, 8.0, 9.0));
+    for (const auto& x : c)
+        UNSCOPED_INFO ("candidate " << x.frequency << " Hz conf " << x.confidence << " prom " << x.prominenceDb << " Q " << x.q
+                                    << (x.fromPartials ? " (partials)" : " (residual)") << " pers " << x.sPersistence << " xnote "
+                                    << x.sCrossNote);
+    const auto* r = near (c, 315.0, 0.03);
+    REQUIRE (r != nullptr);
+    CHECK (r->fromPartials);
+    CHECK (r->confidence >= 0.6);
+    for (const auto& x : c)
+        if (std::abs (x.frequency / 315.0 - 1.0) > 0.05)
+            CHECK (x.confidence < 0.6);
+}
 TEST_CASE ("Vibrato partials are unstable, silence gives nothing, the level does not matter", "[resonance]")
 {
     for (const auto& x : analyse (melody ((int) (8 * kFs), 50.0)))

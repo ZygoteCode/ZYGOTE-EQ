@@ -468,6 +468,7 @@ void ZygoteEqEditor::refreshAnalysis()
             r.sHarm = c.sHarmonic;
             r.sCross = c.sCrossNote;
             r.qLowerBound = c.qIsLowerBound;
+            r.fromPartials = c.fromPartials;
             rows.push_back (r);
             resonanceMarks.push_back ({ (float) c.frequency, (float) c.confidence });
         }

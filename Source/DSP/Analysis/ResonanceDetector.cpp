@@ -20,6 +20,8 @@ namespace
     constexpr int kVoteHarmonics = 64;
     constexpr int kExplainHarmonics = 400;
     constexpr int kMinMaskBins = 8;  // main-lobe half width of the window in zero-padded bins
+    constexpr double kEnvBandsPerOctave = 48.0;
+    constexpr double kEnvSeconds = 20.0;
     constexpr int kMaxMaskBins = 24;
 
     double cents (double f, double ref) { return 1200.0 * std::log2 (f / ref); }
@@ -76,6 +78,11 @@ void ResonanceDetector::prepare (double sampleRate)
     framePeaks.reserve (kMaxFramePeaks);
     prevPeaks.reserve (kMaxFramePeaks);
     leak = std::exp (-(double) hop / (kPersistenceSeconds * fs));
+    envLeak = std::exp (-(double) hop / (kEnvSeconds * fs));
+    const int envBins = (int) std::ceil (std::log2 (0.45 * fs / kLowHz) * kEnvBandsPerOctave) + 1;
+    envSum.assign ((std::size_t) envBins, 0.0);
+    envCount.assign ((std::size_t) envBins, 0.0);
+    envClass.assign ((std::size_t) envBins, std::array<float, 12> {});
     averaging = std::exp (-(double) hop / (kAverageSeconds * fs));
     reset();
 }
@@ -93,6 +100,9 @@ void ResonanceDetector::reset()
     prevPeaks.clear();
     for (auto& t : tracks)
         t = {};
+    std::fill (envSum.begin(), envSum.end(), 0.0);
+    std::fill (envCount.begin(), envCount.end(), 0.0);
+    std::fill (envClass.begin(), envClass.end(), std::array<float, 12> {});
 }
 
 int ResonanceDetector::push (const float* samples, int count)
@@ -293,6 +303,152 @@ void ResonanceDetector::accumulatePrevious()
         p.explained = onPartial;
     }
     updateTracks (true, prevF0Count > 0 ? prevF0s[0] : -1.0);
+    if (prevF0Count > 0)
+        accumulateEnvelope();
+}
+
+void ResonanceDetector::accumulateEnvelope()
+{
+    for (auto& s : envSum)
+        s *= envLeak;
+    for (auto& c : envCount)
+        c *= envLeak;
+    for (auto& cl : envClass)
+        for (auto& v : cl)
+            v *= (float) envLeak;
+
+    // One level per harmonic of each F0: the strongest explained peak within its tolerance (window
+    // sidelobes and splatter around a partial would otherwise enter as "partials" tens of dB down).
+    int count = 0;
+    for (int i = 0; i < prevF0Count; ++i)
+    {
+        const double f0 = prevF0s[(std::size_t) i];
+        const int cls = ((int) std::lround (12.0 * std::log2 (f0 / 440.0)) % 12 + 12) % 12;
+        for (const auto& p : prevPeaks)
+        {
+            if (! p.explained || ! onHarmonic (p.frequency, f0, kExplainHarmonics))
+                continue;
+            const int m = (int) std::lround (p.frequency / f0);
+            int slot = -1;
+            for (int k = 0; k < count; ++k)
+                if (partialHarmonic[(std::size_t) k] == m && partialF0[(std::size_t) k] == i)
+                    slot = k;
+            if (slot < 0)
+            {
+                if (count >= (int) partialLevel.size())
+                    continue;
+                slot = count++;
+                partialHarmonic[(std::size_t) slot] = m;
+                partialF0[(std::size_t) slot] = i;
+                partialClass[(std::size_t) slot] = cls;
+                partialLevel[(std::size_t) slot] = -1.0e9;
+            }
+            if (p.level > partialLevel[(std::size_t) slot])
+            {
+                partialLevel[(std::size_t) slot] = p.level;
+                partialHz[(std::size_t) slot] = p.frequency;
+            }
+        }
+    }
+
+    // Residual of each partial against the line through the other partials of its frame (within one
+    // octave, those within 1/6 octave excluded).
+    const int mapBins = (int) envSum.size();
+    for (int k = 0; k < count; ++k)
+    {
+        const double f = partialHz[(std::size_t) k];
+        if (f < kLowHz)
+            continue;
+        double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+        int m = 0;
+        for (int j = 0; j < count; ++j)
+        {
+            if (j == k)
+                continue;
+            const double x = std::log2 (partialHz[(std::size_t) j] / f);
+            if (std::abs (x) > 1.0 || std::abs (x) < 1.0 / 6.0)
+                continue;
+            sx += x;
+            sy += partialLevel[(std::size_t) j];
+            sxx += x * x;
+            sxy += x * partialLevel[(std::size_t) j];
+            ++m;
+        }
+        if (m < 3)
+            continue;
+        const double den = m * sxx - sx * sx;
+        const double slope = std::abs (den) > 1.0e-12 ? (m * sxy - sx * sy) / den : 0.0;
+        const double reference = (sy - slope * sx) / m; // the line at the partial itself (x = 0)
+        const double residual = std::clamp (partialLevel[(std::size_t) k] - reference, -24.0, 24.0);
+        const int b = (int) std::lround (std::log2 (f / kLowHz) * kEnvBandsPerOctave);
+        if (b < 0 || b >= mapBins)
+            continue;
+        envSum[(std::size_t) b] += residual;
+        envCount[(std::size_t) b] += 1.0;
+        envClass[(std::size_t) b][(std::size_t) partialClass[(std::size_t) k]] += 1.0f;
+    }
+}
+void ResonanceDetector::envelopeCandidates (std::vector<Candidate>& out) const
+{
+    const int mapBins = (int) envSum.size();
+    if (mapBins < 5)
+        return;
+    // Smoothed mean residual over +-2 mapBins (+-1/24 octave), weighted by the sample counts.
+    std::vector<double> mean ((std::size_t) mapBins, 0.0), support ((std::size_t) mapBins, 0.0);
+    for (int b = 0; b < mapBins; ++b)
+    {
+        double s = 0.0, c = 0.0;
+        for (int j = -2; j <= 2; ++j)
+        {
+            const int k = b + j;
+            if (k < 0 || k >= mapBins)
+                continue;
+            const double w = 3.0 - std::abs (j);
+            s += w * envSum[(std::size_t) k];
+            c += w * envCount[(std::size_t) k];
+        }
+        support[(std::size_t) b] = c / 3.0;
+        mean[(std::size_t) b] = c > 1.0e-9 ? s / c : 0.0;
+    }
+    for (int b = 1; b + 1 < mapBins; ++b)
+    {
+        const double e = mean[(std::size_t) b];
+        if (e < 3.0 || support[(std::size_t) b] < 2.0 || ! (e > mean[(std::size_t) (b - 1)] && e >= mean[(std::size_t) (b + 1)]))
+            continue;
+        // Peak position (parabola) and width at half height.
+        const double a = mean[(std::size_t) (b - 1)], c3 = mean[(std::size_t) (b + 1)];
+        const double denom = a - 2.0 * e + c3;
+        const double delta = denom < 0.0 ? std::clamp (0.5 * (a - c3) / denom, -0.5, 0.5) : 0.0;
+        int lo = b, hi = b;
+        while (lo > 0 && mean[(std::size_t) (lo - 1)] > 0.5 * e)
+            --lo;
+        while (hi + 1 < mapBins && mean[(std::size_t) (hi + 1)] > 0.5 * e)
+            ++hi;
+        Candidate c;
+        c.fromPartials = true;
+        c.frequency = kLowHz * std::exp2 ((b + delta) / kEnvBandsPerOctave);
+        const double widthOct = std::max ((hi - lo + 1) / kEnvBandsPerOctave, 1.0 / kEnvBandsPerOctave);
+        const double bandwidth = c.frequency * (std::exp2 (0.5 * widthOct) - std::exp2 (-0.5 * widthOct));
+        c.q = std::clamp (c.frequency / std::max (bandwidth, 1.0e-6), 2.0, 30.0);
+        c.qIsLowerBound = hi == lo;
+        c.prominenceDb = e;
+        // Pitch classes that contributed within +-1/8 octave (6 map bins: the skirts of a Q 8 resonance).
+        std::array<float, 12> classes {};
+        for (int k = std::max (0, b - 6); k <= std::min (mapBins - 1, b + 6); ++k)
+            for (int i = 0; i < 12; ++i)
+                classes[(std::size_t) i] += envClass[(std::size_t) k][(std::size_t) i];
+        int distinct = 0;
+        for (float v : classes)
+            distinct += v >= 0.5f ? 1 : 0;
+        c.sProminence = 1.0 / (1.0 + std::exp (-(e - 3.0)));
+        c.sPersistence = std::min (1.0, support[(std::size_t) b] / 8.0); // ~0.35 s of steady frames with a partial in the band
+        c.sStability = 1.0;
+        c.sHarmonic = 1.0;
+        c.sCrossNote = std::min (1.0, distinct / 3.0);
+        c.confidence = c.sProminence * c.sPersistence * c.sCrossNote;
+        c.suggestedCutDb = -std::min (e, 12.0);
+        out.push_back (c);
+    }
 }
 void ResonanceDetector::findPeaks (const std::vector<double>& db, const std::vector<double>& floor, std::vector<Peak>& out, int maxCount) const
 {
@@ -537,6 +693,7 @@ std::vector<ResonanceDetector::Candidate> ResonanceDetector::candidates (int max
         c.q = std::clamp (c.q, 2.0, 30.0);
         out.push_back (c);
     }
+    envelopeCandidates (out);
     std::sort (out.begin(), out.end(), [] (const Candidate& a, const Candidate& b) { return a.confidence > b.confidence; });
     // One candidate per resonance: the fine structure of the long-term spectrum can leave several local
     // maxima (tracks) on one resonance hill; a candidate within half the bandwidth (at least 1/24 octave)

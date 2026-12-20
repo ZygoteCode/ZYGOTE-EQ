@@ -44,8 +44,20 @@ namespace zygote::eq::dsp
     tonal frames make up at least 20 % of the track's detections, 1 when the material carries no
     confident F0 (adaptation: otherwise noise-borne resonances could never be confirmed). Confidence
     C = product. Suggested cut = -min(P - 3 dB, 12 dB) at Q clamped to 2..30. One candidate per resonance:
-    a weaker candidate within half the bandwidth (at least 1/24 octave) of a stronger one is dropped. The thresholds are design
-    proposals from the research notes, to be calibrated on labelled material. */
+    a weaker candidate within half the bandwidth (at least 1/24 octave) of a stronger one is dropped.
+
+    Second path, on the envelope of the partials (for resonances that show only through the partials of
+    clean tonal material, which the residual spectrum cannot see): in every steady tonal frame, each
+    harmonic's strongest explained peak is compared with a least-squares line through the other partials of its frame within
+    one octave (those within 1/6 octave excluded); the residual (dB) is accumulated in a 1/48-octave map
+    with a leaky integrator of 20 s of tonal frames, together with the pitch class of the note that put it
+    there. A fixed resonance appears as a consistent excess of partials from different notes at the same
+    frequency. Map peaks (smoothed over +-1/24 octave) with a mean residual E >= 3 dB become candidates
+    (fromPartials): S_prom = logistic((E - 3 dB) / 1 dB), S_pers = min(1, samples / 8), S_xnote = min(1,
+    pitch classes within +-1/8 octave / 3), S_stab = S_harm = 1 (fixed bins; harmonicity is the premise);
+    Q from the width at half height, suggested cut -min(E, 12 dB). Both paths share the one-candidate-per-
+    resonance rule. The thresholds are design proposals from the research notes, to be calibrated on
+    labelled material. */
 class ResonanceDetector
 {
 public:
@@ -54,6 +66,7 @@ public:
         double frequency = 0.0, q = 0.0, prominenceDb = 0.0, confidence = 0.0, suggestedCutDb = 0.0;
         double sProminence = 0.0, sPersistence = 0.0, sStability = 0.0, sHarmonic = 0.0, sCrossNote = 0.0;
         bool qIsLowerBound = false;
+        bool fromPartials = false; // found by the partial-envelope path
     };
 
     static constexpr int kMaxTracks = 64;
@@ -101,6 +114,8 @@ private:
     void accumulatePrevious();
     static bool sameF0Set (const std::array<double, kMaxF0>& a, int na, const std::array<double, kMaxF0>& b, int nb);
     void updateTracks (bool activeFrame, double f0);
+    void accumulateEnvelope();
+    void envelopeCandidates (std::vector<Candidate>& out) const;
 
     double fs = 48000.0;
     int n = 8192, hop = 2048;
@@ -116,6 +131,13 @@ private:
     std::array<double, kMaxF0> f0s {}, prevF0s {}, prev2F0s {};
     std::vector<Peak> peaks, framePeaks, prevPeaks;
     std::array<Track, kMaxTracks> tracks {};
+
+    // Partial-envelope map (1/48 octave from 20 Hz).
+    std::vector<double> envSum, envCount;
+    std::vector<std::array<float, 12>> envClass;
+    double envLeak = 0.0;
+    std::array<double, 512> partialLevel {}, partialHz {};
+    std::array<int, 512> partialHarmonic {}, partialF0 {}, partialClass {};
 };
 
 } // namespace zygote::eq::dsp

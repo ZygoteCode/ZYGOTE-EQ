@@ -150,7 +150,7 @@ void AnalysisPanel::paint (juce::Graphics& g)
                 line1 = hz (x.frequency) + "   Q " + (x.qLowerBound ? ">= " : "") + juce::String (x.q, 1) + "   +"
                         + juce::String (x.prominenceDb, 1) + " dB";
                 line2 = "confidence " + juce::String (juce::roundToInt (x.confidence * 100.0)) + " %   suggested cut "
-                        + juce::String (x.cutDb, 1) + " dB";
+                        + juce::String (x.cutDb, 1) + " dB" + (x.fromPartials ? "   via partials" : "");
             }
             else
             {
@@ -243,6 +243,10 @@ juce::String AnalysisPanel::getTooltip()
             return "Put an adaptive band on this resonance (relative detection, cut up to the suggested depth): it acts only when "
                    "the resonance stands out.";
         const auto& x = resonances[(size_t) hover.row];
+        if (x.fromPartials)
+            return "Found through the partials: notes that pass through this region come out louder than their neighbouring "
+                   "partials, consistently across different notes. Confidence = excess (" + juce::String (x.sProm, 2) + ") x amount of "
+                   "evidence (" + juce::String (x.sPers, 2) + ") x number of different notes (" + juce::String (x.sCross, 2) + ").";
         return "Confidence = product of five measured sub-scores: prominence " + juce::String (x.sProm, 2) + ", persistence "
                + juce::String (x.sPers, 2) + ", frequency stability " + juce::String (x.sStab, 2) + ", non-harmonicity "
                + juce::String (x.sHarm, 2) + ", across notes " + juce::String (x.sCross, 2)
