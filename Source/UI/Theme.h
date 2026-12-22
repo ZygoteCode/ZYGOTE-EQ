@@ -29,6 +29,7 @@ namespace colours
     inline const juce::Colour meterLow     { 0xff4fbf8a };
     inline const juce::Colour meterMid     { 0xffe2c24f };
     inline const juce::Colour meterHigh    { 0xffe8615a };
+    inline const juce::Colour dynamic      { 0xfff08a4b }; // dynamic faders (orange: apart from the cyan accent for every colour vision)
 } // namespace colours
 
 inline juce::Font font (float height, bool bold = false)

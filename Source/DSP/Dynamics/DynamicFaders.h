@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DSP/Dynamics/DynamicKernel.h"
 #include "DSP/EqParameters.h"
 #include "DSP/Filters/Svf.h"
 #include "DSP/ZPBA/BandLayout.h"
@@ -27,6 +28,10 @@ namespace zygote::eq::dsp
     matched band-pass at the fader centre with the band's Q, so a lone band reaches exactly g_k at its
     centre; the band-pass coefficients never change while a gain moves, only the feed-forward gains do.
     Off (or every range 0, every gain back at exactly 0 dB): idle() is true and nothing is computed. */
+#if defined(_MSC_VER)
+    #pragma warning(push)
+    #pragma warning(disable : 4324) // padded for the 32-byte aligned bank, as intended
+#endif
 class DynamicFaders
 {
 public:
@@ -59,21 +64,17 @@ private:
 
     double fs = 48000.0;
     LayoutId layoutId = LayoutId::Third31;
-    int numBands = 31, neighbour = 3;
+    int numBands = 31, groups = 8, neighbour = 3;
     bool configured = false, active = false, enabled = false;
     DynamicSettings settings;
-    std::array<double, kMaxBands> range {}, gain {}, level {}, aAttack {}, aEnv {};
-    double aRelease = 0.0, aSlow = 0.0;
-
-    // Detector bank (direct form II transposed), structure of arrays so the band loops vectorise.
-    std::array<double, kMaxBands> b0 {}, b1 {}, b2 {}, a1 {}, a2 {}, s1 {}, s2 {}, env {}, slow {};
+    std::array<double, kMaxBands> range {}, gain {}, level {}, aAttack {}, kTarget {};
     std::array<bool, kMaxBands> primed {};
-    // Audio band-passes (SVF), per lane, and the gain ramp K - 1.
-    std::array<double, kMaxBands> c1 {}, c2 {}, c3 {}, m0 {}, m1 {}, m2 {}, kNow {}, kStep {}, kTarget {};
-    std::array<bool, kMaxBands> wasRunning {};
-    std::array<std::array<double, kMaxBands>, kLanes> as1 {}, as2 {};
-    std::array<int, kMaxBands> running {};
-    int numRunning = 0;
+    double aRelease = 0.0, aSlow = 0.0;
+    DynamicBank bank;
+    DynamicKernel kernel = &dynamicKernelScalar;
 };
+#if defined(_MSC_VER)
+    #pragma warning(pop)
+#endif
 
 } // namespace zygote::eq::dsp

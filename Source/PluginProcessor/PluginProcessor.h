@@ -38,6 +38,8 @@ struct MeterState
     std::atomic<bool> linearPlaying { false }, phaseSwitching { false };
     std::atomic<float> sidechainPeak { 0.0f }; // raise / take
     std::atomic<bool> sidechainPresent { false };
+    std::array<std::atomic<float>, dsp::kMaxBands> dynamicGainDb {}; // dynamic faders, active layout
+    std::atomic<bool> dynamicsActive { false };
 
     static void raise (std::atomic<float>& a, float v) noexcept
     {

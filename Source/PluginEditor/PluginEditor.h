@@ -7,6 +7,7 @@
 #include "DSP/ZPBA/Stability.h"
 #include "Parameters/ParameterLayout.h"
 #include "UI/AdaptivePanel.h"
+#include "UI/DynamicsPanel.h"
 #include "UI/AnalysisPanel.h"
 #include "UI/BandSliders.h"
 #include "UI/Controls.h"
@@ -40,7 +41,7 @@ public:
     /** Pulls meters, analyser data and parameter changes from the processor (also used by the
         off-screen snapshot tool). */
     void refreshFromProcessor();
-    /** Shows one page of the bottom area: 0 graphic faders, 1 adaptive bands, 2 analysis, 3 match. */
+    /** Shows one page of the bottom area: 0 graphic faders, 1 adaptive bands, 2 analysis, 3 match, 4 dynamic faders. */
     void showPage (int page);
     /** Draw mode of the response display (the DRAW switch). */
     void setDrawMode (bool on);
@@ -82,12 +83,13 @@ private:
     ui::MorphStrip morphStrip;
     juce::TextButton drawButton { "DRAW" };
     juce::TextButton copyButton { "COPY" }, matchButton { "MATCH" };
-    juce::TextButton pageButtons[4] { juce::TextButton ("GRAPHIC"), juce::TextButton ("ADAPTIVE"), juce::TextButton ("ANALYSIS"),
-                                      juce::TextButton ("MATCH") };
+    juce::TextButton pageButtons[5] { juce::TextButton ("GRAPHIC"), juce::TextButton ("ADAPTIVE"), juce::TextButton ("ANALYSIS"),
+                                      juce::TextButton ("MATCH"), juce::TextButton ("DYNAMIC") };
 
     ui::ResponseDisplay display;
     ui::BandSliders bands;
     ui::AdaptivePanel adaptivePanel;
+    ui::DynamicsPanel dynamicsPanel;
     ui::AnalysisPanel analysisPanel;
     ui::MatchPanel matchPanel;
     std::unique_ptr<juce::FileChooser> fileChooser;

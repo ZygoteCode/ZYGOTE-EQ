@@ -30,6 +30,14 @@ namespace id
     inline constexpr const char* linQuality = "linQuality";
     inline constexpr const char* gainComp   = "gainComp";
     inline constexpr const char* gainCompWeight = "gainCompWeight";
+    // v4 (0.5.0): dynamic faders (settings shared by every fader; ranges per fader: dynamicRangeId)
+    inline constexpr const char* dynOn      = "dynOn";
+    inline constexpr const char* dynDetect  = "dynDetect";
+    inline constexpr const char* dynThresh  = "dynThresh";
+    inline constexpr const char* dynAttack  = "dynAttack";
+    inline constexpr const char* dynRelease = "dynRelease";
+    inline constexpr const char* dynSens    = "dynSens";
+    inline constexpr const char* dynSource  = "dynSource";
 } // namespace id
 
 /** Adaptive band parameters: "a1_on", "a1_freq", ... "a4_sens". */
@@ -62,6 +70,10 @@ bool isGlobalParameter (const juce::String& parameterId);
     moves the 10-band sliders. */
 juce::String bandId (dsp::LayoutId layout, int band);
 juce::String bandName (dsp::LayoutId layout, int band);
+/** Dynamic range of one fader (0.5.0): "d10_01" .. "d31_31", dB, 0 = static fader. */
+juce::String dynamicRangeId (dsp::LayoutId layout, int band);
+/** The ids of every dynamic-fader parameter (settings and ranges). */
+bool isDynamicParameter (const juce::String& parameterId);
 
 inline constexpr int kStateVersion = 4;
 inline constexpr std::array<double, dsp::kNumAdaptiveBands> kAdaptiveDefaultHz { 200.0, 800.0, 3000.0, 7000.0 };
@@ -123,6 +135,14 @@ private:
     };
     std::array<AdaptiveRaw, dsp::kNumAdaptiveBands> adaptive {};
     std::array<std::array<std::atomic<float>*, dsp::kMaxBands>, dsp::kNumLayouts> gains {};
+    std::atomic<float>* dynOn = nullptr;
+    std::atomic<float>* dynDetect = nullptr;
+    std::atomic<float>* dynThresh = nullptr;
+    std::atomic<float>* dynAttack = nullptr;
+    std::atomic<float>* dynRelease = nullptr;
+    std::atomic<float>* dynSens = nullptr;
+    std::atomic<float>* dynSource = nullptr;
+    std::array<std::array<std::atomic<float>*, dsp::kMaxBands>, dsp::kNumLayouts> dynRanges {};
 };
 
 /** Message thread: copies the current curve of one layout into another layout's sliders by

@@ -21,6 +21,7 @@ add_executable(zygote_eq_tests
     Unit/FirDesignerTests.cpp
     Unit/LinearPhaseTests.cpp
     Unit/AdaptiveTests.cpp
+    Unit/DynamicTests.cpp
     Unit/GainCompensationTests.cpp
     Unit/ResonanceTests.cpp
     Unit/ProblemFinderTests.cpp

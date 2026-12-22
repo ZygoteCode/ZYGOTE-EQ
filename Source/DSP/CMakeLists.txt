@@ -14,6 +14,8 @@ add_library(zygote_eq_dsp STATIC
     Analysis/SpectrumMatcher.cpp
     AdaptiveEQ/AdaptiveBand.cpp
     Dynamics/DynamicFaders.cpp
+    Dynamics/DynamicKernel.cpp
+    Dynamics/DynamicKernelAvx2.cpp
     GainCompensation/GainCompensator.cpp
     Metering/LoudnessMeter.cpp
     PhaseEngine/PartitionedConvolver.cpp
@@ -36,9 +38,9 @@ zygote_apply_compiler_options(zygote_eq_dsp)
 # every other file targets the baseline instruction set.
 if (CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64|X86_64|amd64")
     if (MSVC)
-        set_source_files_properties(Core/SimdDotAvx2.cpp Core/SvfBlockAvx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+        set_source_files_properties(Core/SimdDotAvx2.cpp Core/SvfBlockAvx2.cpp Dynamics/DynamicKernelAvx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
     else()
-        set_source_files_properties(Core/SimdDotAvx2.cpp Core/SvfBlockAvx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
+        set_source_files_properties(Core/SimdDotAvx2.cpp Core/SvfBlockAvx2.cpp Dynamics/DynamicKernelAvx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
     endif()
 endif()
 set_target_properties(zygote_eq_dsp PROPERTIES FOLDER "ZYGOTE EQ")

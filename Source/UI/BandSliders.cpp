@@ -57,11 +57,13 @@ void BandFader::mouseUp (const juce::MouseEvent& e)
 }
 
 //==================================================================================================
-BandSliders::BandSliders (juce::AudioProcessorValueTreeState& s) : state (s)
+BandSliders::BandSliders (juce::AudioProcessorValueTreeState& s, bool dynamicRanges) : state (s), ranges (dynamicRanges)
 {
-    setTitle ("Graphic bands");
-    setDescription ("One fader per band. Ctrl-click selects several bands; selected bands move together. "
-                    "Double-click resets a band; right-click for more actions.");
+    setTitle (ranges ? "Dynamic ranges" : "Graphic bands");
+    setDescription (ranges ? "One dynamic range per band: how far the band may move with its level (0 dB: static). "
+                             "Ctrl-click selects several bands; double-click resets."
+                           : "One fader per band. Ctrl-click selects several bands; selected bands move together. "
+                             "Double-click resets a band; right-click for more actions.");
     setLayout (dsp::LayoutId::Third31);
 }
 
@@ -71,9 +73,23 @@ BandSliders::~BandSliders()
         f->removeListener (this);
 }
 
+juce::String BandSliders::idFor (int band) const
+{
+    return ranges ? params::dynamicRangeId (layout, band) : params::bandId (layout, band);
+}
+
 juce::RangedAudioParameter* BandSliders::parameterFor (int band) const
 {
-    return state.getParameter (params::bandId (layout, band));
+    return state.getParameter (idFor (band));
+}
+
+void BandSliders::setLiveGains (const std::array<float, dsp::kMaxBands>& gainDb)
+{
+    if (gainDb != live)
+    {
+        live = gainDb;
+        repaint();
+    }
 }
 
 void BandSliders::setLayout (dsp::LayoutId l)
@@ -89,9 +105,12 @@ void BandSliders::setLayout (dsp::LayoutId l)
     for (int b = 0; b < bl.numBands; ++b)
     {
         auto* f = faders.add (new BandFader());
-        const auto name = params::bandName (layout, b);
+        const auto name = params::bandName (layout, b) + (ranges ? " dynamic range" : "");
         f->setTitle (name);
-        f->setTooltip (name + ". Drag (Shift: fine), double-click: 0 dB, Ctrl-click: select, right-click: menu.");
+        f->setTooltip (name + (ranges ? ". Negative: cut while the band is above the threshold, positive: boost. " : ". ")
+                       + "Drag (Shift: fine), double-click: 0 dB, Ctrl-click: select, right-click: menu.");
+        if (ranges)
+            f->getProperties().set ("zeqDynamic", true);
         f->onToggleSelection = [this, b] {
             selected[(size_t) b] = ! selected[(size_t) b];
             updateFaderSelectionLook();
@@ -103,7 +122,7 @@ void BandSliders::setLayout (dsp::LayoutId l)
         };
         f->addListener (this);
         addAndMakeVisible (f);
-        attachments.add (new juce::AudioProcessorValueTreeState::SliderAttachment (state, params::bandId (layout, b), *f));
+        attachments.add (new juce::AudioProcessorValueTreeState::SliderAttachment (state, idFor (b), *f));
     }
     updateFaderSelectionLook();
     resized();
@@ -255,6 +274,26 @@ void BandSliders::resized()
         faders[b]->setBounds (juce::Rectangle<float> ((float) r.getX() + w * (float) b, (float) r.getY(), w, (float) r.getHeight())
                                   .toNearestInt()
                                   .reduced (1, 0));
+}
+
+void BandSliders::paintOverChildren (juce::Graphics& g)
+{
+    if (! ranges)
+        return;
+    // What each band does now: a bright bar beside the groove, from 0 dB to the current change.
+    for (int b = 0; b < faders.size() && b < dsp::kMaxBands; ++b)
+    {
+        const float gdb = live[(size_t) b];
+        if (std::abs (gdb) < 0.05f)
+            continue;
+        const auto* f = faders[b];
+        const auto fb = f->getBounds();
+        const float zero = (float) fb.getY() + (float) f->getPositionOfValue (0.0);
+        const float at = (float) fb.getY() + (float) f->getPositionOfValue (juce::jlimit (-dsp::kMaxSliderDb, dsp::kMaxSliderDb, (double) gdb));
+        const float x = (float) fb.getCentreX() + 5.0f;
+        g.setColour (colours::dynamic.brighter (0.4f));
+        g.fillRect (juce::Rectangle<float> (x, juce::jmin (zero, at), 3.0f, juce::jmax (1.0f, std::abs (at - zero))));
+    }
 }
 
 void BandSliders::paint (juce::Graphics& g)

@@ -28,12 +28,12 @@ float getParam (juce::AudioProcessorValueTreeState& s, const juce::String& id)
 }
 } // namespace
 
-TEST_CASE ("Parameter set: 126 parameters with unique stable IDs", "[plugin]")
+TEST_CASE ("Parameter set: 189 parameters with unique stable IDs", "[plugin]")
 {
     juce::ScopedJuceInitialiser_GUI juce;
     ZygoteEqProcessor proc;
     const auto& params = proc.getParameters();
-    CHECK (params.size() == 126); // 70 of version 1 + phase, quality, 2 gain compensation + 4 x 10 adaptive + 4 x 2 (v3) + 4 (v4)
+    CHECK (params.size() == 189); // 70 of v1 + 4 + 4 x 10 adaptive (v2) + 4 x 2 (v3) + 4 focus + 7 dynamics + 56 ranges (v4)
     // New parameters are appended: every earlier index is the one 0.4.0 had.
     REQUIRE (params.size() >= 123);
     CHECK (dynamic_cast<juce::RangedAudioParameter*> (params[121])->getParameterID() == "a4_source");
@@ -46,7 +46,7 @@ TEST_CASE ("Parameter set: 126 parameters with unique stable IDs", "[plugin]")
     for (const char* id : { "layout", "mode", "scale", "width", "hpOn", "hpFreq", "hpSlope", "lpOn", "lpFreq", "lpSlope",
                             "inputGain", "outputGain", "stereo", "bypass", "g10_01", "g10_10", "g15_15", "g31_01", "g31_31",
                             "phase", "linQuality", "gainComp", "gainCompWeight", "a1_on", "a1_freq", "a4_sens", "a1_stereo",
-                            "a4_source", "a1_focus", "a4_focus" })
+                            "a4_source", "a1_focus", "a4_focus", "dynOn", "dynDetect", "dynSource", "d10_01", "d15_15", "d31_31" })
         CHECK (ids.count (id) == 1);
     CHECK (proc.getBypassParameter() != nullptr);
 }
@@ -700,4 +700,72 @@ TEST_CASE ("Threshold learning collects the band's detector level and gives its 
     CHECK (p10 > -80.0);
     proc.cancelLearning();
     CHECK (proc.getLearnStatus().band == -1);
+}
+
+TEST_CASE ("Dynamic faders: sessions and presets from before 0.5.0 load with dynamics off", "[plugin][dynamics]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor a, b;
+    juce::MemoryBlock data;
+    a.getStateInformation (data);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (data.getData(), (int) data.getSize());
+    REQUIRE (xml != nullptr);
+    auto tree = juce::ValueTree::fromXml (*xml);
+    tree.setProperty ("stateVersion", 3, nullptr);
+    for (int i = tree.getNumChildren(); --i >= 0;)
+        if (params::isDynamicParameter (tree.getChild (i).getProperty ("id").toString()))
+            tree.removeChild (i, nullptr);
+    juce::MemoryBlock v3;
+    juce::AudioProcessor::copyXmlToBinary (*tree.createXml(), v3);
+    auto& sb = b.getValueTreeState();
+    setParam (sb, "dynOn", 1.0f);
+    setParam (sb, "d31_17", -6.0f);
+    b.setStateInformation (v3.getData(), (int) v3.getSize());
+    CHECK (getParam (sb, "dynOn") == 0.0f);
+    CHECK (getParam (sb, "d31_17") == 0.0f);
+    // A preset without them: off as well (defaults).
+    setParam (sb, "dynOn", 1.0f);
+    setParam (sb, "d31_17", -6.0f);
+    const juce::String preset = R"({ "schema": "zygote-eq-preset", "schemaVersion": 1, "name": "Old", "parameters": { "g31_17": 3.0 } })";
+    REQUIRE (b.getPresetManager().applyJson (preset, "Old").wasOk());
+    CHECK (getParam (sb, "dynOn") == 0.0f);
+    CHECK (getParam (sb, "d31_17") == 0.0f);
+    // The current format keeps them.
+    setParam (sb, "dynOn", 1.0f);
+    setParam (sb, "d31_17", -6.0f);
+    b.getStateInformation (data);
+    ZygoteEqProcessor c;
+    c.setStateInformation (data.getData(), (int) data.getSize());
+    CHECK (getParam (c.getValueTreeState(), "dynOn") == 1.0f);
+    CHECK (getParam (c.getValueTreeState(), "d31_17") == Approx (-6.0f));
+}
+
+TEST_CASE ("Editor snapshots of every page (manual look, PNG in the build folder)", "[.snapshot]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    auto& s = proc.getValueTreeState();
+    setParam (s, "dynOn", 1.0f);
+    for (int b : { 8, 17, 25 })
+        setParam (s, "d31_" + juce::String (b).paddedLeft ('0', 2), b == 25 ? 4.0f : -6.0f);
+    setParam (s, "g31_17", 3.0f);
+    std::unique_ptr<juce::AudioProcessorEditor> base (proc.createEditorAndMakeActive());
+    auto* editor = dynamic_cast<ZygoteEqEditor*> (base.get());
+    REQUIRE (editor != nullptr);
+    editor->setSize (1280, 860);
+    editor->refreshFromProcessor();
+    const auto dir = juce::File::getCurrentWorkingDirectory().getChildFile ("snapshots");
+    dir.createDirectory();
+    for (int page = 0; page < 5; ++page)
+    {
+        editor->showPage (page);
+        editor->refreshFromProcessor();
+        const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+        juce::FileOutputStream out (dir.getChildFile ("page" + juce::String (page) + ".png"));
+        REQUIRE (out.openedOk());
+        out.setPosition (0);
+        out.truncate();
+        juce::PNGImageFormat png;
+        CHECK (png.writeImageToStream (image, out));
+    }
 }

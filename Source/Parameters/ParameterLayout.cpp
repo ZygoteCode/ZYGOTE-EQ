@@ -31,6 +31,16 @@ juce::String bandId (dsp::LayoutId layout, int band)
     return "g" + juce::String (layoutPrefix (layout)) + "_" + juce::String (band + 1).paddedLeft ('0', 2);
 }
 
+juce::String dynamicRangeId (dsp::LayoutId layout, int band)
+{
+    return "d" + juce::String (layoutPrefix (layout)) + "_" + juce::String (band + 1).paddedLeft ('0', 2);
+}
+
+bool isDynamicParameter (const juce::String& pid)
+{
+    return pid.startsWith ("dyn") || (pid.length() == 6 && pid[0] == 'd' && juce::CharacterFunctions::isDigit (pid[1]) && pid[3] == '_');
+}
+
 juce::String bandName (dsp::LayoutId layout, int band)
 {
     const auto& l = dsp::bandLayout (layout);
@@ -188,6 +198,28 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { adaptiveId (b, adaptive::focus), 4 }, n + "Detector Focus",
                                                                    juce::StringArray { "Wide", "Focused" }, 1));
     }
+    // v4 (0.5.0): dynamic faders, off by default; ranges per fader and layout, 0 dB = static fader.
+    p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id::dynOn, 4 }, "Dynamics", false));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::dynDetect, 4 }, "Dynamics Detection",
+                                                               juce::StringArray { "Relative", "Temporal", "Absolute" }, 1));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id::dynThresh, 4 }, "Dynamics Threshold",
+                                                              juce::NormalisableRange<float> (-60.0f, 24.0f, 0.1f), 3.0f, dbAttr));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id::dynAttack, 4 }, "Dynamics Attack",
+                                                              logRange (0.5f, 100.0f), 10.0f, msAttr));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id::dynRelease, 4 }, "Dynamics Release",
+                                                              logRange (10.0f, 2000.0f), 150.0f, msAttr));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id::dynSens, 4 }, "Dynamics Sensitivity",
+                                                              logRange (0.25f, 4.0f), 1.0f, xAttr));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::dynSource, 4 }, "Dynamics Detector Source",
+                                                               sourceChoices(), 0));
+    for (int l = 0; l < dsp::kNumLayouts; ++l)
+    {
+        const auto layout = static_cast<dsp::LayoutId> (l);
+        for (int b = 0; b < dsp::bandLayout (layout).numBands; ++b)
+            p.push_back (std::make_unique<juce::AudioParameterFloat> (
+                juce::ParameterID { dynamicRangeId (layout, b), 4 }, bandName (layout, b) + " Dynamic Range",
+                juce::NormalisableRange<float> ((float) -dsp::kMaxSliderDb, (float) dsp::kMaxSliderDb, 0.1f), 0.0f, dbAttr));
+    }
     return { p.begin(), p.end() };
 }
 
@@ -240,8 +272,18 @@ ParameterReader::ParameterReader (juce::AudioProcessorValueTreeState& s)
     {
         const auto lid = static_cast<dsp::LayoutId> (l);
         for (int b = 0; b < dsp::bandLayout (lid).numBands; ++b)
+        {
             gains[(std::size_t) l][(std::size_t) b] = raw (s, bandId (lid, b));
+            dynRanges[(std::size_t) l][(std::size_t) b] = raw (s, dynamicRangeId (lid, b));
+        }
     }
+    dynOn = raw (s, id::dynOn);
+    dynDetect = raw (s, id::dynDetect);
+    dynThresh = raw (s, id::dynThresh);
+    dynAttack = raw (s, id::dynAttack);
+    dynRelease = raw (s, id::dynRelease);
+    dynSens = raw (s, id::dynSens);
+    dynSource = raw (s, id::dynSource);
 }
 
 dsp::EqParameters ParameterReader::read() const noexcept
@@ -286,7 +328,18 @@ dsp::EqParameters ParameterReader::read() const noexcept
     }
     for (int l = 0; l < dsp::kNumLayouts; ++l)
         for (int b = 0; b < dsp::bandLayout (static_cast<dsp::LayoutId> (l)).numBands; ++b)
+        {
             p.gains[(std::size_t) l][(std::size_t) b] = gains[(std::size_t) l][(std::size_t) b]->load (relaxed);
+            p.dynamicRange[(std::size_t) l][(std::size_t) b] = dynRanges[(std::size_t) l][(std::size_t) b]->load (relaxed);
+        }
+    auto& d = p.dynamics;
+    d.enabled = dynOn->load (relaxed) >= 0.5f;
+    d.detection = static_cast<dsp::DynamicDetection> (std::clamp (juce::roundToInt (dynDetect->load (relaxed)), 0, dsp::kNumDynamicDetections - 1));
+    d.thresholdDb = dynThresh->load (relaxed);
+    d.attackMs = dynAttack->load (relaxed);
+    d.releaseMs = dynRelease->load (relaxed);
+    d.sensitivity = dynSens->load (relaxed);
+    d.sidechain = juce::roundToInt (dynSource->load (relaxed)) == 1;
     return p;
 }
 

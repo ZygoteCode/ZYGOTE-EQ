@@ -5,6 +5,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <array>
 #include <functional>
 #include <vector>
 
@@ -36,7 +37,8 @@ private:
 class BandSliders final : public juce::Component, private juce::Slider::Listener
 {
 public:
-    explicit BandSliders (juce::AudioProcessorValueTreeState& state);
+    /** dynamicRanges: the faders edit each band's dynamic range (DynamicsPanel) instead of its gain. */
+    explicit BandSliders (juce::AudioProcessorValueTreeState& state, bool dynamicRanges = false);
     ~BandSliders() override;
 
     void setLayout (dsp::LayoutId layout);
@@ -46,7 +48,11 @@ public:
     void selectAll (bool on);
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+
+    /** Dynamic ranges: the change each band makes now (dB), drawn on its fader. */
+    void setLiveGains (const std::array<float, dsp::kMaxBands>& gainDb);
 
     std::function<void()> onSelectionChanged;
     /** Alt-click on a fader: listen to that band alone while the button is held. */
@@ -61,7 +67,11 @@ private:
     juce::RangedAudioParameter* parameterFor (int band) const;
     void updateFaderSelectionLook();
 
+    [[nodiscard]] juce::String idFor (int band) const;
+
     juce::AudioProcessorValueTreeState& state;
+    const bool ranges = false;
+    std::array<float, dsp::kMaxBands> live {};
     dsp::LayoutId layout = dsp::LayoutId::Third31;
     juce::OwnedArray<BandFader> faders;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::SliderAttachment> attachments;

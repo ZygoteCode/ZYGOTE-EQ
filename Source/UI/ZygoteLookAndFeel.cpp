@@ -233,7 +233,7 @@ void ZygoteLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w
     // Graphic-band fader: recessed groove, 0 dB tick, value fill from 0 dB, machined cap.
     const auto bounds = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height);
     const bool selected = (bool) slider.getProperties()["zeqSelected"];
-    const auto accent = selected ? colours::selection : colours::accent;
+    const auto accent = selected ? colours::selection : ((bool) slider.getProperties()["zeqDynamic"] ? colours::dynamic : colours::accent);
     const float cx = bounds.getCentreX();
     const auto groove = juce::Rectangle<float> (4.0f, bounds.getHeight()).withCentre ({ cx, bounds.getCentreY() });
     g.setColour (colours::background);

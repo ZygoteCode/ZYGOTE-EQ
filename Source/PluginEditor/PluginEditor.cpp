@@ -1,5 +1,7 @@
 #include "PluginEditor/PluginEditor.h"
 
+#include <complex>
+
 #include "DSP/Filters/BiquadDesign.h"
 #include "PluginProcessor/PluginProcessor.h"
 
@@ -58,6 +60,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
                          "RMS: plain power. Loudness: K-weighted power (BS.1770), closer to perceived loudness."),
       bands (p.getValueTreeState()),
       adaptivePanel (p.getValueTreeState()),
+      dynamicsPanel (p.getValueTreeState()),
       inputGain (p.getValueTreeState(), params::id::inputGain, "Input", c::metalLight, "Gain before the equalizer."),
       outputGain (p.getValueTreeState(), params::id::outputGain, "Output", c::metalLight, "Gain after the equalizer."),
       scale (p.getValueTreeState(), params::id::scale, "Scale", c::target,
@@ -129,11 +132,12 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     matchButton.onClick = [this] { processor.setLevelMatched (matchButton.getToggleState()); };
 
     // Pages of the bottom area.
-    const char* pageTips[4] = { "Graphic faders (Alt-click a fader to listen to its band).",
+    const char* pageTips[5] = { "Graphic faders (Alt-click a fader to listen to its band).",
                                 "Adaptive bands: act only while their condition holds.",
                                 "Resonance detector and spectral problem finder.",
-                                "Match EQ: move the programme's long-term spectrum towards a reference." };
-    for (int i = 0; i < 4; ++i)
+                                "Match EQ: move the programme's long-term spectrum towards a reference.",
+                                "Dynamic faders: every fader can move with the level of its own band." };
+    for (int i = 0; i < 5; ++i)
     {
         pageButtons[i].setRadioGroupId (4712);
         pageButtons[i].setClickingTogglesState (false);
@@ -213,7 +217,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
              &presetBar, &undoButton, &redoButton, &bypass, &modeSelector, &layoutSelector, &stereoBox, &preButton, &postButton,
              &bandsButton, &diffButton, &rangeButton, &analyzerButton, &phaseSelector, &qualityBox, &gainCompSelector,
              &gainCompWeightBox, &slotButtons[0], &slotButtons[1], &slotButtons[2], &morphStrip, &copyButton, &matchButton,
-             &drawButton, &pageButtons[0], &pageButtons[1], &pageButtons[2], &pageButtons[3], &display, &bands, &adaptivePanel,
+             &drawButton, &pageButtons[0], &pageButtons[1], &pageButtons[2], &pageButtons[3], &pageButtons[4], &display, &bands, &adaptivePanel, &dynamicsPanel,
              &analysisPanel, &matchPanel, &inputMeter, &outputMeter,
              &loudnessReset, &inputGain, &outputGain, &scale, &width, &hpFreq, &lpFreq, &hpOn, &lpOn, &hpSlope, &lpSlope })
         addAndMakeVisible (comp);
@@ -250,10 +254,11 @@ ZygoteEqEditor::~ZygoteEqEditor()
 
 void ZygoteEqEditor::showPage (int newPage)
 {
-    page = juce::jlimit (0, 3, newPage);
-    for (int i = 0; i < 4; ++i)
+    page = juce::jlimit (0, 4, newPage);
+    for (int i = 0; i < 5; ++i)
         pageButtons[i].setToggleState (i == page, juce::dontSendNotification);
     bands.setVisible (page == 0);
+    dynamicsPanel.setVisible (page == 4);
     adaptivePanel.setVisible (page == 1);
     analysisPanel.setVisible (page == 2);
     matchPanel.setVisible (page == 3);
@@ -573,6 +578,31 @@ void ZygoteEqEditor::updateOverlays (const dsp::EqParameters& p)
         }
         o.adaptive.push_back (std::move (a));
     }
+    // Dynamic faders: what they do now, |1 + sum (K_k - 1) BP_k| (parallel band-passes at the fader centres).
+    if (m.dynamicsActive.load())
+    {
+        const auto& bl = dsp::bandLayout (p.layout);
+        const double q = dsp::DynamicFaders::bandQ (p.layout);
+        std::vector<std::complex<double>> sum (freqs.size(), std::complex<double> (1.0, 0.0));
+        bool moving = false;
+        for (int k = 0; k < bl.numBands; ++k)
+        {
+            const float g = m.dynamicGainDb[(size_t) k].load();
+            if (std::abs (g) <= 0.01f)
+                continue;
+            const auto bp = dsp::AdaptiveBand::audioBandPass (std::min (bl.centreHz[(size_t) k], 0.45 * fs), q, fs);
+            const double k1 = std::pow (10.0, g / 20.0) - 1.0;
+            for (size_t i = 0; i < freqs.size(); ++i)
+                sum[i] += k1 * bp.response (dsp::kTwoPi * freqs[i] / fs);
+            moving = true;
+        }
+        if (moving)
+        {
+            for (size_t i = 0; i < freqs.size(); ++i)
+                o.adaptiveTotalDb[i] += (float) (20.0 * std::log10 (std::max (std::abs (sum[i]), 1.0e-6)));
+            anyActive = true;
+        }
+    }
     if (! anyActive)
         o.adaptiveTotalDb.clear();
     o.resonances = resonanceMarks;
@@ -595,6 +625,13 @@ void ZygoteEqEditor::updateOverlays (const dsp::EqParameters& p)
         for (int k = 0; k < dsp::kNumAdaptiveBands; ++k)
             sidechain[(size_t) k] = p.adaptive[(size_t) k].sidechain;
         adaptivePanel.setLive (gains, levels, enabled, relative, sidechain, m.sidechainPresent.load());
+    }
+    if (dynamicsPanel.isVisible())
+    {
+        std::array<float, dsp::kMaxBands> dyn {};
+        for (int k = 0; k < dsp::kMaxBands; ++k)
+            dyn[(size_t) k] = m.dynamicGainDb[(size_t) k].load();
+        dynamicsPanel.setLive (dyn, m.dynamicsActive.load());
     }
 
     // Threshold learning: cancelled if the band's detection changes; when complete, the threshold goes to
@@ -724,6 +761,7 @@ void ZygoteEqEditor::refreshFromProcessor()
     {
         shownLayout = p.layout;
         bands.setLayout (p.layout);
+        dynamicsPanel.setLayout (p.layout);
     }
     const bool changed = ! haveParams || p.layout != lastParams.layout || p.mode != lastParams.mode || p.gains != lastParams.gains
                          || p.width != lastParams.width || p.scale != lastParams.scale || p.hpOn != lastParams.hpOn
@@ -940,15 +978,16 @@ void ZygoteEqEditor::resized()
     const int bottomH = juce::jlimit (190, 300, r.getHeight() * 40 / 100);
     auto bottom = r.removeFromBottom (bottomH);
     auto tabs = bottom.removeFromTop (26);
-    for (auto& b : pageButtons)
+    for (int i : { 0, 4, 1, 2, 3 }) // DYNAMIC next to GRAPHIC
     {
-        b.setBounds (tabs.removeFromLeft (96));
+        pageButtons[i].setBounds (tabs.removeFromLeft (96));
         tabs.removeFromLeft (4);
     }
     drawButton.setBounds (tabs.removeFromRight (64));
     bottom.removeFromTop (4);
     bands.setBounds (bottom);
     adaptivePanel.setBounds (bottom);
+    dynamicsPanel.setBounds (bottom);
     analysisPanel.setBounds (bottom);
     matchPanel.setBounds (bottom);
     r.removeFromBottom (8);

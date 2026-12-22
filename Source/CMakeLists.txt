@@ -28,6 +28,7 @@ target_sources(zygote_eq_plugin_shared INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/ResponseDisplay.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/BandSliders.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/AdaptivePanel.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/DynamicsPanel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/AnalysisPanel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/MatchPanel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/MorphStrip.cpp"

@@ -92,6 +92,7 @@ int main()
         int adaptiveBands = 0;
         GainCompMode gainComp = GainCompMode::Off;
         bool flat = false;
+        bool dynamics = false;
     };
     const Row rows[] = {
         { "31 bands flat (every slider 0 dB), stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Minimum,
@@ -108,6 +109,8 @@ int main()
         { "31 bands linear phase High, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Linear, LinearQuality::High },
         { "31 bands linear phase Max, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Linear, LinearQuality::Max },
         { "31 bands linear phase Ultra, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Linear, LinearQuality::Ultra },
+        { "31 bands + dynamic faders on all 31 (temporal), stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Minimum,
+          LinearQuality::High, 0, GainCompMode::Off, false, true },
         { "everything: linear High + 4 adaptive + programme GC", LayoutId::Third31, BandMode::Precision, true, false, PhaseMode::Linear,
           LinearQuality::High, 4, GainCompMode::Program },
     };
@@ -119,6 +122,10 @@ int main()
             for (auto& set : p.gains)
                 set.fill (0.0);
         p.layout = r.layout;
+        p.dynamics.enabled = r.dynamics;
+        for (auto& v : p.dynamicRange[(std::size_t) static_cast<int> (LayoutId::Third31)])
+            v = r.dynamics ? -6.0 : 0.0;
+        p.dynamics.thresholdDb = -3.0; // temporal: the bands move most of the time
         p.mode = r.mode;
         p.hpOn = p.lpOn = r.pass;
         p.hpSlope = p.lpSlope = 48;

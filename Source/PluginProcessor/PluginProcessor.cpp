@@ -334,6 +334,9 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
         meters.adaptiveLevelDb[(std::size_t) k].store (t.adaptiveLevelDb[(std::size_t) k], relaxed);
     }
     meters.gainCompDb.store (t.gainCompDb, relaxed);
+    for (int k = 0; k < dsp::kMaxBands; ++k)
+        meters.dynamicGainDb[(std::size_t) k].store (t.dynamicGainDb[(std::size_t) k], relaxed);
+    meters.dynamicsActive.store (t.dynamicsActive, relaxed);
     meters.playingLatency.store (t.latencySamples, relaxed);
     meters.linearPlaying.store (t.linearPlaying, relaxed);
     meters.phaseSwitching.store (t.phaseSwitching, relaxed);
@@ -833,6 +836,11 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
         for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
             if (auto* r = state.getParameter (params::adaptiveId (b, params::adaptive::focus)))
                 r->setValueNotifyingHost (0.0f);
+        // No dynamic faders before 0.5.0: their defaults (off, every range 0 dB).
+        for (auto* p : getParameters())
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
+                if (params::isDynamicParameter (r->getParameterID()))
+                    r->setValueNotifyingHost (r->getDefaultValue());
     }
     suppressBlendTracking.store (false);
 

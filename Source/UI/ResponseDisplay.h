@@ -40,7 +40,7 @@ public:
             std::vector<float> db; // current response of the band at the display frequencies
         };
         std::vector<Adaptive> adaptive;
-        std::vector<float> adaptiveTotalDb; // sum of the band curves, added to the actual response
+        std::vector<float> adaptiveTotalDb; // what the adaptive bands and dynamic faders do now, added to the actual response
         std::vector<std::pair<float, float>> resonances; // frequency, confidence
         std::vector<std::pair<float, float>> problemRegions; // low, high (Hz)
         bool auditioning = false;
