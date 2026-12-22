@@ -20,19 +20,19 @@ void FirDesigner::prepare (int fftOrder, int oversample)
     binsOver.assign ((std::size_t) (m / 2 + 1), {});
 }
 
-void FirDesigner::sampleMagnitude (const EqDesign& design, double fs, int points, std::vector<double>& out) noexcept
+void FirDesigner::sampleMagnitude (const EqDesign& design, double fs, int points, double* out) noexcept
 {
     for (int k = 0; k <= points / 2; ++k)
     {
         // DC and Nyquist are evaluated just inside the band (high-pass zeros make DC exactly 0).
         const double f = std::clamp ((double) k * fs / (double) points, 1.0e-3, 0.5 * fs * (1.0 - 1.0e-9));
-        out[(std::size_t) k] = std::sqrt (design.magnitudeSquared (BiquadCoefficients::sinHalfSquared (kTwoPi * f / fs)));
+        out[k] = std::sqrt (design.magnitudeSquared (BiquadCoefficients::sinHalfSquared (kTwoPi * f / fs)));
     }
 }
 
 void FirDesigner::designLinear (const EqDesign& design, double fs, double* ir) noexcept
 {
-    sampleMagnitude (design, fs, n, magnitude);
+    sampleMagnitude (design, fs, n, magnitude.data());
     for (int k = 0; k <= n / 2; ++k)
         bins[(std::size_t) k] = { (k % 2 == 0 ? 1.0 : -1.0) * magnitude[(std::size_t) k], 0.0 }; // delay N/2
     fft->inverse (bins.data(), ir);
@@ -40,9 +40,14 @@ void FirDesigner::designLinear (const EqDesign& design, double fs, double* ir) n
 
 void FirDesigner::designLinearWindowed (const EqDesign& design, double fs, double taper, double* ir) noexcept
 {
-    sampleMagnitude (design, fs, m, magnitudeOver);
+    sampleMagnitude (design, fs, m, magnitudeOver.data());
+    designLinearWindowedFromGrid (magnitudeOver.data(), taper, ir);
+}
+
+void FirDesigner::designLinearWindowedFromGrid (const double* grid, double taper, double* ir) noexcept
+{
     for (int k = 0; k <= m / 2; ++k)
-        binsOver[(std::size_t) k] = { magnitudeOver[(std::size_t) k], 0.0 }; // zero phase
+        binsOver[(std::size_t) k] = { grid[k], 0.0 }; // zero phase
     fftOver->inverse (binsOver.data(), bufferOver.data());                  // h0[t] = h0[M - t]
     const double r = clamp01 (taper);
     const double half = 0.5 * n, taperLength = r * half;
@@ -59,7 +64,7 @@ void FirDesigner::designLinearWindowed (const EqDesign& design, double fs, doubl
 
 void FirDesigner::designMixed (const EqDesign& design, double fs, double alpha, int delay, double* ir) noexcept
 {
-    sampleMagnitude (design, fs, n, magnitude);
+    sampleMagnitude (design, fs, n, magnitude.data());
     const double a = clamp01 (alpha);
     // Real cepstrum of the magnitude.
     for (int k = 0; k <= n / 2; ++k)

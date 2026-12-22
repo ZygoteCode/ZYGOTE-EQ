@@ -68,6 +68,11 @@ public:
     /** Stops playing (linear phase deselected); call at a silent point. */
     void stopPlaying() noexcept;
     [[nodiscard]] bool isPlaying() const noexcept { return playing; }
+    /** The playing response is a 2 x 2 system (per-fader stereo placement): its outputs already hold the
+        routing, so the caller routes them as Stereo. */
+    [[nodiscard]] bool playingIsMatrix() const noexcept { return playing && activeSlot >= 0 && slotMatrix[(std::size_t) activeSlot]; }
+    /** Feed the two cross convolvers (left to right, right to left) while a 2 x 2 response may be needed. */
+    void setCrossFeeding (bool on) noexcept;
     [[nodiscard]] LinearQuality playingQuality() const noexcept { return activeQuality; }
     /** Latency of the playing response (0 when none plays). */
     [[nodiscard]] int latencySamples() const noexcept;
@@ -88,12 +93,21 @@ private:
     static bool sameCurve (const EqParameters& a, const EqParameters& b) noexcept;
     void load (int slot, const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept;
     void finishFade() noexcept;
+    void loadMatrix (int slot, const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept;
     void offer (int slot) noexcept;
     void discardIncoming() noexcept;
 
     double fs = 48000.0;
     int channels = 2;
     std::array<PartitionedConvolver, kMaxChannels> conv;
+    // Per-fader stereo placement: cross[0] filters the right input into the left output (H_LR), cross[1] the
+    // left input into the right output (H_RL); conv[] then hold H_LL and H_RR.
+    std::array<PartitionedConvolver, kMaxChannels> cross;
+    std::array<std::array<double, kMaxChunk>, kMaxChannels> cross0 {}, cross1 {};
+    std::array<bool, 2> slotMatrix { false, false };
+    bool crossFeeding = false;
+    int crossFed = 0;
+    std::vector<double> groupMagnitude, gridLL, gridLR, gridRL, gridRR; // service thread scratch
     std::array<FirDesigner, kNumLinearQualities> designers;
     std::vector<double> ir;
     std::array<std::array<double, kMaxChunk>, kMaxChannels> out0 {}, out1 {};

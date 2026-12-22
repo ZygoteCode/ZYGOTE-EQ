@@ -239,6 +239,17 @@ void BandSliders::showMenu (int band)
     m.addItem (6, "Invert curve (selection, or all bands)");
     m.addItem (7, "Flatten selection to its average", count > 1);
     m.addItem (8, "Halve curve (selection, or all bands)");
+    if (! ranges)
+    {
+        // Stereo placement of this band (or of the selection): where its boost or cut acts.
+        juce::PopupMenu placement;
+        const int current = juce::roundToInt (state.getRawParameterValue (params::routeId (layout, band))->load());
+        const char* tips[] = { "Global (follows the stereo mode)", "Stereo (both channels)", "Mid", "Side", "Left", "Right" };
+        for (int r = 0; r < 6; ++r)
+            placement.addItem (100 + r, tips[r], true, r == current);
+        m.addSeparator();
+        m.addSubMenu (count > 0 ? "Stereo placement (selection)" : "Stereo placement", placement);
+    }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (faders[band]), [this, band, count, sum] (int r) {
         auto inScope = [this, count] (int b) { return count == 0 || selected[(size_t) b]; };
         switch (r)
@@ -256,7 +267,18 @@ void BandSliders::showMenu (int band)
                 break;
             }
             case 8: applyToSelection ([inScope] (int b, float v) { return inScope (b) ? std::round (v * 5.0f) / 10.0f : v; }); break;
-            default: break;
+            default:
+                if (r >= 100 && r < 106)
+                    for (int b = 0; b < faders.size(); ++b)
+                        if ((count == 0 && b == band) || (count > 0 && selected[(size_t) b]))
+                            if (auto* p = state.getParameter (params::routeId (layout, b)))
+                            {
+                                p->beginChangeGesture();
+                                p->setValueNotifyingHost (p->convertTo0to1 ((float) (r - 100)));
+                                p->endChangeGesture();
+                            }
+                repaint();
+                break;
         }
     });
 }
@@ -279,7 +301,25 @@ void BandSliders::resized()
 void BandSliders::paintOverChildren (juce::Graphics& g)
 {
     if (! ranges)
+    {
+        // Stereo placement tags on faders that do not follow the stereo mode.
+        static const char* tags[] = { "", "LR", "M", "S", "L", "R" };
+        g.setFont (font (9.5f));
+        for (int b = 0; b < faders.size(); ++b)
+        {
+            auto* raw = state.getRawParameterValue (params::routeId (layout, b));
+            const int r = raw != nullptr ? juce::jlimit (0, 5, juce::roundToInt (raw->load())) : 0;
+            if (r == 0)
+                continue;
+            const auto fb = faders[b]->getBounds();
+            const auto tag = juce::Rectangle<float> (16.0f, 11.0f).withCentre ({ (float) fb.getCentreX(), (float) fb.getY() + 7.0f });
+            g.setColour (colours::panelRaised);
+            g.fillRoundedRectangle (tag, 2.5f);
+            g.setColour (colours::selection.withAlpha (0.9f));
+            g.drawText (tags[r], tag, juce::Justification::centred);
+        }
         return;
+    }
     // What each band does now: a bright bar beside the groove, from 0 dB to the current change.
     for (int b = 0; b < faders.size() && b < dsp::kMaxBands; ++b)
     {

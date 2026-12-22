@@ -78,6 +78,19 @@ struct AdaptiveSettings
     bool operator== (const AdaptiveSettings&) const = default;
 };
 
+/** Stereo placement of one fader (0.5.0): Global follows the equalizer's stereo mode. */
+enum class FaderRoute : int
+{
+    Global = 0,
+    Stereo,
+    Mid,
+    Side,
+    Left,
+    Right,
+    Count
+};
+inline constexpr int kNumFaderRoutes = static_cast<int> (FaderRoute::Count);
+
 /** Detection of the dynamic faders (DynamicFaders). */
 enum class DynamicDetection : int
 {
@@ -129,6 +142,16 @@ struct EqParameters
     std::array<AdaptiveSettings, kNumAdaptiveBands> adaptive {};
     DynamicSettings dynamics {};
     std::array<std::array<double, kMaxBands>, kNumLayouts> dynamicRange {}; // dB per fader and layout (0 = static)
+    std::array<std::array<FaderRoute, kMaxBands>, kNumLayouts> routes {};   // stereo placement per fader and layout
+
+    /** Where a fader of the active layout acts: its own placement, or the stereo mode for Global. */
+    [[nodiscard]] StereoMode routeOf (int band) const noexcept
+    {
+        const auto r = routes[(std::size_t) static_cast<int> (layout)][(std::size_t) band];
+        return r == FaderRoute::Global ? stereo : static_cast<StereoMode> (static_cast<int> (r) - 1);
+    }
+    /** Some fader of the active layout acts somewhere else than the stereo mode (per-fader placement in use). */
+    [[nodiscard]] bool hasRoutedFaders() const noexcept;
     bool bypass = false;
 
     [[nodiscard]] const std::array<double, kMaxBands>& activeGains() const noexcept
@@ -138,5 +161,29 @@ struct EqParameters
 };
 
 inline constexpr double kMaxSliderDb = 18.0;
+
+/** The curve of one stereo placement: the faders placed there (others at 0 dB); the pass filters stay
+    with the stereo mode's own group. */
+inline EqParameters placementGroup (const EqParameters& p, StereoMode route) noexcept
+{
+    EqParameters q = p;
+    auto& g = q.gains[(std::size_t) static_cast<int> (p.layout)];
+    for (int b = 0; b < bandLayout (p.layout).numBands; ++b)
+        if (p.routeOf (b) != route)
+            g[(std::size_t) b] = 0.0;
+    if (route != p.stereo)
+        q.hpOn = q.lpOn = false;
+    q.stereo = route;
+    return q;
+}
+
+inline bool EqParameters::hasRoutedFaders() const noexcept
+{
+    const int n = bandLayout (layout).numBands;
+    for (int b = 0; b < n; ++b)
+        if (routeOf (b) != stereo)
+            return true;
+    return false;
+}
 
 } // namespace zygote::eq::dsp

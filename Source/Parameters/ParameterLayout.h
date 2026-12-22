@@ -72,6 +72,9 @@ juce::String bandId (dsp::LayoutId layout, int band);
 juce::String bandName (dsp::LayoutId layout, int band);
 /** Dynamic range of one fader (0.5.0): "d10_01" .. "d31_31", dB, 0 = static fader. */
 juce::String dynamicRangeId (dsp::LayoutId layout, int band);
+/** Stereo placement of one fader (0.5.0): "r10_01" .. "r31_31", Global / Stereo / Mid / Side / Left / Right. */
+juce::String routeId (dsp::LayoutId layout, int band);
+const juce::StringArray& routeChoices();
 /** The ids of every dynamic-fader parameter (settings and ranges). */
 bool isDynamicParameter (const juce::String& parameterId);
 
@@ -143,6 +146,7 @@ private:
     std::atomic<float>* dynSens = nullptr;
     std::atomic<float>* dynSource = nullptr;
     std::array<std::array<std::atomic<float>*, dsp::kMaxBands>, dsp::kNumLayouts> dynRanges {};
+    std::array<std::array<std::atomic<float>*, dsp::kMaxBands>, dsp::kNumLayouts> routes {};
 };
 
 /** Message thread: copies the current curve of one layout into another layout's sliders by

@@ -41,8 +41,14 @@ public:
     void designLinearWindowed (const EqDesign& design, double fs, double taper, double* ir) noexcept;
     void designMixed (const EqDesign& design, double fs, double alpha, int delay, double* ir) noexcept;
 
+    /** Window method on any real zero-phase response (signs allowed): grid[k] = H(k fs / gridSize()),
+        k = 0 .. gridSize() / 2 (per-fader stereo placement builds its 2 x 2 responses this way). */
+    void designLinearWindowedFromGrid (const double* grid, double taper, double* ir) noexcept;
+    [[nodiscard]] int gridSize() const noexcept { return m; }
+    /** |H| of a design at k fs / points, k = 0 .. points / 2 (DC and Nyquist just inside the band). */
+    static void sampleMagnitude (const EqDesign& design, double fs, int points, double* out) noexcept;
+
 private:
-    void sampleMagnitude (const EqDesign& design, double fs, int points, std::vector<double>& out) noexcept;
 
     int n = 4096, m = 16384;
     std::unique_ptr<RealFft> fft, fftOver;

@@ -28,12 +28,12 @@ float getParam (juce::AudioProcessorValueTreeState& s, const juce::String& id)
 }
 } // namespace
 
-TEST_CASE ("Parameter set: 189 parameters with unique stable IDs", "[plugin]")
+TEST_CASE ("Parameter set: 245 parameters with unique stable IDs", "[plugin]")
 {
     juce::ScopedJuceInitialiser_GUI juce;
     ZygoteEqProcessor proc;
     const auto& params = proc.getParameters();
-    CHECK (params.size() == 189); // 70 of v1 + 4 + 4 x 10 adaptive (v2) + 4 x 2 (v3) + 4 focus + 7 dynamics + 56 ranges (v4)
+    CHECK (params.size() == 245); // 70 of v1 + 4 + 4 x 10 adaptive (v2) + 4 x 2 (v3) + 4 focus + 7 dynamics + 56 ranges + 56 placements (v4)
     // New parameters are appended: every earlier index is the one 0.4.0 had.
     REQUIRE (params.size() >= 123);
     CHECK (dynamic_cast<juce::RangedAudioParameter*> (params[121])->getParameterID() == "a4_source");
@@ -46,7 +46,7 @@ TEST_CASE ("Parameter set: 189 parameters with unique stable IDs", "[plugin]")
     for (const char* id : { "layout", "mode", "scale", "width", "hpOn", "hpFreq", "hpSlope", "lpOn", "lpFreq", "lpSlope",
                             "inputGain", "outputGain", "stereo", "bypass", "g10_01", "g10_10", "g15_15", "g31_01", "g31_31",
                             "phase", "linQuality", "gainComp", "gainCompWeight", "a1_on", "a1_freq", "a4_sens", "a1_stereo",
-                            "a4_source", "a1_focus", "a4_focus", "dynOn", "dynDetect", "dynSource", "d10_01", "d15_15", "d31_31" })
+                            "a4_source", "a1_focus", "a4_focus", "dynOn", "dynDetect", "dynSource", "d10_01", "d15_15", "d31_31", "r10_01", "r31_31" })
         CHECK (ids.count (id) == 1);
     CHECK (proc.getBypassParameter() != nullptr);
 }
@@ -749,6 +749,9 @@ TEST_CASE ("Editor snapshots of every page (manual look, PNG in the build folder
     for (int b : { 8, 17, 25 })
         setParam (s, "d31_" + juce::String (b).paddedLeft ('0', 2), b == 25 ? 4.0f : -6.0f);
     setParam (s, "g31_17", 3.0f);
+    setParam (s, "r31_17", 2.0f); // Mid
+    setParam (s, "g31_24", -4.0f);
+    setParam (s, "r31_24", 3.0f); // Side
     std::unique_ptr<juce::AudioProcessorEditor> base (proc.createEditorAndMakeActive());
     auto* editor = dynamic_cast<ZygoteEqEditor*> (base.get());
     REQUIRE (editor != nullptr);

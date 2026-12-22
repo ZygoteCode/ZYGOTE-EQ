@@ -40,13 +40,21 @@ void LinearPhaseEngine::prepare (double sampleRate, int numChannels)
     fs = sampleRate > 0.0 ? sampleRate : 48000.0;
     channels = std::clamp (numChannels, 1, kMaxChannels);
     const int nMax = firLength (fs, static_cast<LinearQuality> (kNumLinearQualities - 1));
-    for (auto& c : conv)
-    {
-        c.prepare (kBlock, nMax, true);
-        c.setSlotEnabled (0, false);
-        c.setSlotEnabled (1, false);
-    }
+    for (auto* bank : { &conv, &cross })
+        for (auto& c : *bank)
+        {
+            c.prepare (kBlock, nMax, true);
+            c.setSlotEnabled (0, false);
+            c.setSlotEnabled (1, false);
+        }
     ir.assign ((std::size_t) nMax, 0.0);
+    const auto points = (std::size_t) (nMax * kFirOversample / 2 + 1);
+    groupMagnitude.assign (points * (std::size_t) kNumStereoModes, 1.0);
+    for (auto* g : { &gridLL, &gridLR, &gridRL, &gridRR })
+        g->assign (points, 0.0);
+    slotMatrix = { false, false };
+    crossFeeding = false;
+    crossFed = 0;
     int size = 1;
     while (size < nMax / 2 + kMaxChunk + 1)
         size <<= 1;
@@ -74,6 +82,8 @@ void LinearPhaseEngine::reset() noexcept
 {
     for (auto& c : conv)
         c.reset();
+    for (auto& c : cross)
+        c.reset();
     for (auto& d : delay)
         std::fill (d.begin(), d.end(), 0.0);
     delayWrite = 0;
@@ -82,6 +92,21 @@ void LinearPhaseEngine::reset() noexcept
 int LinearPhaseEngine::latencySamples() const noexcept
 {
     return playing ? latencyFor (fs, activeQuality) : 0;
+}
+
+void LinearPhaseEngine::setCrossFeeding (bool on) noexcept
+{
+    // Also while a 2 x 2 response plays or waits: its cross terms must keep running until it is replaced.
+    on = (on || (activeSlot >= 0 && slotMatrix[(std::size_t) activeSlot]) || (incomingSlot >= 0 && slotMatrix[(std::size_t) incomingSlot]))
+         && channels > 1;
+    if (on && ! crossFeeding)
+    {
+        // Starting to feed: the cross histories restart from silence and must fill before a 2 x 2 response plays.
+        for (auto& c : cross)
+            c.reset();
+        crossFed = 0;
+    }
+    crossFeeding = on;
 }
 
 void LinearPhaseEngine::offer (int slot) noexcept
@@ -135,12 +160,18 @@ void LinearPhaseEngine::tick() noexcept
                 requestedQuality = -1;
             for (auto& c : conv)
                 c.setSlotEnabled (r, true);
+            for (auto& c : cross)
+                c.setSlotEnabled (r, slotMatrix[(std::size_t) r]);
         }
     }
-    const bool historyFull = fed >= firLength (fs, incomingQuality) + kBlock;
+    const bool matrix = incomingSlot >= 0 && slotMatrix[(std::size_t) incomingSlot];
+    const bool historyFull = fed >= firLength (fs, incomingQuality) + kBlock
+                             && (! matrix || (crossFeeding && crossFed >= firLength (fs, incomingQuality) + kBlock));
     if (incomingSlot >= 0 && ! fading && ! pendingSwitch && conv[0].isSlotValid (incomingSlot) && historyFull)
     {
-        if (playing && incomingQuality == activeQuality)
+        // A change between a plain and a 2 x 2 response changes the routing too: it switches at silence.
+        const bool sameKind = activeSlot < 0 || slotMatrix[(std::size_t) activeSlot] == matrix;
+        if (playing && incomingQuality == activeQuality && sameKind)
         {
             fading = true;
             fade = 0.0;
@@ -156,8 +187,12 @@ void LinearPhaseEngine::finishFade() noexcept
 {
     const int old = activeSlot;
     if (old >= 0)
+    {
         for (auto& c : conv)
             c.setSlotEnabled (old, false);
+        for (auto& c : cross)
+            c.setSlotEnabled (old, false);
+    }
     activeSlot = incomingSlot;
     activeQuality = incomingQuality;
     incomingSlot = -1;
@@ -179,6 +214,8 @@ void LinearPhaseEngine::discardIncoming() noexcept
 {
     for (auto& c : conv)
         c.setSlotEnabled (incomingSlot, false);
+    for (auto& c : cross)
+        c.setSlotEnabled (incomingSlot, false);
     const int slot = incomingSlot;
     incomingSlot = -1;
     pendingSwitch = false;
@@ -193,8 +230,12 @@ void LinearPhaseEngine::stopPlaying() noexcept
     if (incomingSlot >= 0)
         discardIncoming();
     if (activeSlot >= 0)
+    {
         for (auto& c : conv)
             c.setSlotEnabled (activeSlot, false); // parked: kept, not computed
+        for (auto& c : cross)
+            c.setSlotEnabled (activeSlot, false);
+    }
     playing = false;
     pendingSwitch = false;
 }
@@ -216,6 +257,15 @@ void LinearPhaseEngine::process (const double* const* in, double* const* wet, do
     fed = std::min (fed + n, 1 << 30);
     for (int c = 0; c < C; ++c)
         conv[(std::size_t) c].process (in[c], out0[(std::size_t) c].data(), out1[(std::size_t) c].data(), n);
+    const bool crossOn = crossFeeding && C > 1;
+    if (crossOn)
+    {
+        crossFed = std::min (crossFed + n, 1 << 30);
+        cross[0].process (in[1], cross0[0].data(), cross1[0].data(), n); // right -> left
+        cross[1].process (in[0], cross0[1].data(), cross1[1].data(), n); // left -> right
+    }
+    const bool activeMatrix = crossOn && activeSlot >= 0 && slotMatrix[(std::size_t) activeSlot];
+    const bool incomingMatrix = crossOn && incomingSlot >= 0 && slotMatrix[(std::size_t) incomingSlot];
 
     for (int i = 0; i < n; ++i)
     {
@@ -227,10 +277,15 @@ void LinearPhaseEngine::process (const double* const* in, double* const* wet, do
             dry[c][i] = d[(std::size_t) ((delayWrite - latency) & delayMask)];
             const auto& a = activeSlot == 1 ? out1[(std::size_t) c] : out0[(std::size_t) c];
             double y = playing && activeSlot >= 0 ? a[(std::size_t) i] : 0.0;
+            if (activeMatrix && playing)
+                y += (activeSlot == 1 ? cross1 : cross0)[(std::size_t) c][(std::size_t) i];
             if (fading)
             {
                 const auto& b = incomingSlot == 1 ? out1[(std::size_t) c] : out0[(std::size_t) c];
-                y += fade * (b[(std::size_t) i] - y);
+                double z = b[(std::size_t) i];
+                if (incomingMatrix)
+                    z += (incomingSlot == 1 ? cross1 : cross0)[(std::size_t) c][(std::size_t) i];
+                y += fade * (z - y);
             }
             wet[c][i] = y;
         }
@@ -246,13 +301,26 @@ void LinearPhaseEngine::process (const double* const* in, double* const* wet, do
 
 bool LinearPhaseEngine::sameCurve (const EqParameters& a, const EqParameters& b) noexcept
 {
-    return a.layout == b.layout && a.mode == b.mode && a.activeGains() == b.activeGains() && a.width == b.width && a.scale == b.scale
-           && a.hpOn == b.hpOn && a.hpFreq == b.hpFreq && a.hpSlope == b.hpSlope && a.lpOn == b.lpOn && a.lpFreq == b.lpFreq
-           && a.lpSlope == b.lpSlope;
+    const bool plain = a.layout == b.layout && a.mode == b.mode && a.activeGains() == b.activeGains() && a.width == b.width && a.scale == b.scale
+                       && a.hpOn == b.hpOn && a.hpFreq == b.hpFreq && a.hpSlope == b.hpSlope && a.lpOn == b.lpOn && a.lpFreq == b.lpFreq
+                       && a.lpSlope == b.lpSlope;
+    if (! plain)
+        return false;
+    const auto layout = (std::size_t) static_cast<int> (a.layout);
+    if (a.routes[layout] != b.routes[layout])
+        return false;
+    // With per-fader placement the stereo mode is part of the response (it places the Global faders).
+    return ! (a.hasRoutedFaders() || b.hasRoutedFaders()) || a.stereo == b.stereo;
 }
 
 void LinearPhaseEngine::load (int slot, const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept
 {
+    if (channels > 1 && p.hasRoutedFaders())
+    {
+        loadMatrix (slot, p, solver, q);
+        return;
+    }
+    slotMatrix[(std::size_t) slot] = false;
     const auto design = makeDesign (p, fs, solver);
     const int qi = static_cast<int> (q);
     const int n = firLength (fs, q);
@@ -262,6 +330,74 @@ void LinearPhaseEngine::load (int slot, const EqParameters& p, GraphicSolver& so
     designer.designLinearWindowed (design, fs, kFirTaper, ir.data());
     for (int c = 0; c < channels; ++c)
         conv[(std::size_t) c].setImpulseResponse (slot, ir.data(), n);
+}
+
+void LinearPhaseEngine::loadMatrix (int slot, const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept
+{
+    const int qi = static_cast<int> (q);
+    const int n = firLength (fs, q);
+    auto& designer = designers[(std::size_t) qi];
+    if (! designer.isPrepared() || designer.size() != n)
+        designer.prepare (log2Of (n), kFirOversample);
+    const int m = designer.gridSize(), points = m / 2 + 1;
+    // |H| of every placement group (1 where a group is empty), each solved by ZPBA on its own faders.
+    std::array<bool, kNumStereoModes> present {};
+    present[(std::size_t) static_cast<int> (p.stereo)] = true;
+    for (int b = 0; b < bandLayout (p.layout).numBands; ++b)
+        present[(std::size_t) static_cast<int> (p.routeOf (b))] = true;
+    for (int r = 0; r < kNumStereoModes; ++r)
+    {
+        double* mag = groupMagnitude.data() + (std::size_t) r * (std::size_t) points;
+        if (present[(std::size_t) r])
+            FirDesigner::sampleMagnitude (makeDesign (placementGroup (p, static_cast<StereoMode> (r)), fs, solver), fs, m, mag);
+        else
+            std::fill (mag, mag + points, 1.0);
+    }
+    // The 2 x 2 system per frequency, stages in the order the minimum-phase path runs them: the stereo
+    // mode's group first, then the other placements by index (Stereo, Mid, Side, Left, Right).
+    std::array<int, kNumStereoModes> order {};
+    int count = 0;
+    order[(std::size_t) count++] = static_cast<int> (p.stereo);
+    for (int r = 0; r < kNumStereoModes; ++r)
+        if (r != static_cast<int> (p.stereo) && present[(std::size_t) r])
+            order[(std::size_t) count++] = r;
+    for (int k = 0; k < points; ++k)
+    {
+        double t00 = 1.0, t01 = 0.0, t10 = 0.0, t11 = 1.0;
+        for (int s = 0; s < count; ++s)
+        {
+            const int r = order[(std::size_t) s];
+            const double g = groupMagnitude[(std::size_t) r * (std::size_t) points + (std::size_t) k];
+            double a = g, b = 0.0, c = 0.0, d = g; // Stereo
+            switch (static_cast<StereoMode> (r))
+            {
+                case StereoMode::Mid:   a = d = 0.5 * (g + 1.0); b = c = 0.5 * (g - 1.0); break;
+                case StereoMode::Side:  a = d = 0.5 * (1.0 + g); b = c = 0.5 * (1.0 - g); break;
+                case StereoMode::Left:  a = g; b = c = 0.0; d = 1.0; break;
+                case StereoMode::Right: a = 1.0; b = c = 0.0; d = g; break;
+                case StereoMode::Stereo:
+                case StereoMode::Count:
+                default: break;
+            }
+            // T = stage * T
+            const double n00 = a * t00 + b * t10, n01 = a * t01 + b * t11;
+            const double n10 = c * t00 + d * t10, n11 = c * t01 + d * t11;
+            t00 = n00; t01 = n01; t10 = n10; t11 = n11;
+        }
+        gridLL[(std::size_t) k] = t00;
+        gridLR[(std::size_t) k] = t01; // right input -> left output
+        gridRL[(std::size_t) k] = t10; // left input -> right output
+        gridRR[(std::size_t) k] = t11;
+    }
+    designer.designLinearWindowedFromGrid (gridLL.data(), kFirTaper, ir.data());
+    conv[0].setImpulseResponse (slot, ir.data(), n);
+    designer.designLinearWindowedFromGrid (gridRR.data(), kFirTaper, ir.data());
+    conv[1].setImpulseResponse (slot, ir.data(), n);
+    designer.designLinearWindowedFromGrid (gridLR.data(), kFirTaper, ir.data());
+    cross[0].setImpulseResponse (slot, ir.data(), n);
+    designer.designLinearWindowedFromGrid (gridRL.data(), kFirTaper, ir.data());
+    cross[1].setImpulseResponse (slot, ir.data(), n);
+    slotMatrix[(std::size_t) slot] = true;
 }
 
 bool LinearPhaseEngine::service (const EqParameters& p, GraphicSolver& solver) noexcept
@@ -294,6 +430,13 @@ void LinearPhaseEngine::designNow (const EqParameters& p, GraphicSolver& solver,
         c.setSlotEnabled (0, true);
         c.setSlotEnabled (1, false);
     }
+    for (auto& c : cross)
+    {
+        c.setSlotEnabled (0, slotMatrix[0]);
+        c.setSlotEnabled (1, false);
+    }
+    crossFeeding = slotMatrix[0];
+    crossFed = 1 << 30;
     activeSlot = 0;
     activeQuality = q;
     incomingSlot = -1;

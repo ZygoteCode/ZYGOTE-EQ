@@ -14,6 +14,7 @@
 #include <cstring>
 #include <memory>
 #include <random>
+#include <utility>
 #include <vector>
 
 using namespace zygote::eq::dsp;
@@ -283,4 +284,89 @@ TEST_CASE ("Dynamic faders: cost of 31 dynamic faders (measurement)", "[.perf]")
         WARN (names[variant] << ": " << 100.0 * best / 10.0 << " % of a core");
     }
     simd::setAvx2Allowed (true);
+}
+
+namespace
+{
+/** Steady sine (left = a, right = b) through the equalizer; output level of each channel in dB re 1. */
+std::pair<double, double> placementGainsDb (const EqParameters& p, double f, double a, double b)
+{
+    const double fs = 48000.0;
+    EqProcessor eq;
+    eq.setParameters (p);
+    eq.prepare (fs, 256, 2);
+    GraphicSolver service;
+    const int total = (int) (2.5 * fs);
+    std::vector<float> l (256), r (256);
+    float* ptr[2] = { l.data(), r.data() };
+    double inL = 0.0, inR = 0.0, outL = 0.0, outR = 0.0;
+    for (int at = 0; at < total; at += 256)
+    {
+        eq.serviceLinearPhase (eq.getParameters(), service);
+        for (int i = 0; i < 256; ++i)
+        {
+            const double s = std::sin (2.0 * kPi * f * (double) (at + i) / fs);
+            l[(size_t) i] = (float) (a * s);
+            r[(size_t) i] = (float) (b * s);
+        }
+        eq.process (ptr, 2, 256);
+        if (at > total / 2)
+            for (int i = 0; i < 256; ++i)
+            {
+                const double s = std::sin (2.0 * kPi * f * (double) (at + i) / fs);
+                inL += (a * s) * (a * s);
+                inR += (b * s) * (b * s);
+                outL += (double) l[(size_t) i] * l[(size_t) i];
+                outR += (double) r[(size_t) i] * r[(size_t) i];
+            }
+    }
+    auto db = [] (double num, double den) { return den > 0.0 ? 10.0 * std::log10 (std::max (num, 1.0e-30) / den) : 0.0; };
+    return { db (outL, inL), db (outR, inR) };
+}
+} // namespace
+
+TEST_CASE ("Per-fader placement: a fader on Side, Mid, Left in minimum and linear phase", "[placement]")
+{
+    const int band = 17; // 1 kHz
+    const double f = bandLayout (LayoutId::Third31).centreHz[(size_t) band];
+    const auto layout = (size_t) static_cast<int> (LayoutId::Third31);
+    for (int phase = 0; phase < 2; ++phase)
+    {
+        EqParameters p;
+        p.phase = phase == 0 ? PhaseMode::Minimum : PhaseMode::Linear;
+        p.gains[layout][(size_t) band] = 12.0;
+        p.routes[layout][(size_t) band] = FaderRoute::Side;
+        // Side only: a mono signal passes, an anti-phase one gets +12 dB.
+        const auto mono = placementGainsDb (p, f, 0.25, 0.25);
+        const auto anti = placementGainsDb (p, f, 0.25, -0.25);
+        INFO ((phase == 0 ? "minimum" : "linear") << " phase: Side, mono " << mono.first << " / " << mono.second << ", anti-phase "
+                                                 << anti.first << " / " << anti.second);
+        CHECK (std::abs (mono.first) < 0.1);
+        CHECK (std::abs (mono.second) < 0.1);
+        CHECK (anti.first == Approx (12.0).margin (0.15));
+        CHECK (anti.second == Approx (12.0).margin (0.15));
+
+        // Mid +6 and Side -6 at the same frequency on neighbouring faders.
+        EqParameters q;
+        q.phase = p.phase;
+        q.gains[layout][(size_t) band] = 6.0;
+        q.routes[layout][(size_t) band] = FaderRoute::Mid;
+        q.gains[layout][(size_t) band + 3] = -6.0;
+        q.routes[layout][(size_t) band + 3] = FaderRoute::Side; // 2 kHz
+        const auto midMono = placementGainsDb (q, f, 0.25, 0.25);
+        const auto sideAnti = placementGainsDb (q, bandLayout (LayoutId::Third31).centreHz[(size_t) band + 3], 0.25, -0.25);
+        INFO ("mid at 1 kHz on mono " << midMono.first << ", side at 2 kHz on anti-phase " << sideAnti.first);
+        CHECK (midMono.first == Approx (6.0).margin (0.15));
+        CHECK (sideAnti.first == Approx (-6.0).margin (0.15));
+
+        // Left only: the right channel is untouched.
+        EqParameters lp;
+        lp.phase = p.phase;
+        lp.gains[layout][(size_t) band] = 9.0;
+        lp.routes[layout][(size_t) band] = FaderRoute::Left;
+        const auto left = placementGainsDb (lp, f, 0.25, 0.25);
+        INFO ("left " << left.first << ", right " << left.second);
+        CHECK (left.first == Approx (9.0).margin (0.15));
+        CHECK (std::abs (left.second) < 0.1);
+    }
 }

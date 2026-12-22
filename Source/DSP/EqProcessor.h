@@ -182,6 +182,13 @@ private:
     void startCrossfade (const StructureKey& key) noexcept;
     void warmUpActiveChain() noexcept;
     void warmUp (Chain& chain) noexcept;
+    /** Solves the full curve (lastDesign: display, gain compensation) and, with per-fader placement in
+        use, one curve per placement: the main chain carries the faders of the stereo mode (and the pass
+        filters), one layer chain per other placement carries its own faders (each solved by ZPBA). */
+    void solveCurves() noexcept;
+    void runLayersBlock (int n) noexcept;          // in place on chainOut[0]
+    void runLayersFrame (double& l, double& r) noexcept;
+    [[nodiscard]] bool anyLayerUsed() const noexcept;
     void updateAdaptive (bool snapValues) noexcept;
     void updateAudition (bool snapValues) noexcept;
     void updateListenWanted() noexcept;
@@ -269,6 +276,20 @@ private:
     // block, [1] the other one (incoming during a cross-fade).
     std::array<std::array<std::array<double, kControlInterval>, kMaxChannels>, 2> chainOut {};
     DynamicFaders dynamics;
+
+    // Per-fader stereo placement (0.5.0), minimum phase: one chain per placement other than the stereo mode,
+    // in series after the main chain, faded in and out over 30 ms when a placement gains or loses faders.
+    struct RouteLayer
+    {
+        Chain chain;
+        BandFilterSet solution;
+        double presence = 0.0, presenceTarget = 0.0;
+        bool used = false;
+    };
+    std::array<RouteLayer, kNumStereoModes> layers {};
+    std::array<std::array<double, kControlInterval>, kMaxChannels> layerTmp {};
+    BandFilterSet chainSolution;
+    double layerStep = 0.0;
 
     EqBlockTelemetry telemetry;
 };

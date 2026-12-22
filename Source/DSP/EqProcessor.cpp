@@ -339,6 +339,9 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
     // Wavefront block kernel where AVX2 is available (identical results to the per-sample path).
     for (auto& c : chains)
         c.kernel = simd::hasAvx2() ? &simd::svfBlockAvx2 : nullptr;
+    for (auto& layer : layers)
+        layer.chain.kernel = chains[0].kernel;
+    layerStep = 1.0 / (kCrossfadeSeconds * fs);
 
     prepared = true;
     target = sanitised (target);
@@ -348,6 +351,7 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
         // No audio runs yet: the first response is designed here, so playback starts in linear phase.
         linear.designNow (target, solver, target.linearQuality);
         phaseLinear = true;
+        routeCur = routeTgt = routingFor (linear.playingIsMatrix() ? StereoMode::Stereo : target.stereo);
     }
 }
 
@@ -360,14 +364,20 @@ void EqProcessor::reset() noexcept
         std::fill (h.begin(), h.end(), 0.0);
 
     // Solve the current target immediately so playback starts with the right curve.
-    lastDesign = makeDesign (target, fs, solver);
-    lastSolution = lastDesign.bands;
+    for (auto& layer : layers)
+    {
+        layer.used = false;
+        layer.presence = layer.presenceTarget = 0.0;
+    }
+    solveCurves();
+    for (auto& layer : layers)
+        layer.presence = layer.presenceTarget; // no fade at the start
     everSolved = true;
     parametersDirty = false;
     for (auto& c : chains)
     {
         c.numChannels = preparedChannels;
-        c.configure (keyFor (target), lastDesign.bands, target);
+        c.configure (keyFor (target), chainSolution, target);
         c.design (fs);
         c.resetState();
     }
@@ -382,7 +392,7 @@ void EqProcessor::reset() noexcept
     phaseLinear = linear.isPlaying();
     phaseFade = PhaseFade::None;
     phaseGain = 1.0;
-    routeCur = routeTgt = routingFor (target.stereo);
+    routeCur = routeTgt = routingFor (linear.playingIsMatrix() ? StereoMode::Stereo : target.stereo);
 
     for (auto& a : adaptive)
         a.reset();
@@ -461,6 +471,14 @@ EqParameters EqProcessor::sanitised (const EqParameters& p) const noexcept
     for (auto& set : q.dynamicRange)
         for (auto& r : set)
             r = std::clamp (sanitise (r), -kMaxSliderDb, kMaxSliderDb);
+    for (int l = 0; l < kNumLayouts; ++l)
+        for (int b = 0; b < kMaxBands; ++b)
+        {
+            auto& route = q.routes[(std::size_t) l][(std::size_t) b];
+            const int v = static_cast<int> (route);
+            if (v < 0 || v >= kNumFaderRoutes || b >= bandLayout (static_cast<LayoutId> (l)).numBands)
+                route = FaderRoute::Global;
+        }
     return q;
 }
 
@@ -472,7 +490,8 @@ void EqProcessor::setParameters (const EqParameters& p) noexcept
     const bool filtersChanged = q.layout != target.layout || q.mode != target.mode || q.activeGains() != target.activeGains()
                                 || q.width != target.width || q.scale != target.scale || q.hpOn != target.hpOn
                                 || q.hpFreq != target.hpFreq || q.hpSlope != target.hpSlope || q.lpOn != target.lpOn
-                                || q.lpFreq != target.lpFreq || q.lpSlope != target.lpSlope || q.stereo != target.stereo;
+                                || q.lpFreq != target.lpFreq || q.lpSlope != target.lpSlope || q.stereo != target.stereo
+                                || q.routes[(std::size_t) static_cast<int> (q.layout)] != target.routes[(std::size_t) static_cast<int> (q.layout)];
     target = q;
     parametersDirty = parametersDirty || filtersChanged;
     gInTarget = dbToAmplitude (target.inputGainDb);
@@ -534,7 +553,7 @@ void EqProcessor::startCrossfade (const StructureKey& key) noexcept
     }
     auto& next = chains[(std::size_t) (1 - activeChain)];
     next.numChannels = preparedChannels;
-    next.configure (key, lastSolution, target);
+    next.configure (key, chainSolution, target);
     next.design (fs);
     next.resetState();
 
@@ -556,6 +575,98 @@ void EqProcessor::warmUpActiveChain() noexcept
     auto& chain = chains[(std::size_t) activeChain];
     chain.resetState();
     warmUp (chain);
+    for (auto& layer : layers)
+        if (layer.used)
+        {
+            // The placement layers did not run either: clean states, at their target presence (silent point).
+            layer.chain.resetState();
+            layer.presence = layer.presenceTarget;
+        }
+}
+
+void EqProcessor::solveCurves() noexcept
+{
+    lastDesign = makeDesign (target, fs, solver);
+    lastSolution = lastDesign.bands;
+    const bool routed = target.hasRoutedFaders();
+    chainSolution = routed ? makeDesign (placementGroup (target, target.stereo), fs, solver).bands : lastSolution;
+    for (int r = 0; r < kNumStereoModes; ++r)
+    {
+        auto& layer = layers[(std::size_t) r];
+        const auto route = static_cast<StereoMode> (r);
+        bool present = false;
+        if (routed && route != target.stereo)
+            for (int b = 0; b < bandLayout (target.layout).numBands && ! present; ++b)
+                present = target.routeOf (b) == route;
+        layer.presenceTarget = present ? 1.0 : 0.0;
+        if (! present)
+            continue;
+        const auto gp = placementGroup (target, route);
+        layer.solution = makeDesign (gp, fs, solver).bands;
+        StructureKey key;
+        key.layout = target.layout;
+        key.stereo = route;
+        if (! layer.used || ! (layer.chain.key == key))
+        {
+            layer.chain.numChannels = preparedChannels;
+            layer.chain.kernel = chains[0].kernel;
+            layer.chain.configure (key, layer.solution, gp);
+            layer.chain.design (fs);
+            layer.chain.resetState();
+            if (! layer.used)
+                layer.presence = 0.0;
+            layer.used = true;
+        }
+        else
+            layer.chain.setTargets (layer.solution, gp);
+    }
+}
+
+bool EqProcessor::anyLayerUsed() const noexcept
+{
+    for (const auto& layer : layers)
+        if (layer.used)
+            return true;
+    return false;
+}
+
+void EqProcessor::runLayersBlock (int n) noexcept
+{
+    double* io[kMaxChannels] = { chainOut[0][0].data(), chainOut[0][1].data() };
+    for (auto& layer : layers)
+    {
+        if (! layer.used)
+            continue;
+        double* tmp[kMaxChannels] = { layerTmp[0].data(), layerTmp[1].data() };
+        const double* in[kMaxChannels] = { io[0], io[1] };
+        layer.chain.runBlock (in, tmp, n);
+        for (int i = 0; i < n; ++i)
+        {
+            layer.presence = layer.presenceTarget > layer.presence ? std::min (layer.presenceTarget, layer.presence + layerStep)
+                                                                  : std::max (layer.presenceTarget, layer.presence - layerStep);
+            for (int c = 0; c < kMaxChannels; ++c)
+                io[c][i] = io[c][i] + layer.presence * (tmp[c][i] - io[c][i]);
+        }
+        if (layer.presence <= 0.0 && layer.presenceTarget <= 0.0)
+            layer.used = false;
+    }
+}
+
+void EqProcessor::runLayersFrame (double& l, double& r) noexcept
+{
+    for (auto& layer : layers)
+    {
+        if (! layer.used)
+            continue;
+        double ll = l, rr = r;
+        layer.chain.frame (ll, rr);
+        layer.presence = layer.presenceTarget > layer.presence ? std::min (layer.presenceTarget, layer.presence + layerStep)
+                                                              : std::max (layer.presenceTarget, layer.presence - layerStep);
+        l = l + layer.presence * (ll - l);
+        r = r + layer.presence * (rr - r);
+        if (layer.presence <= 0.0 && layer.presenceTarget <= 0.0)
+            layer.used = false;
+    }
 }
 
 void EqProcessor::warmUp (Chain& chain) noexcept
@@ -631,8 +742,7 @@ void EqProcessor::controlTick() noexcept
 {
     if (parametersDirty && (! everSolved || sampleCounter - lastSolveSample >= solveInterval))
     {
-        lastDesign = makeDesign (target, fs, solver);
-        lastSolution = lastDesign.bands;
+        solveCurves();
         lastSolveSample = sampleCounter;
         everSolved = true;
         parametersDirty = false;
@@ -643,8 +753,11 @@ void EqProcessor::controlTick() noexcept
         if (! (chains[(std::size_t) incoming].key == key))
             startCrossfade (key);
         else
-            chains[(std::size_t) incoming].setTargets (lastSolution, target);
+            chains[(std::size_t) incoming].setTargets (chainSolution, target);
     }
+    for (auto& layer : layers)
+        if (layer.used && layer.chain.smooth (aSmooth))
+            layer.chain.design (fs);
 
     for (int c = 0; c < 2; ++c)
     {
@@ -658,6 +771,7 @@ void EqProcessor::controlTick() noexcept
     // Phase engine: responses arrive from the service thread; latency changes switch at silence.
     const bool wantLinear = target.phase == PhaseMode::Linear;
     linear.setTarget (wantLinear, target.linearQuality);
+    linear.setCrossFeeding (wantLinear && target.hasRoutedFaders());
     linear.tick();
     if (phaseFade == PhaseFade::None)
     {
@@ -674,7 +788,7 @@ void EqProcessor::controlTick() noexcept
         {
             linear.commitSwitch();
             phaseLinear = true;
-            routeCur = routingFor (target.stereo);
+            routeCur = routingFor (linear.playingIsMatrix() ? StereoMode::Stereo : target.stereo);
         }
         else if (! wantLinear && phaseLinear)
         {
@@ -683,7 +797,7 @@ void EqProcessor::controlTick() noexcept
         }
         phaseFade = PhaseFade::In;
     }
-    routeTgt = routingFor (target.stereo);
+    routeTgt = routingFor (linear.playingIsMatrix() ? StereoMode::Stereo : target.stereo); // a 2 x 2 response holds its routing
 
     updateAdaptive (false);
     updateAudition (false);
@@ -791,6 +905,12 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
             double* out[kMaxChannels] = { chainOut[1][0].data(), chainOut[1][1].data() };
             chains[(std::size_t) (1 - startChain)].runBlock (xin, out, nOther);
         }
+        // Per-fader placement layers (minimum phase): on the block when one chain plays it whole, otherwise
+        // sample by sample after the cross-fade (same arithmetic either way).
+        const bool layersOn = ! phaseLinear && anyLayerUsed();
+        const bool layersInBlock = layersOn && ! fading && nStart == len;
+        if (layersInBlock)
+            runLayersBlock (len);
 
         for (int i = 0; i < len; ++i)
         {
@@ -824,6 +944,9 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
                     fading = false;
                 }
             }
+
+            if (layersOn && ! layersInBlock)
+                runLayersFrame (l, r);
 
             // Linear-phase graphic equalizer, routed for the stereo mode.
             const double dl = dry[0][i], dr = C > 1 ? dry[1][i] : 0.0;

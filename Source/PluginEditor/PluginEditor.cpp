@@ -536,7 +536,21 @@ void ZygoteEqEditor::recomputeCurves (const dsp::EqParameters& p)
     }
     else
         s << "neighbouring bands add up: up to " << juce::String (maxDeviation, 1) << " dB away from the sliders at the centres";
-    s << "   |   curve peak " << juce::String (peakDb, 1) << " dB at " << hz (peakHz) << ", lowest " << juce::String (troughDb, 1) << " dB";    statusText = s;
+    s << "   |   curve peak " << juce::String (peakDb, 1) << " dB at " << hz (peakHz) << ", lowest " << juce::String (troughDb, 1) << " dB";
+    if (p.hasRoutedFaders())
+    {
+        // Per-fader placement: the display shows every fader together; say where they act.
+        std::array<int, dsp::kNumStereoModes> count {};
+        for (int b = 0; b < dsp::bandLayout (p.layout).numBands; ++b)
+            if (std::abs (p.activeGains()[(size_t) b]) > 0.05)
+                ++count[(size_t) static_cast<int> (p.routeOf (b))];
+        const char* names[dsp::kNumStereoModes] = { "L+R", "Mid", "Side", "Left", "Right" };
+        s << "   |   placement:";
+        for (int r = 0; r < dsp::kNumStereoModes; ++r)
+            if (count[(size_t) r] > 0)
+                s << " " << names[r] << " " << count[(size_t) r];
+    }
+    statusText = s;
     repaint (statusArea);
 }
 
@@ -766,9 +780,11 @@ void ZygoteEqEditor::refreshFromProcessor()
     const bool changed = ! haveParams || p.layout != lastParams.layout || p.mode != lastParams.mode || p.gains != lastParams.gains
                          || p.width != lastParams.width || p.scale != lastParams.scale || p.hpOn != lastParams.hpOn
                          || p.hpFreq != lastParams.hpFreq || p.hpSlope != lastParams.hpSlope || p.lpOn != lastParams.lpOn
-                         || p.lpFreq != lastParams.lpFreq || p.lpSlope != lastParams.lpSlope;
+                         || p.lpFreq != lastParams.lpFreq || p.lpSlope != lastParams.lpSlope || p.routes != lastParams.routes
+                         || p.stereo != lastParams.stereo;
     if (changed)
     {
+        bands.repaint(); // placement tags
         lastParams = p;
         haveParams = true;
         recomputeCurves (p);

@@ -36,6 +36,17 @@ juce::String dynamicRangeId (dsp::LayoutId layout, int band)
     return "d" + juce::String (layoutPrefix (layout)) + "_" + juce::String (band + 1).paddedLeft ('0', 2);
 }
 
+juce::String routeId (dsp::LayoutId layout, int band)
+{
+    return "r" + juce::String (layoutPrefix (layout)) + "_" + juce::String (band + 1).paddedLeft ('0', 2);
+}
+
+const juce::StringArray& routeChoices()
+{
+    static const juce::StringArray c { "Global", "Stereo", "Mid", "Side", "Left", "Right" };
+    return c;
+}
+
 bool isDynamicParameter (const juce::String& pid)
 {
     return pid.startsWith ("dyn") || (pid.length() == 6 && pid[0] == 'd' && juce::CharacterFunctions::isDigit (pid[1]) && pid[3] == '_');
@@ -220,6 +231,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
                 juce::ParameterID { dynamicRangeId (layout, b), 4 }, bandName (layout, b) + " Dynamic Range",
                 juce::NormalisableRange<float> ((float) -dsp::kMaxSliderDb, (float) dsp::kMaxSliderDb, 0.1f), 0.0f, dbAttr));
     }
+    // v4 (0.5.0): stereo placement per fader; Global follows the stereo mode (the behaviour before 0.5.0).
+    for (int l = 0; l < dsp::kNumLayouts; ++l)
+    {
+        const auto layout = static_cast<dsp::LayoutId> (l);
+        for (int b = 0; b < dsp::bandLayout (layout).numBands; ++b)
+            p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { routeId (layout, b), 4 },
+                                                                       bandName (layout, b) + " Placement", routeChoices(), 0));
+    }
     return { p.begin(), p.end() };
 }
 
@@ -275,6 +294,7 @@ ParameterReader::ParameterReader (juce::AudioProcessorValueTreeState& s)
         {
             gains[(std::size_t) l][(std::size_t) b] = raw (s, bandId (lid, b));
             dynRanges[(std::size_t) l][(std::size_t) b] = raw (s, dynamicRangeId (lid, b));
+            routes[(std::size_t) l][(std::size_t) b] = raw (s, routeId (lid, b));
         }
     }
     dynOn = raw (s, id::dynOn);
@@ -331,6 +351,8 @@ dsp::EqParameters ParameterReader::read() const noexcept
         {
             p.gains[(std::size_t) l][(std::size_t) b] = gains[(std::size_t) l][(std::size_t) b]->load (relaxed);
             p.dynamicRange[(std::size_t) l][(std::size_t) b] = dynRanges[(std::size_t) l][(std::size_t) b]->load (relaxed);
+            p.routes[(std::size_t) l][(std::size_t) b] = static_cast<dsp::FaderRoute> (
+                std::clamp (juce::roundToInt (routes[(std::size_t) l][(std::size_t) b]->load (relaxed)), 0, dsp::kNumFaderRoutes - 1));
         }
     auto& d = p.dynamics;
     d.enabled = dynOn->load (relaxed) >= 0.5f;

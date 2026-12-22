@@ -836,11 +836,15 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
         for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
             if (auto* r = state.getParameter (params::adaptiveId (b, params::adaptive::focus)))
                 r->setValueNotifyingHost (0.0f);
-        // No dynamic faders before 0.5.0: their defaults (off, every range 0 dB).
+        // No dynamic faders or per-fader placement before 0.5.0: their defaults (off, 0 dB, Global).
         for (auto* p : getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
-                if (params::isDynamicParameter (r->getParameterID()))
+            {
+                const auto pid = r->getParameterID();
+                const bool placement = pid.length() == 6 && pid[0] == 'r' && juce::CharacterFunctions::isDigit (pid[1]) && pid[3] == '_';
+                if (params::isDynamicParameter (pid) || placement)
                     r->setValueNotifyingHost (r->getDefaultValue());
+            }
     }
     suppressBlendTracking.store (false);
 
