@@ -2,7 +2,7 @@
 
 **Professional graphic equalizer plugin (VST3) built on the ZYGOTE Perceptual Band Architecture — what you draw is what you get, and the curve on screen is the curve you hear.**
 
-![ZYGOTE EQ 0.4.0 — Classic mode with the stability markers where neighbouring bands add up](docs/images/zygote_eq_ui_v0.4.png)
+![ZYGOTE EQ 0.5.0 — the graphic page with two faders placed on Mid and Side](docs/images/zygote_eq_ui_v0.5.png)
 
 ZYGOTE EQ is a 10, 15 or 31-band graphic equalizer for voice, instruments, buses, mixing and mastering, with particular
 care for vocal equalization. It is free software (AGPL-3.0), written in C++20 on JUCE, and every claim below is backed by
@@ -19,7 +19,27 @@ for the band filter gains (Newton iterations with an exact Jacobian on the real 
 response hits every slider. Measured on the same random settings, Precision mode stays within **0.005 dB** at every band
 centre, at 44.1, 48 and 96 kHz, for all three layouts.
 
-## Features (v0.4.0)
+## What's new in 0.5.0
+
+- **Dynamic faders**: every fader can move with the level of its own band (relative to its neighbours, to its own
+  recent level, or to an absolute threshold), on its own DYNAMIC page; 31 dynamic faders cost about 0.3 % of a core.
+- **Stereo placement per fader**: any fader on Stereo, Mid, Side, Left or Right, each placement solved by ZPBA on its own
+  faders, in minimum and linear phase (a 2 x 2 FIR system).
+- **Linear phase that follows the curve**: the FIR is corrected at the fader centres (High: 4.06 -> 0.01 dB on random
+  +-12 dB curves) and the display shows what the FIR really does, with a warning when a curve is finer than the chosen
+  quality can resolve.
+- **Focused adaptive detection** (a +12 dB resonance reads +7.4 to +8.9 dB instead of +3.4 to +6.5) and **LEARN** for the
+  threshold.
+- **True peak and a crest-aware headroom estimate**; analyser **freeze, snapshots, sidechain spectrum**, right-click
+  **peak actions**, and **masking between instances**.
+- **MIDI learn**, a **preset browser** with search, tags and preview, a named **undo history**, a **colour-blind safe
+  palette** and screen-reader descriptions.
+- **Lower CPU with identical output**: minimum phase -36 % in stereo and -50 % in mid/side (AVX2 wavefront), linear
+  phase High -0.5 % and Ultra -1.9 % of a core, and the fixed cost with a flat curve from about 1.5 % to 0.4 % of a core.
+- **Proof**: bit-exact baselines of 74 DSP scenarios and all 189 presets, fuzz tests of states and presets,
+  AddressSanitizer, a comparative measurement bench and an ABX/MUSHRA listening kit (in `Tools/`).
+
+## Features (v0.5.0)
 
 **Equalizer**
 
@@ -61,7 +81,8 @@ centre, at 44.1, 48 and 96 kHz, for all three layouts.
 - **A/B/C comparison with level matching and morphing**: three independent curves; MATCH plays each at the input's
   loudness; a morph strip under the buttons blends the stored curves continuously, and a blend can be stored in a slot.
 - **Stability check**: markers where the realised curve rises above the target between bands, and a headroom estimate
-  (input peak, the curve's level change on the programme spectrum, gains) next to the measured output peak.
+  (input true peak, the curve's level change on the programme spectrum, gains and the measured change of the crest
+  factor) next to the output true peak.
 - **Gain compensation**: off, curve-based (reference spectrum) or programme-based (the input's long-term spectrum),
   RMS or K-weighted.
 - **BS.1770 loudness metering** (momentary, short-term, integrated) of input and output, next to peak/RMS meters.
@@ -92,7 +113,10 @@ centre, at 44.1, 48 and 96 kHz, for all three layouts.
 | Audio path versus an independent Python/SciPy model (45 configurations) | ≤ 0.00033 dB |
 | Linear phase versus the minimum-phase magnitude, vocal curve, 200 Hz–20 kHz (Standard / High / Max) | 0.0024 / 0.000006 / < 0.00001 dB (20–200 Hz: ≤ 0.014 dB) |
 | Linear phase, ±12 dB test battery, 200 Hz–20 kHz (Standard / High / Max) | 1.75 / 0.054 / 0.0016 dB (below 200 Hz the FIR length limits pathological curves) |
-| CPU, 31 bands Precision, stereo (Ryzen 5 3600, one core, 48 / 96 kHz) | minimum phase 1.04 / 1.97 % (SSE2 stereo chain, bit-identical to the scalar path; 1.67 % in 0.3.0); linear phase High 1.42 / 4.03 %; everything on 2.92 / 7.04 % |
+| CPU, 31 bands Precision, stereo (Ryzen 5 3600, one core, 48 / 96 kHz) | minimum phase 1.04 / 1.97 % in 0.4.0 (quiet machine); 0.5.0 on a loaded machine, A/B in one process: -36 % (stereo), -50 % (mid/side) with identical output; flat curve 0.16 % (DSP) and about 0.4 % (plug-in, editor closed) |
+| Linear phase, largest error at the fader centres on the plug-in (High: smooth / alternating +-6 / random +-12 dB) | 0.01 / 1.47 / 0.01 dB (0.4.0: 0.20 / 4.61 / 4.06); Ultra alternating +-12 dB 0.00 dB |
+| Relative adaptive detection, +12 dB resonance on pink noise (Q 1-8) | Focused +7.4 to +8.9 dB, Wide +3.4 to +6.5 dB; pink noise about 0 dB |
+| True peak (4x oversampled) | 997 Hz within 0.05 dB; an fs/4 sine sampled 3 dB below its peak reads 0 dBTP within 0.15 dB |
 | One ZPBA solve, 31 bands (Precision / Perceptual) / one linear-phase FIR design (High) | 76 / 235 µs / 2.9 ms (service thread) |
 | Latency | 0 samples (minimum phase); N/2 samples (linear phase, no block latency since 0.4.0) |
 | Adaptive band filters near Nyquist (48 kHz, 18 kHz, ±9 dB) | error against the analog prototype 1.2-2.4 dB (bilinear: 5.0-8.4 dB); exactly the set gain at the centre frequency |
@@ -110,7 +134,7 @@ comparison: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md), [docs/PHASE_BEHAVIOUR.
 
 ## Installation (Windows 10/11 x64)
 
-1. Download `ZYGOTE-EQ-v0.4.0-windows-x64-VST3.zip` from [Releases](https://github.com/ZygoteCode/ZYGOTE-EQ/releases).
+1. Download `ZYGOTE-EQ-v0.5.0-windows-x64-VST3.zip` from [Releases](https://github.com/ZygoteCode/ZYGOTE-EQ/releases).
 2. Copy the whole `ZYGOTE EQ.vst3` folder to `C:\Program Files\Common Files\VST3\` (administrator rights required).
 3. Rescan plug-ins in your host: **ZYGOTE EQ** by **ZygoteCode**, category Fx | EQ.
 
@@ -144,7 +168,8 @@ Source/DSP/        JUCE-independent C++20 DSP: filters, FFT, ZPBA solver, linear
                    gain compensation, loudness, resonance detector, problem finder, processor
 Source/            plugin: parameters, processor, editor, presets, UI (ZYGOTE visual style)
 Tests/             unit, integration and real VST3-host tests (Catch2)
-Tools/             offline renderer, CPU benchmark, off-screen UI snapshot
+Tools/             offline renderer, CPU benchmark, off-screen UI snapshot, comparative measurement bench
+                   (CompareBench) and ABX/MUSHRA listening-test page (ListeningTest)
 Research/Python/   prototypes and independent validation (NumPy/SciPy)
 Resources/Presets/ factory presets and their authoring framework
 docs/              architecture, mathematics, filter design, phase, measurements, validation, research (Italian)
@@ -152,10 +177,12 @@ docs/              architecture, mathematics, filter design, phase, measurements
 
 ## Roadmap
 
-The automated part of the final validation is done (distortion, chaos run, block sizes, sample rates, VST3 host). Still to do,
-with people and software the project has not run: listening tests, tests in a range of DAWs and plug-in validators (protocol
-in [docs/LISTENING_TESTS.md](docs/LISTENING_TESTS.md)), calibration of the detector and problem-finder thresholds on labelled
-real recordings, and mixed phase once its patent situation is checked. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
+The automated validation is done (distortion, chaos and fuzz runs, block sizes, sample rates, VST3 host, bit-exact
+baselines, AddressSanitizer). Still to do, with people and software the project has not run: listening tests (the kit is
+in `Tools/ListeningTest`, the protocol in [docs/LISTENING_TESTS.md](docs/LISTENING_TESTS.md)), tests in a range of DAWs and
+plug-in validators, calibration of the detector and problem-finder thresholds on labelled real recordings, macOS and AAX
+builds, and mixed phase, multirate linear phase and non-uniform partitioned convolution once a legal review of the
+related patents is done. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Prior art and references
 

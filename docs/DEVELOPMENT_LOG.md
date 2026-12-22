@@ -183,3 +183,30 @@ banda 1.4×; misura dell'overshoot come criterio "nessuna sorpresa" tra i centri
 - **Test con statistica**: il primo test del Match EQ nel plugin confrontava un singolo fader a 40 Hz con 5 s di cattura
   (circa 1.6 bin FFT per banda): fuori di 1.4 dB per rumore statistico. Ora 10 s, media di tre fader bassi e cinque alti,
   confronto con lo shelf vero.
+
+## 2026-12-22 — Versione 0.5.0
+
+Richiesta: migliorare tutto senza la minima regressione, misurarsi con gli equalizzatori installati e portare il plug-in
+più vicino possibile al meglio disponibile.
+
+- **Prima le reti di sicurezza**: baseline bit-esatte di 74 scenari DSP e dei 189 preset, monitor di prestazioni con
+  taratura. Hanno trovato subito un difetto (un parametro a scala obliqua si spostava di un ulp dopo il ricaricamento
+  della sessione) e da lì in poi hanno verificato ogni ottimizzazione: tutte a uscita identica.
+- **Banco comparativo**: le prime misure contenevano errori di metodo (un reset che spegneva le campane dei modi
+  successivi, il fader da 20 kHz misurato fuori centro, plug-in che applicano i parametri solo con il message loop):
+  corretti prima di trarre conclusioni. Dove eravamo peggio: fase lineare High su curve alternate e CPU con molte bande.
+- **CPU**: il costo fisso a curva piatta veniva per metà dalla loudness integrata (8001 caselle scandite due volte per
+  meter a ogni blocco) e dal lavoro di sola visualizzazione; le 31 sezioni in cascata erano limitate dalla latenza
+  (ogni sezione aspetta la precedente): eseguite "a onda", quattro sezioni per registro AVX2 a un campione di distanza.
+- **Rivelatore**: cinque varianti misurate su rumore rosa con e senza risonanze; scelta quella a Q doppio con vicine
+  distanti almeno un'ottava, e la correzione di potenza in forma chiusa I(Q) al posto di una costante (il primo
+  tentativo con +3 dB fissi lasciava ±1.2 dB di scarto tra Q).
+- **Fase lineare**: la precisione di High su curve fini era limitata dalla finestra; la correzione iterativa ai centri ha
+  prima peggiorato Standard (oscillazione): ora tiene sempre il passo migliore e dimezza il passo quando peggiora, e il
+  display mostra la risposta vera.
+- **Fuzzing**: ha trovato uno stato danneggiato che portava un NaN fino a un parametro, attraverso il caricamento di
+  JUCE prima del ripristino esatto: ora ogni valore caricato è finito e nel range.
+- **Brevetti**: una ricerca (non un parere legale) ha portato a non implementare fase mista, multirate e partizioni non
+  uniformi prima di una verifica legale.
+- **AddressSanitizer**: libreria DSP e 98 casi di test unitari compilati con `/fsanitize=address`: nessun errore di
+  memoria.

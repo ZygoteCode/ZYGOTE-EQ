@@ -131,3 +131,18 @@ ZYGOTE EQ è rilasciato sotto **AGPL-3.0**: JUCE 9 è disponibile con licenza AG
 open source di un plugin basato su JUCE richiede l'opzione AGPLv3 (stessa scelta di ZYGOTE COMP). VST3 SDK 3.8.0 (MIT,
 incluso in JUCE), Catch2 (BSL-1.0, solo test), NumPy/SciPy/Matplotlib (solo strumenti di sviluppo). Elenco completo in
 `THIRD_PARTY_NOTICES.md`.
+
+## 9. Moduli aggiunti nella 0.5.0
+
+- `DSP/Core/SimdDot`, `SvfBlock`: prodotto scalare, multiply-accumulate complesso e cascata di sezioni SVF "a onda" in
+  AVX2 con gemelli SSE2/scalari che danno gli stessi bit; la scelta avviene al prepare (CPUID/XGETBV).
+- `DSP/Dynamics/DynamicFaders`, `DynamicKernel`: fader dinamici (banco di rivelatori e passa-banda in parallelo, struttura
+  di array per quattro bande per registro).
+- `EqProcessor`: catene "layer" per le posizioni stereo per fader (fase minima), percorso stazionario senza rami.
+- `PhaseEngine/LinearPhaseEngine`: sistema 2×2 con due convoluzioni incrociate, progetto corretto ai centri,
+  pubblicazione della risposta reale per il display.
+- `DSP/Metering/TruePeakMeter`: picco vero sovracampionato 4×.
+- `PluginProcessor/MaskingRegistry`: registro di processo per gli spettri delle istanze (masking); MIDI learn (FIFO
+  lock-free dal thread audio al thread dei messaggi); il lavoro di sola visualizzazione gira solo con l'editor aperto.
+- `UI/DynamicsPanel`, `UI/PresetBrowser`; menu dei parametri (`ParameterMenuHost`) e palette commutabile (`Theme.h`).
+- `Tools/CompareBench` (banco e renderer di stimoli), `Tools/ListeningTest` (pagina ABX/MUSHRA).

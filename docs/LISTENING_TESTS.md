@@ -57,3 +57,23 @@ pluginval.exe --strictness-level 10 --validate "C:\Program Files\Common Files\VS
 ```
 
 I risultati vanno riportati in `VALIDATION.md` con la versione del plugin, dell'host e del sistema.
+
+## 4. Kit per le prove ABX e MUSHRA (0.5.0)
+
+`Tools/ListeningTest` è una pagina che si apre dal disco (doppio clic su `index.html`), senza rete e senza server:
+ABX con valore p binomiale esatto, MUSHRA nello stile di ITU-R BS.1534-3 (riferimento nascosto, ancore, post-screening,
+intervalli di confidenza), ordine casuale delle prove, loop di una regione, risultati in JSON. Istruzioni complete in
+`Tools/ListeningTest/README.md`.
+
+Gli stimoli si preparano con il banco:
+
+```
+zygote_eq_bench render Research/Compare/render_demo_mushra_8k.json <cartella>
+```
+
+Il file di render indica la sorgente (un WAV; vuota = rumore rosa), l'estratto, la mossa di equalizzazione (una campana,
+o il fader più vicino per i grafici), i plug-in e i modi da confrontare e il tipo di prova. Il renderer applica la mossa
+con ogni plug-in, rimuove la latenza dichiarata, crea un riferimento ideale (la campana analogica applicata a fase zero)
+e, per MUSHRA, le ancore passa-basso a 3.5 e 7 kHz; porta tutto alla stessa loudness integrata BS.1770 (−23 LUFS, abbassati
+insieme se un picco supererebbe −1 dBFS) e scrive WAV a 24 bit con il `manifest.json` che la pagina legge. Nota: la
+definizione di Q cambia tra prodotti; usare le impostazioni `set` della ricetta per far coincidere le larghezze.

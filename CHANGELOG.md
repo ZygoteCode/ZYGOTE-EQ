@@ -3,6 +3,80 @@
 All notable changes to ZYGOTE EQ are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-22
+
+Dynamic faders, per-fader stereo placement, a more precise linear phase, focused adaptive detection, true peak,
+analyser tools and masking between instances, MIDI learn, a preset browser, half the fixed CPU cost, and a measurement
+and listening-test toolkit. Every curve, session and preset of 0.4.0 renders bit for bit as before, except three linear
+phase scenarios that now follow the curve more closely (listed below).
+
+### Added
+- **Dynamic faders** (DYNAMIC page): every fader can move with the level of its own band. One Dynamic Range per fader
+  (negative: cut while the band is above the threshold, positive: boost; 0 dB: static), shared detection (Relative: the
+  band against its neighbours an octave away; Temporal: the band against its own level over 3 s; Absolute: dBFS),
+  threshold, attack, release, sensitivity and detector source (input or sidechain). Zero-phase band-passes in parallel
+  at the fader centres, so a lone band reaches exactly its gain at the centre. An AVX2 kernel runs every band at once
+  (bit-identical to the scalar one): 31 dynamic faders cost about 0.3 % of a core. The live change of every fader is
+  drawn on its range fader and added to the response curve.
+- **Stereo placement per fader** (fader menu: Global, Stereo, Mid, Side, Left, Right; M/S/L/R tags on the faders).
+  Each placement is solved by ZPBA on its own faders. Minimum phase: one chain per placement, in series. Linear phase:
+  a 2 x 2 system (four FIRs) with the routing built in. Global faders behave exactly as before.
+- **Adaptive bands: Detector Focus and LEARN.** Focused relative detection listens at twice the band's Q and compares
+  with neighbours at least an octave away (pink-noise power corrected in closed form): a +12 dB resonance reads +7.4 to
+  +8.9 dB instead of +3.4 to +6.5 dB, and a +6 dB one becomes separable from noise. New instances are Focused; sessions
+  and presets from 0.4.0 keep the Wide detector. LEARN sets the threshold from 8 s of material (90th percentile for a
+  cut, 10th for a boost).
+- **Linear phase shows what it really does**: the display draws the response of the designed FIR, and the status line
+  warns when a band centre is more than 0.5 dB away from the curve (a longer quality resolves it).
+- **True peak** (4x oversampled, ITU-R BS.1770-4 Annex 2 style) for input and output, and a **crest-aware headroom**
+  read-out: the measured change of the crest factor from input to output is part of the estimate.
+- **Analyser**: freeze, a snapshot of the output spectrum for comparison, the sidechain spectrum, and a right-click on
+  the spectrum that finds the peak near the click and cuts it with the nearest fader, sets a free adaptive band on it,
+  or makes the nearest fader dynamic.
+- **Masking between instances**: every ZYGOTE EQ in the host process can show another one's output spectrum (named after
+  its track when the host tells it) and shades where it reaches this output.
+- **MIDI learn**: right-click a knob, toggle or fader, move a controller; mappings are saved with the session and moves
+  are recorded by the host as automation. The plug-in now has a MIDI input (controllers only).
+- **Preset browser**: search (every word must match), tags (categories, Favourites, User, Adaptive, Dynamic), click to
+  preview, LOAD to keep, CANCEL to put every parameter back exactly.
+- **Undo history**: steps are named after what they changed; right-click UNDO or REDO to go back or forward several steps.
+- **Colour-blind safe palette** (Okabe-Ito) in the analyser menu, remembered for every instance; screen readers get the
+  curve summary, the meter readings and the status line.
+- **Toolkit** (not part of the plug-in): `Tools/CompareBench` measures any VST3 equalizer with the same host and signals
+  (latency, null depth, THD+N, bell shape near Nyquist, pre-ringing, graphic accuracy, CPU) and renders loudness-matched
+  listening stimuli; `Tools/ListeningTest` runs ABX and MUSHRA tests offline in a browser page. Method in
+  `docs/COMPARISON.md` and `docs/LISTENING_TESTS.md`.
+- **Quality**: bit-exact baselines of 74 DSP scenarios and all 189 factory presets, a CPU regression monitor
+  (`scripts/perf_check.ps1`), and fuzz tests of states, preset files, parameter values, block sizes and sample rates.
+
+### Changed
+- **Linear phase precision**: the FIR is pre-compensated at the fader centres and refined while it gets closer (never
+  worse than before). Largest error at the fader centres, measured on the plug-in with alternating and random patterns:
+  High, alternating +-6 dB 4.61 -> 1.47 dB, random +-12 dB 4.06 -> 0.01 dB, smooth curve 0.20 -> 0.01 dB; Ultra,
+  alternating +-12 dB 0.81 -> 0.00 dB. High with alternating +-12 dB one-third-octave steps at 20-40 Hz stays about 9 dB
+  off: an 85 ms FIR cannot resolve them (Max and Ultra can), and the display now shows it.
+- **CPU**: minimum-phase sections run as a wavefront over each 32-sample block (four sections per AVX2 register, same
+  arithmetic): -36 % in stereo, -50 % in mid/side and mono. AVX2 for the linear-phase direct head and partitions:
+  -0.5 % of a core at High, -1.9 % at Ultra (48 kHz). The fixed cost of the plug-in with a flat curve and the editor
+  closed: about 1.5 % -> 0.4 % of a core (integrated loudness no longer rescanned every block, display-only work only
+  while it is read, a branch-free steady-state path). All with identical output.
+- 245 parameters (new ones appended, so every 0.4.0 index is unchanged), state version 4.
+
+### Fixed
+- A session reload could move a skewed-range parameter by one ulp (for example a high-pass at 60 Hz), so a reloaded
+  session did not render bit for bit like the original: saved values are now restored exactly.
+- A damaged or hostile saved state could put NaN or an out-of-range value into a parameter (found by the new fuzz
+  tests): every loaded value is now finite and inside its range.
+
+### Not included, on purpose
+- Mixed phase, multirate linear phase and non-uniformly partitioned convolution: not offered until a legal review of
+  the related patents is done. (Multirate would not add precision at equal latency anyway.)
+- macOS and AAX builds.
+
+### Known limitations
+- Listening tests with listeners, DAW tests and plug-in validators are still to be run (kit and protocol provided).
+- Binaries are not code-signed.
+
 ## [0.4.0] - 2026-12-21
 
 Twelve improvements: match EQ, adaptive presets, stereo and sidechain per adaptive band, band listening, freehand drawing,

@@ -230,3 +230,46 @@ misurato, non un miglioramento in ogni senso.
 .\.venv\Scripts\python.exe -I Research\Python\zeq\matched_bell.py
 .\build\release\Tools\zygote_eq_perf.exe
 ```
+
+## 8.3 Misure della 0.5.0
+
+Macchina condivisa e quasi sempre carica al 100 % durante le misure: i valori assoluti di CPU sono pessimistici e
+rumorosi; i confronti sono stati fatti alternando le due varianti nello stesso processo (A/B).
+
+**CPU (% di un core, 48 kHz, stereo, blocchi da 256)**
+
+| caso | prima | 0.5.0 |
+|---|---|---|
+| equalizzatore, 31 bande, stereo (A/B nello stesso processo) | 1.86 | 1.19 (−36 %) |
+| equalizzatore, 31 bande, Mid (A/B) | 2.04 | 1.02 (−50 %) |
+| fase lineare High / Ultra (testa diretta e partizioni AVX2) | 2.24 / 4.62 | 1.75 / 2.73 |
+| DSP a curva piatta | 0.35 | 0.16 |
+| plug-in a curva piatta, editor chiuso | ~1.5 | ~0.4 |
+| 31 fader dinamici in movimento, in più (AVX2 / scalare) | — | +0.30 / +2.04 |
+
+Ogni ottimizzazione ha uscita identica: le baseline bit-esatte (74 scenari DSP, 189 preset) non cambiano.
+
+**Rilevatore relativo (rumore rosa, risonanza col Q della banda, 18 s per lettura)**
+
+| | Wide (0.4.0) | Focused |
+|---|---|---|
+| rumore rosa, media | da −0.3 a +0.4 dB | circa 0 dB (dopo la correzione I(Q)) |
+| risonanza +6 dB | da +1.8 a +3.1 dB | da +3.4 a +4.3 dB |
+| risonanza +12 dB | da +3.4 a +6.5 dB | da +7.4 a +8.9 dB |
+| separazione P5(+12) − P95(rumore) | da +1.4 a +3.9 dB | da +4.5 a +6.6 dB |
+
+**Fase lineare: errore massimo ai centri dei fader (plug-in, schemi del banco)**
+
+| qualità | schema | prima | 0.5.0 |
+|---|---|---|---|
+| High | curva liscia 6 dB | 0.20 | 0.01 |
+| High | ±6 alternati | 4.61 | 1.47 |
+| High | ±12 casuali | 4.06 | 0.01 |
+| High | ±12 alternati | 10.45 | 9.03 (limite di risoluzione) |
+| Ultra | ±12 alternati | 0.81 | 0.00 |
+
+Sul solo progettista (schemi sintetici): Max ≤ 0.02 dB e Ultra ≤ 0.01 dB su tutti gli schemi; il progetto corretto
+richiede 10–50 ms sul thread di servizio.
+
+**True peak**: 997 Hz entro 0.05 dB; una sinusoide a fs/4 campionata 3 dB sotto il picco legge 0 dBTP entro 0.15 dB;
+20 kHz a 48 kHz sotto-legge meno di 0.8 dB.

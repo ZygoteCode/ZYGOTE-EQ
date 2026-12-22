@@ -141,3 +141,26 @@ lineare) e US 6,625,629 (partizionamento della convoluzione). Per numerazione, i
 1996 e al 2003: la durata ventennale dovrebbe essere terminata, ma non è stato verificato caso per caso. La fase lineare
 come scelta dell'utente e la convoluzione partizionata uniforme sono pratiche pubblicate da decenni; la fase mista resta
 esclusa dal plugin fino a una verifica di freedom-to-operate.
+
+### 2.7 Correzione ai centri dei fader e risposta reale (0.5.0)
+
+Il metodo della finestra realizza la risposta di progetto convoluta con lo spettro della finestra: i dettagli più fini
+di circa fs / N si smussano (a 48 kHz, High N = 8192: circa 6 Hz). Dalla 0.5.0 la risposta mandata alla finestra è
+pre-compensata: H' = H · 10^(C(f)/20), con C lineare in dB sulla scala log2 f, passante per un valore c_k al centro di
+ogni fader (costante oltre gli estremi). Iterazione di punto fisso smorzata: c_k ← c_k + 0.7 (T_k − R_k), con T_k il
+modulo del progetto al centro e R_k quello del FIR realizzato (|Σ h[i] cos(ω (i − N/2))|), al più 16 passate, |c_k| ≤
+12 dB; la prima passata è il FIR senza correzione e una passata che non migliora l'errore massimo viene annullata e il
+passo dimezzato: il risultato non è mai peggiore del metodo della finestra da solo. Errore massimo ai centri sul plug-in
+(misure in `MEASUREMENTS.md` §8.3): High, ±6 dB alternati 4.61 → 1.47 dB, ±12 dB casuali 4.06 → 0.01 dB; Ultra, ±12 dB
+alternati 0.81 → 0.00 dB. Passi alternati di ±12 dB a 1/3 d'ottava sotto 40 Hz restano circa 9 dB lontani in High: il
+FIR di 85 ms non li risolve, Max e Ultra sì.
+
+Dopo ogni progetto (e dopo la consegna dello slot, perché l'audio non aspetti) il thread di servizio calcola la risposta
+reale del FIR su 192 punti e l'errore massimo ai centri; in fase lineare il display disegna quella curva e la barra di
+stato avvisa quando un centro è più di 0.5 dB lontano.
+
+### 2.8 Posizioni stereo per fader in fase lineare (0.5.0)
+
+Con fader in posizioni diverse dal modo stereo la risposta è un sistema 2×2 (`MATHEMATICAL_MODEL.md` §14): quattro FIR
+della stessa lunghezza e latenza, due convoluzioni dirette e due incrociate. Il costo di convoluzione raddoppia solo
+mentre una risposta 2×2 è voluta o suona; senza posizioni per fader il percorso è quello di prima, bit per bit.

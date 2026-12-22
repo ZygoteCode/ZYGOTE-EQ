@@ -1,4 +1,4 @@
-# Manuale d'uso — ZYGOTE EQ 0.4.0
+# Manuale d'uso — ZYGOTE EQ 0.5.0
 
 ZYGOTE EQ è un equalizzatore grafico a 10, 15 o 31 bande. I testi dell'interfaccia sono in inglese; qui sono riportati
 tra virgolette o in maiuscolo come appaiono.
@@ -70,6 +70,22 @@ rinomina, duplica, elimina (nel cestino), apri cartella e descrizione del preset
 avvertenze). I preset sono punti di partenza: ascoltare sempre il risultato nel contesto. UNDO/REDO (Ctrl+Z / Ctrl+Y)
 annullano i gesti completi.
 
+**Browser dei preset** (menu dei preset, "Browse, search and preview..."): la ricerca guarda nome, categoria,
+descrizione, uso e sorgente (devono comparire tutte le parole scritte); i tag filtrano per categoria, preferiti,
+preset utente e per ciò che il preset usa (Adaptive, Dynamic). Un clic su un preset lo fa **ascoltare in anteprima**
+(viene applicato mentre il browser è aperto); LOAD o un doppio clic lo tengono; CANCEL o Esc rimettono ogni parametro
+esattamente com'era all'apertura.
+
+**Cronologia**: ogni passo di undo porta il nome di ciò che ha cambiato (per esempio "31-band 1 kHz", "... and more"
+se il gesto ha mosso più parametri). Clic destro su UNDO o REDO: l'elenco dei passi; sceglierne uno torna indietro (o
+avanti) di tutti i passi fino a quello.
+
+**MIDI learn**: clic destro su una manopola, un interruttore o un fader (dal menu del fader, "MIDI learn and other
+parameter actions") e "MIDI learn", poi muovere un controller: da quel momento il controller (CC su un canale) muove
+il parametro, e l'host registra i movimenti come automazione. Le assegnazioni si salvano con la sessione; dallo
+stesso menu si dimenticano o si riporta il parametro al valore predefinito. Mentre il plug-in aspetta un controller
+la barra di stato lo dice.
+
 ## 8. Fase minima o lineare
 
 La riga sotto i modi sceglie **MIN PHASE** (filtri IIR, latenza zero) o **LINEAR** (un FIR con esattamente lo stesso
@@ -114,7 +130,17 @@ circa ±1.5 dB; serve quindi per risonanze strette e forti, con soglie intorno a
 In **Absolute** la soglia è un livello in dBFS: è il modo dei de-esser e dei dynamic EQ classici e va regolato sul
 materiale guardando la lettura del rivelatore. **LISTEN** fa ascoltare ciò che sente il rivelatore della banda (la sua
 regione dell'ingresso o della sidechain), **Δ** ciò che la banda toglie o aggiunge: il modo più rapido per accordare
-frequenza e soglia. La barra sotto il titolo mostra il guadagno applicato in quel momento e il
+frequenza e soglia.
+
+**Focus** (dalla 0.5.0, solo in Relative): **Focused** ascolta la banda a Q doppio e la confronta con vicine distanti
+almeno un'ottava, con la correzione di potenza che fa leggere 0 dB al rumore rosa: una risonanza di +12 dB legge
++7.4–8.9 dB invece di +3.4–6.5 dB, e una di +6 dB si distingue dal rumore. **Wide** è il rivelatore fino alla 0.4.0.
+Le nuove istanze partono in Focused; sessioni e preset della 0.4.0 restano in Wide e suonano identici. Il tempo di
+media segue la banda più stretta, quindi Focused è un po' più lento.
+
+**LEARN**: con la banda accesa, far suonare un passaggio tipico; dopo 8 s di segnale non silenzioso la soglia va dove la
+banda agisce sul 10 % più forte (taglio) o più debole (boost) di ciò che ha sentito, in un solo passo di undo. Cambiare
+il modo di rilevamento durante l'apprendimento lo annulla. La barra sotto il titolo mostra il guadagno applicato in quel momento e il
 livello misurato; il display disegna la curva della banda mentre agisce.
 
 ## 12. Analisi (pagina ANALYSIS) e ascolto
@@ -159,13 +185,68 @@ spettro del programma (quando FIND PROBLEMS è attivo) o su uno spettro di rifer
 d'uscita misurato. La stima suppone che la curva non cambi il fattore di cresta del programma. A destra modo di fase,
 latenza in campioni e millisecondi, sample rate e SC quando la sidechain è collegata.
 
+## 14a. Fader dinamici (pagina DYNAMIC)
+
+Ogni fader può muoversi con il livello della propria banda. A sinistra le impostazioni comuni: DYNAMICS (accensione),
+Detection, Detector (ingresso o sidechain), THRESH, ATTACK, RELEASE, SENS; a destra un fader arancione per banda con il
+suo **Dynamic Range**: 0 dB lascia il fader statico, un valore negativo lascia che la banda tagli fino a quel valore
+mentre il suo livello supera la soglia, un valore positivo che la amplifichi. La barra chiara accanto a ogni fader
+mostra cosa sta facendo la banda in quel momento, e la curva del display include il cambiamento dinamico.
+
+- **Relative**: la banda contro le vicine distanti un'ottava (0 dB sul rumore rosa): per risonanze e regioni che
+  sporgono.
+- **Temporal**: la banda contro il proprio livello degli ultimi 3 s: agisce sulle impennate (sibilanti, colpi, note
+  che esplodono) qualunque sia il livello medio.
+- **Absolute**: la soglia è un livello in dBFS, come un dynamic EQ classico.
+
+Le bande dinamiche sono passa-banda a fase zero sui centri dei fader, in parallelo sull'uscita dell'equalizzatore: una
+banda da sola raggiunge esattamente il suo guadagno al centro; più bande vicine attive insieme si sommano. Dal menu del
+clic destro sullo spettro (§5) si può rendere dinamico il fader più vicino a un picco.
+
+## 14c. Posizione stereo per fader
+
+Dal menu di un fader (o della selezione), "Stereo placement": **Global** (segue il modo STEREO, come prima), Stereo,
+Mid, Side, Left, Right. I fader fuori dal modo globale mostrano in alto un'etichetta (LR, M, S, L, R) e la barra di
+stato riassume quanti fader stanno in ogni posizione. Ogni posizione è risolta da ZPBA solo sui propri fader, quindi
+anche in M/S i centri restano esatti in Precision. In fase lineare le posizioni diventano un sistema 2×2 (quattro FIR
+con il routing incluso): il passaggio tra una curva senza posizioni e una con posizioni avviene con una breve
+dissolvenza al silenzio, come un cambio di qualità. Il display mostra tutti i fader insieme.
+
 ## 14b. Disegno a mano libera
 
 Con **DRAW** (sopra i fader) o **Ctrl + trascinamento** sul display si disegna la curva: ogni fader che il tratto
 attraversa prende il valore del tratto in quel punto. Un tratto intero è un solo passo di undo.
 
-## 15. Limiti della versione 0.4.0
+## 14d. Analizzatore, masking, true peak
 
-La fase mista non è offerta (verifica brevettuale in sospeso). Le soglie di rilevatore e problem finder sono proposte di
-progetto non ancora calibrate su materiale reale etichettato. Non sono stati fatti test d'ascolto formali né prove in una
-serie di DAW. Vedere `DEVELOPMENT_ROADMAP.md`.
+Dal menu ANALYZER: **Freeze** ferma l'immagine; **Take a snapshot** salva lo spettro d'uscita come curva tratteggiata
+di confronto (Clear the snapshot la toglie); **Show the sidechain spectrum** disegna lo spettro della sidechain;
+**Masking: compare with** sceglie un'altra istanza di ZYGOTE EQ nello stesso host (col nome della traccia, se l'host lo
+comunica): il suo spettro appare puntinato e le regioni dove raggiunge l'uscita di questa istanza (entro 3 dB o
+sopra) sono ombreggiate in rosso. Gli host che eseguono ogni plug-in in un processo separato non mostrano altre
+istanze. **Colour-blind safe palette** passa alla palette Okabe–Ito (ruoli distinguibili con protanopia, deuteranopia e
+tritanopia; meter blu / arancio / vermiglio); la scelta vale per tutte le istanze.
+
+**Clic destro sullo spettro** (lontano dai marcatori): trova il picco vicino al clic (±1/6 d'ottava) e quanto sporge
+sulla sua ottava, e propone di tagliarlo con il fader più vicino, di mettergli sopra una banda adattiva libera
+(relativa, Focused, taglio) o di rendere dinamico il fader più vicino. Ogni azione è un passo di undo.
+
+**True peak e headroom**: la barra di stato mostra OUT TP (picco vero, sovracampionato 4×, in dBTP) e una stima
+dell'headroom che tiene conto anche di quanto la curva aumenta il fattore di cresta ("crest +x"): le campane strette
+alzano i picchi più del livello. Meter, analizzatori e true peak lavorano solo con l'editor aperto (nessun costo a
+editor chiuso); la loudness integrata continua sempre.
+
+**Fase lineare**: il display mostra la risposta vera del FIR progettato. Il FIR è corretto ai centri dei fader; se una
+curva è più fine di quanto la qualità scelta possa risolvere (per esempio passi alternati di ±12 dB a 1/3 d'ottava
+sotto 40 Hz in High), la barra di stato avvisa di quanto manca e una qualità più lunga lo risolve.
+
+**Accessibilità**: con uno screen reader il display è descritto dal riassunto della curva, i meter dalla lettura di
+picco e RMS, e la barra di stato è leggibile come testo.
+
+## 15. Limiti della versione 0.5.0
+
+Fase mista, fase lineare multirate e convoluzione a partizioni non uniformi non sono offerte finché non è fatta una
+verifica legale dei brevetti collegati. Le soglie di rilevatore e problem finder sono proposte di progetto non ancora
+calibrate su materiale reale etichettato. Il kit per le prove d'ascolto ABX/MUSHRA è pronto (`LISTENING_TESTS.md`),
+ma le prove con ascoltatori non sono ancora state fatte; nemmeno le prove in una serie di DAW. Non ci sono build per
+macOS né AAX. Vedere `DEVELOPMENT_ROADMAP.md`.

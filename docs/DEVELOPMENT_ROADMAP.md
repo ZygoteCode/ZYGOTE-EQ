@@ -15,6 +15,8 @@
 | — | **v0.3.0** | rilascio |
 | M9 Miglioramenti | Match EQ, preset adattivi, percorso stereo e sidechain per banda, ascolto di banda e delta, disegno a mano libera, morph A/B/C, controllo di stabilità e margine, modo Perceptual, passa-banda matched per le bande adattive, qualità Ultra, SIMD, thread di servizio paziente, fase lineare senza latenza di blocco | completata nella 0.4.0 |
 | — | **v0.4.0** | rilascio |
+| M10 Confronto e perfezionamento | banco comparativo e kit d'ascolto, baseline bit-esatte, CPU (kernel AVX2 a onda, costo fisso), fader dinamici, posizione stereo per fader, rivelatore Focused e LEARN, FIR lineare corretto ai centri con risposta reale, true peak e headroom con la cresta, analizzatore (freeze, snapshot, sidechain, azioni sul picco), masking tra istanze, MIDI learn, browser dei preset, cronologia di undo, palette per daltonici, accessibilità, fuzzing e AddressSanitizer | completata nella 0.5.0; non incluse in attesa di verifica legale: fase mista, multirate, partizioni non uniformi |
+| — | **v0.5.0** | rilascio |
 
 Punti aperti trasversali: verifica di freedom-to-operate (non un parere legale; rivendicazioni e scadenze non lette)
 su US 7,266,205 (precedente commerciale della compensazione dell'interazione), US 11889280, US 12114137 e US 5572443

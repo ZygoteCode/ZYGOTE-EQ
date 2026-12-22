@@ -446,3 +446,58 @@ una campana +8 dB Q 1 a 250 Hz trovata come mud con scarto 5.6 dB; rumble (25 Hz
 - **Verifica** (test `[match]`): un programma di rumore rosa e lo stesso programma attraverso una curva nota: i fader
   ricostruiscono la curva entro 0.17 dB; con rumori indipendenti di 30 s entro 0.32 dB (63 Hz–16 kHz); nel plugin, con
   catture di 10 s, la differenza tra fader bassi e alti vale 6.07 dB contro 5.96 dB dello shelf vero.
+
+## 12. Fader dinamici (0.5.0)
+
+Ogni fader k del layout attivo ha un intervallo dinamico R_k (dB, con segno; 0 = fader statico). Il rilevamento usa un
+banco di passa-banda a Q costante sui centri dei fader: passa-banda *matched* (`design::bandPassMatched`) a Q_d = 2 Q_b,
+con Q_b = sqrt(2^N) / (2^N − 1) il Q nominale di una banda larga N ottave (1, 2/3, 1/3). Per ogni banda un inviluppo di
+potenza P_k a un polo con costante 8 Q_d / f_k (5–500 ms). Il livello:
+
+- Relative: L_k = 10 log10 P_k − 10 log10 ((P_{k−d} + P_{k+d}) / 2), d = round(1 / N) bande (un'ottava); agli estremi un
+  solo vicino. Bande a Q uguale passano la stessa potenza sul rumore rosa: 0 dB = nessuna sporgenza.
+- Temporal: L_k = 10 log10 P_k − 10 log10 S_k, con S_k la potenza della banda su 3 s (inizializzata alla prima lettura):
+  0 dB su un segnale stazionario, positivo mentre la banda sale sopra il proprio livello recente.
+- Absolute: L_k = 10 log10 P_k (dBFS).
+
+Ogni 32 campioni: g_k = R_k clamp((L_k − T) / W, 0, 1), W = 6 dB / sensibilità; balistica in dB (attacco mentre |g|
+cresce, mai più veloce della costante del filtro Q_b / (π f_k); rilascio mentre cala); il silenzio digitale non fa mai
+agire una banda. Il guadagno lineare K_k = 10^(g_k/20) è interpolato linearmente sui 32 campioni e atterra esattamente sul
+valore di fine rampa.
+
+Audio, in parallelo sull'uscita dell'equalizzatore: y = x + Σ_k (K_k − 1) BP_k(x), con BP_k il passa-banda a fase zero
+al centro (poli invarianti all'impulso, risposta esattamente 1 al centro, `bandPassMatchedZeroPhase`) e Q_b: una banda
+da sola raggiunge esattamente g_k al centro; bande vicine attive insieme si sommano (forma parallela, stabile per
+costruzione: i coefficienti non cambiano mentre g si muove). Instradamento come il modo stereo dell'equalizzatore;
+rilevamento sull'ingresso allineato alla latenza (o sulla sidechain). Spento, o con ogni R_k = 0 e ogni g_k già a 0 dB,
+il modulo non calcola nulla e l'uscita è identica bit per bit a quella senza fader dinamici.
+
+## 13. Rilevamento relativo Focused (0.5.0)
+
+Con Focus = Focused il rivelatore relativo di una banda adattiva (§9.1) usa il passa-banda a Q_d = 2 Q e due fianchi a
+f 2^(±s), s = max(1, 2 BW(Q)) ottave (BW la larghezza a −3 dB della banda), con il Q della banda. Un passa-banda analogico
+a Q costante, sul rumore rosa (densità ∝ 1/f), passa la potenza
+
+    I(Q) = ∫ dx / (1 + 4 Q² sinh² x) = 2 atan(√(4Q² − 1)) / √(4Q² − 1)   (limite 2 per Q = 1/2),
+
+quindi alla lettura si aggiunge 10 log10(I(Q) / I(2Q)) dB (da +2.5 dB a Q 1 a +3.0 dB per Q grandi) e il rumore rosa legge
+ancora circa 0 dB. Misure su rumore rosa a 250 Hz, 1 kHz e 5 kHz, Q 1–8 (`MEASUREMENTS.md` §8.3): una risonanza di +12 dB
+con il Q della banda legge da +7.4 a +8.9 dB (Wide: da +3.4 a +6.5 dB), la separazione tra il 5° percentile della
+risonanza e il 95° del rumore sale da +1.4…+3.9 a +4.5…+6.6 dB. Il tempo di media segue il Q del rivelatore (2× più
+lungo).
+
+## 14. Posizione stereo per fader (0.5.0)
+
+Ogni fader ha una posizione p_k ∈ {Global, Stereo, Mid, Side, Left, Right}; Global vale il modo stereo dell'equalizzatore.
+I fader sono divisi in gruppi per posizione e ogni gruppo è risolto da ZPBA solo sui propri fader (gli altri a 0 dB): ai
+centri i fader del gruppo sono esatti in Precision. I filtri passa-alto e passa-basso restano nel gruppo del modo stereo.
+
+Fase minima: la catena principale porta il gruppo del modo stereo; ogni altro gruppo è una catena in serie (ordine:
+Stereo, Mid, Side, Left, Right), con ingresso e uscita in dissolvenza di 30 ms quando un gruppo nasce o si svuota.
+
+Fase lineare: per ogni frequenza gli stadi compongono una matrice 2×2 nell'ordine della fase minima, T = S_m … S_1, con
+Stereo = diag(G, G), Mid = ½ [[G+1, G−1], [G−1, G+1]], Side = ½ [[1+G, 1−G], [1−G, 1+G]], Left = diag(G, 1),
+Right = diag(1, G) (G il modulo del gruppo a quella frequenza). I quattro elementi (reali, anche negativi) diventano
+quattro FIR a fase lineare col metodo della finestra: H_LL e H_RR sulle convoluzioni dirette, H_LR (destra → sinistra) e
+H_RL (sinistra → destra) su due convoluzioni incrociate, che girano solo mentre una tale risposta serve. Il routing è
+dentro la matrice: il passaggio tra una risposta semplice e una 2×2 avviene al silenzio, come un cambio di latenza.

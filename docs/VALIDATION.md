@@ -62,3 +62,20 @@ d'host VST3, compreso il test della latenza della fase lineare riportata tramite
 - Prove in DAW reali oltre all'host VST3 di JUCE e validatori automatici (pluginval, validatore Steinberg: richiedono un
   download da approvare): elenco delle prove in `LISTENING_TESTS.md` §3.
 - Soglie di rilevatore e problem finder su un corpus reale etichettato (AUC).
+
+## 7. Criteri della 0.5.0
+
+- **Baseline bit-esatte**: 74 scenari DSP (modi, layout, stereo, filtri, qualità lineari, sample rate, bande adattive,
+  compensazione, automazione, blocchi) e tutti i 189 preset di fabbrica attraverso il plug-in, confrontati per hash con
+  la versione precedente (MSVC x64). Ogni modifica che cambia l'uscita deve essere voluta e documentata: nella 0.5.0
+  cambiano solo tre scenari di fase lineare, per la correzione del FIR ai centri (`PHASE_BEHAVIOUR.md` §2.7).
+- **Monitor di prestazioni**: `scripts/perf_check.ps1` ripete le misure, normalizza con un ciclo di taratura e segnala le
+  regressioni oltre il 15 %.
+- **Fuzzing** (`[fuzz]`): stati casuali, troncati, con bit invertiti e con valori fuori range, NaN, infiniti e testo;
+  preset con caratteri danneggiati e valori ostili; parametri, blocchi e sample rate casuali. Nessun crash, parametri
+  sempre finiti e nel range, uscita finita. Il fuzzing ha trovato un difetto reale (un NaN da uno stato danneggiato
+  arrivava a un parametro), corretto.
+- **AddressSanitizer**: la libreria DSP e i test unitari compilati con `/fsanitize=address` (MSVC): tutti i 98 casi
+  (2 055 233 asserzioni) passano senza alcun errore di memoria.
+- **Equivalenza dei kernel SIMD**: prodotto scalare, multiply-accumulate complesso, cascata SVF a onda e banco dei fader
+  dinamici danno gli stessi bit in AVX2, SSE2 e scalare (test dedicati).
