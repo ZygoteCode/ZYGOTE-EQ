@@ -184,6 +184,21 @@ public:
     // ---- loudness ----------------------------------------------------------------------------
     void resetIntegratedLoudness() noexcept { loudnessReset.store (true); }
 
+    // ---- surround (0.6.0) -------------------------------------------------------------------------
+    /** Up to 16 channels (9.1.6). The bus is split into channel groups: real stereo pairs (front, surround,
+        side, rear, wide, height...) play as stereo equalizers, any other channel alone; every group has the
+        same settings, the front pair drives the gain compensation and the displays. */
+    static constexpr int kMaxBusChannels = 16;
+    struct ChannelGroup
+    {
+        int count = 1;
+        std::array<int, 2> channel { 0, 0 };
+    };
+    [[nodiscard]] static std::vector<ChannelGroup> channelGroupsFor (const juce::AudioChannelSet& set);
+    /** BS.1770 loudness weight of a channel: 0 for LFE, 1.41 for the side surrounds (60 to 120 degrees), else 1. */
+    [[nodiscard]] static double loudnessWeightFor (juce::AudioChannelSet::ChannelType type) noexcept;
+    [[nodiscard]] int getNumChannelGroups() const noexcept { return numGroups.load(); }
+
     // ---- analysis (message thread) -------------------------------------------------------------
     void setAnalysisEnabled (bool resonances, bool problems) noexcept;
     [[nodiscard]] bool isResonanceAnalysisOn() const noexcept { return resonanceOn.load(); }
@@ -225,7 +240,7 @@ private:
     juce::AudioProcessorEditor* createEditor() override;
     void timerCallback() override;
     void parameterChanged (const juce::String& parameterId, float newValue) override;
-    void publish (const juce::AudioBuffer<float>& input, const juce::AudioBuffer<float>& output, int numChannels, int numSamples,
+    void publish (const juce::AudioBuffer<float>& input, const juce::AudioBuffer<float>& output, int totalChannels, int numChannels, int numSamples,
                   const float* const* sidechain, int sidechainChannels) noexcept;
     bool serviceDesigns();
     int serviceIdleMilliseconds() const noexcept;
@@ -237,6 +252,11 @@ private:
     juce::AudioProcessorValueTreeState state;
     params::ParameterReader reader;
     dsp::EqProcessor eq;
+    std::vector<ChannelGroup> groups;                         // groups[0] runs in eq (set in prepareToPlay)
+    std::vector<std::unique_ptr<dsp::EqProcessor>> groupEq;   // groups[1..]
+    std::atomic<int> numGroups { 1 };
+    std::array<int, 2> mainChannels { 0, 1 };                 // the front pair: analyser and learning
+    [[nodiscard]] dsp::EqParameters groupParameters (const dsp::EqParameters& p, int group) const noexcept;
     MeterState meters;
     SpscRing analyzerPre, analyzerPost, analysisRing, analyzerSc, maskRing;
     std::atomic<bool> editorOpen { false }, sidechainSpectrum { false };

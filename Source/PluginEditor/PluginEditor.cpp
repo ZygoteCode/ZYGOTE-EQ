@@ -1004,6 +1004,8 @@ void ZygoteEqEditor::paint (juce::Graphics& g)
     if (latency > 0)
         right << " (" << juce::String (1000.0 * latency / fs, 1) << " ms)";
     right << "   " << juce::String (fs / 1000.0, 1) << " kHz";
+    if (auto* bus = processor.getBus (true, 0); bus != nullptr && bus->getNumberOfChannels() > 2)
+        right << "   " << bus->getCurrentLayout().getDescription() << " (" << processor.getNumChannelGroups() << " groups)";
     if (processor.isAuditioning())
         right = "LISTENING " + juce::String (processor.getAuditionFrequency(), 0) + " Hz   " + right;
     if (const auto learn = processor.midiLearnTarget(); learn.isNotEmpty())

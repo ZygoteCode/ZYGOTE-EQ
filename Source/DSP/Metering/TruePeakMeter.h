@@ -14,7 +14,7 @@ namespace zygote::eq::dsp
 class TruePeakMeter
 {
 public:
-    static constexpr int kMaxChannels = 2;
+    static constexpr int kMaxChannels = 16; // up to 9.1.6 (0.6.0)
     static constexpr int kPhases = 4;
     static constexpr int kTapsPerPhase = 16;
 

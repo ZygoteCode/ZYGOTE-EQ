@@ -22,13 +22,15 @@ namespace zygote::eq::dsp
 class LoudnessMeter
 {
 public:
-    static constexpr int kMaxChannels = 2;
+    static constexpr int kMaxChannels = 16; // up to 9.1.6 (0.6.0)
     static constexpr double kAbsoluteGate = -70.0;
     static constexpr double kRelativeGate = -10.0;
 
     void prepare (double sampleRate, int numChannels);
     void reset() noexcept;
     void process (const float* const* channels, int numChannels, int numSamples) noexcept;
+    /** BS.1770 channel weights G (1 by default; 1.41 for side surrounds, 0 for LFE). */
+    void setChannelWeights (const double* weights, int count) noexcept;
 
     [[nodiscard]] double momentaryLufs() const noexcept { return momentary; }
     [[nodiscard]] double shortTermLufs() const noexcept { return shortTerm; }
@@ -49,6 +51,7 @@ private:
     double fs = 48000.0;
     int channels = 2;
     std::array<std::array<Biquad, 2>, kMaxChannels> filters {};
+    std::array<double, kMaxChannels> weight { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
     int subLength = 4800, subPos = 0;
     double subEnergy = 0.0;
     std::array<double, 30> ring {};

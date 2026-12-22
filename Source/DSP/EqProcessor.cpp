@@ -775,7 +775,7 @@ void EqProcessor::controlTick() noexcept
     linear.tick();
     if (phaseFade == PhaseFade::None)
     {
-        if ((wantLinear && linear.switchPending()) || (! wantLinear && phaseLinear))
+        if (switchGate && ((wantLinear && linear.switchPending()) || (! wantLinear && phaseLinear)))
         {
             phaseFade = PhaseFade::Out;
             if (phaseLinear && ! wantLinear)
@@ -811,7 +811,17 @@ void EqProcessor::controlTick() noexcept
         gcDirty = false;
         lastGcUpdate = sampleCounter;
     }
-    gcTargetLin = dbToAmplitude (gainComp.compensationDb());
+    gcTargetLin = dbToAmplitude (gcFollow ? gcFollowDb : gainComp.compensationDb());
+}
+
+bool EqProcessor::phaseTargetReady() const noexcept
+{
+    if (! isFirPhase (target.phase))
+        return true; // leaving the FIR needs no design
+    if (linear.switchPending())
+        return true;
+    return phaseLinear && phaseFade == PhaseFade::None
+           && linear.latencySamples() == LinearPhaseEngine::latencyFor (fs, target.linearQuality, target.phase == PhaseMode::Natural);
 }
 
 void EqProcessor::process (float* const* channels, int numChannels, int numSamples, const float* const* sidechain,

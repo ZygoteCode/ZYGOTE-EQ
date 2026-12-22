@@ -185,6 +185,33 @@ inline EqParameters placementGroup (const EqParameters& p, StereoMode route) noe
     return q;
 }
 
+/** Surround (0.6.0): the settings of a channel without a partner (centre, LFE, a height or ambisonic channel).
+    The stereo modes act on channel pairs, and a lone channel belongs to their mid signal only: faders, pass
+    filters and adaptive bands placed on the side, left or right signal leave it alone; the rest acts on it. */
+inline EqParameters loneChannelParameters (const EqParameters& p) noexcept
+{
+    EqParameters q = p;
+    const auto li = (std::size_t) static_cast<int> (p.layout);
+    auto acts = [] (StereoMode m) { return m == StereoMode::Stereo || m == StereoMode::Mid; };
+    for (int b = 0; b < bandLayout (p.layout).numBands; ++b)
+        if (! acts (p.routeOf (b)))
+        {
+            q.gains[li][(std::size_t) b] = 0.0;
+            q.dynamicRange[li][(std::size_t) b] = 0.0;
+        }
+    if (! acts (p.stereo))
+        q.hpOn = q.lpOn = false;
+    for (auto& a : q.adaptive)
+        if (! acts (a.stereo))
+            a.enabled = false;
+        else
+            a.stereo = StereoMode::Stereo;
+    q.stereo = StereoMode::Stereo;
+    for (auto& r : q.routes[li])
+        r = FaderRoute::Global;
+    return q;
+}
+
 inline bool EqParameters::hasRoutedFaders() const noexcept
 {
     const int n = bandLayout (layout).numBands;

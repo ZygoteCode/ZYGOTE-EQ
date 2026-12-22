@@ -933,3 +933,163 @@ TEST_CASE ("Choices appended in 0.6.0 keep the older normalised values; natural 
     CHECK (proc.getLatencySamples() == 256);
     proc.releaseResources();
 }
+
+TEST_CASE ("Surround: channel groups of the usual layouts and their loudness weights", "[plugin][surround]")
+{
+    using T = juce::AudioChannelSet::ChannelType;
+    auto describe = [] (const juce::AudioChannelSet& set) {
+        int pairs = 0, lone = 0;
+        for (const auto& g : ZygoteEqProcessor::channelGroupsFor (set))
+            (g.count == 2 ? pairs : lone)++;
+        return std::pair<int, int> { pairs, lone };
+    };
+    CHECK (describe (juce::AudioChannelSet::mono()) == std::pair<int, int> { 0, 1 });
+    CHECK (describe (juce::AudioChannelSet::stereo()) == std::pair<int, int> { 1, 0 });
+    CHECK (describe (juce::AudioChannelSet::createLCR()) == std::pair<int, int> { 1, 1 });
+    CHECK (describe (juce::AudioChannelSet::create5point1()) == std::pair<int, int> { 2, 2 });
+    CHECK (describe (juce::AudioChannelSet::create7point1()) == std::pair<int, int> { 3, 2 });
+    CHECK (describe (juce::AudioChannelSet::create7point1point4()) == std::pair<int, int> { 5, 2 });
+    CHECK (describe (juce::AudioChannelSet::create9point1point6()) == std::pair<int, int> { 7, 2 });
+    CHECK (describe (juce::AudioChannelSet::ambisonic (1)) == std::pair<int, int> { 0, 4 });
+    // The front pair comes first (it drives the displays and the gain compensation).
+    const auto s51 = juce::AudioChannelSet::create5point1();
+    const auto g51 = ZygoteEqProcessor::channelGroupsFor (s51);
+    CHECK (g51[0].count == 2);
+    CHECK (g51[0].channel[0] == s51.getChannelIndexForType (T::left));
+    CHECK (g51[0].channel[1] == s51.getChannelIndexForType (T::right));
+    CHECK (ZygoteEqProcessor::loudnessWeightFor (T::LFE) == 0.0);
+    CHECK (ZygoteEqProcessor::loudnessWeightFor (T::leftSurround) == 1.41);
+    CHECK (ZygoteEqProcessor::loudnessWeightFor (T::leftSurroundRear) == 1.0);
+    CHECK (ZygoteEqProcessor::loudnessWeightFor (T::centre) == 1.0);
+    CHECK (ZygoteEqProcessor::loudnessWeightFor (T::topFrontLeft) == 1.0);
+}
+
+namespace
+{
+/** Runs `blocks` blocks of every channel of `buffer`, filled by `fill` before each block. */
+void processAll (ZygoteEqProcessor& proc, juce::AudioBuffer<float>& buffer, int blocks,
+                 const std::function<void (juce::AudioBuffer<float>&, int)>& fill)
+{
+    juce::MidiBuffer midi;
+    for (int b = 0; b < blocks; ++b)
+    {
+        fill (buffer, b);
+        proc.processBlock (buffer, midi);
+    }
+}
+} // namespace
+
+TEST_CASE ("Surround 7.1.4: every channel gets the curve, lone channels keep out of side placements, one latency", "[plugin][surround]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    const auto set = juce::AudioChannelSet::create7point1point4();
+    juce::AudioProcessor::BusesLayout l;
+    l.inputBuses.add (set);
+    l.inputBuses.add (juce::AudioChannelSet::disabled());
+    l.outputBuses.add (set);
+    REQUIRE (proc.checkBusesLayoutSupported (l));
+    REQUIRE (proc.setBusesLayout (l));
+    proc.setNonRealtime (true); // designs in processBlock: the run does not depend on thread timing
+    auto& s = proc.getValueTreeState();
+    setParam (s, "g31_20", 9.0f); // 1.6 kHz
+    setParam (s, "g31_08", -6.0f); // 100 Hz
+    proc.prepareToPlay (48000.0, 480);
+    CHECK (proc.getNumChannelGroups() == 7);
+    const int n = set.size();
+    juce::AudioBuffer<float> buffer (n, 480);
+    juce::Random rng (11);
+    std::vector<float> noise (480);
+    // The same signal on every channel: every output channel equals the front left one.
+    double worst = 0.0, change = 0.0;
+    processAll (proc, buffer, 40, [&] (juce::AudioBuffer<float>& b, int) {
+        for (auto& v : noise)
+            v = 0.2f * (rng.nextFloat() - 0.5f);
+        for (int c = 0; c < n; ++c)
+            b.copyFrom (c, 0, noise.data(), 480);
+    });
+    for (int c = 1; c < n; ++c)
+        for (int i = 0; i < 480; ++i)
+            worst = std::max (worst, (double) std::abs (buffer.getSample (c, i) - buffer.getSample (0, i)));
+    for (int i = 0; i < 480; ++i)
+        change = std::max (change, (double) std::abs (buffer.getSample (0, i) - noise[(size_t) i]));
+    CHECK (worst < 1.0e-6);
+    CHECK (change > 1.0e-3); // the curve acts
+
+    // A fader placed on the side signal: with the same signal in every channel nothing changes anywhere
+    // (the pairs have no side signal, the lone channels are not part of it).
+    setParam (s, "g31_08", 0.0f);
+    setParam (s, "r31_20", 3.0f); // Side
+    double sideWorst = 0.0;
+    processAll (proc, buffer, 60, [&] (juce::AudioBuffer<float>& b, int) {
+        for (auto& v : noise)
+            v = 0.2f * (rng.nextFloat() - 0.5f);
+        for (int c = 0; c < n; ++c)
+            b.copyFrom (c, 0, noise.data(), 480);
+    });
+    for (int c = 0; c < n; ++c)
+        for (int i = 0; i < 480; ++i)
+            sideWorst = std::max (sideWorst, (double) std::abs (buffer.getSample (c, i) - noise[(size_t) i]));
+    CHECK (sideWorst < 1.0e-5);
+
+    // Linear phase: one latency for the bus, every channel aligned.
+    setParam (s, "r31_20", 0.0f);
+    setParam (s, "phase", 1.0f);
+    setParam (s, "linQuality", 0.0f); // Standard: 2048 samples
+    proc.prepareToPlay (48000.0, 480);
+    CHECK (proc.getLatencySamples() == 2048);
+    int at = 0;
+    std::vector<int> peakAt ((size_t) n, -1);
+    std::vector<float> peak ((size_t) n, 0.0f);
+    processAll (proc, buffer, 20, [&] (juce::AudioBuffer<float>& b, int block) {
+        if (block > 0)
+            for (int c = 0; c < n; ++c)
+                for (int i = 0; i < 480; ++i)
+                    if (std::abs (b.getSample (c, i)) > peak[(size_t) c])
+                    {
+                        peak[(size_t) c] = std::abs (b.getSample (c, i));
+                        peakAt[(size_t) c] = at - 480 + i;
+                    }
+        b.clear();
+        if (block == 0)
+            for (int c = 0; c < n; ++c)
+                b.setSample (c, 0, 1.0f);
+        at += 480;
+    });
+    for (int c = 0; c < n; ++c)
+    {
+        INFO ("channel " << c);
+        CHECK (peakAt[(size_t) c] == peakAt[0]);
+        CHECK (peak[(size_t) c] == Approx (peak[0]).margin (1.0e-5));
+    }
+    CHECK (peakAt[0] == 2048);
+}
+
+TEST_CASE ("Surround loudness: LFE does not count, side surrounds weigh 1.41", "[plugin][surround]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    auto measure = [] (juce::AudioChannelSet::ChannelType type) {
+        ZygoteEqProcessor proc;
+        const auto set = juce::AudioChannelSet::create5point1();
+        juce::AudioProcessor::BusesLayout l;
+        l.inputBuses.add (set);
+        l.inputBuses.add (juce::AudioChannelSet::disabled());
+        l.outputBuses.add (set);
+        REQUIRE (proc.setBusesLayout (l));
+        proc.prepareToPlay (48000.0, 480);
+        juce::AudioBuffer<float> buffer (set.size(), 480);
+        juce::Random rng (5);
+        const int ch = set.getChannelIndexForType (type);
+        processAll (proc, buffer, 400, [&] (juce::AudioBuffer<float>& b, int) {
+            b.clear();
+            for (int i = 0; i < 480; ++i)
+                b.setSample (ch, i, 0.2f * (rng.nextFloat() - 0.5f));
+        });
+        return (double) proc.getMeters().inShortTerm.load();
+    };
+    using T = juce::AudioChannelSet::ChannelType;
+    const double left = measure (T::left), surround = measure (T::leftSurround), lfe = measure (T::LFE);
+    INFO ("left " << left << " LUFS, left surround " << surround << ", LFE " << lfe);
+    CHECK (surround - left == Approx (10.0 * std::log10 (1.41)).margin (0.05));
+    CHECK (lfe < -60.0);
+}

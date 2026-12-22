@@ -4,6 +4,8 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <algorithm>
+
 namespace zygote::eq
 {
 //==================================================================================================
@@ -147,8 +149,8 @@ bool ZygoteEqProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
     const auto& out = layouts.getMainOutputChannelSet();
     if (in != out)
         return false;
-    if (in != juce::AudioChannelSet::mono() && in != juce::AudioChannelSet::stereo())
-        return false;
+    if (in.isDisabled() || in.size() < 1 || in.size() > kMaxBusChannels)
+        return false; // mono, stereo and surround up to 9.1.6 (0.6.0)
     if (layouts.inputBuses.size() > 1)
     {
         const auto& sc = layouts.getChannelSet (true, 1);
@@ -167,19 +169,42 @@ int ZygoteEqProcessor::latencyForCurrentParameters() const noexcept
 void ZygoteEqProcessor::prepareToPlay (double sampleRate, int maximumExpectedSamplesPerBlock)
 {
     currentSampleRate.store (sampleRate);
-    const int channels = juce::jmax (1, getMainBusNumInputChannels());
+    const int busChannels = juce::jlimit (1, kMaxBusChannels, getMainBusNumInputChannels());
+    auto busLayout = getBus (true, 0) != nullptr ? getBus (true, 0)->getCurrentLayout() : juce::AudioChannelSet();
+    if (busLayout.size() != busChannels)
+        busLayout = juce::AudioChannelSet::canonicalChannelSet (busChannels);
     {
         std::lock_guard<std::mutex> lock (serviceMutex); // the service thread must not design meanwhile
-        eq.setParameters (reader.read());
-        eq.prepare (sampleRate, maximumExpectedSamplesPerBlock, channels);
+        groups = channelGroupsFor (busLayout);
+        numGroups.store ((int) groups.size());
+        mainChannels = { groups[0].channel[0], groups[0].channel[groups[0].count > 1 ? 1 : 0] };
+        const auto p = reader.read();
+        eq.setParameters (groupParameters (p, 0));
+        eq.prepare (sampleRate, maximumExpectedSamplesPerBlock, groups[0].count);
+        groupEq.resize (groups.size() - 1);
+        for (size_t g = 1; g < groups.size(); ++g)
+        {
+            auto& e = groupEq[g - 1];
+            if (e == nullptr)
+                e = std::make_unique<dsp::EqProcessor>();
+            e->setParameters (groupParameters (p, (int) g));
+            e->prepare (sampleRate, maximumExpectedSamplesPerBlock, groups[g].count);
+        }
+    }
+    {
+        std::array<double, kMaxBusChannels> weights {};
+        for (int c = 0; c < busChannels; ++c)
+            weights[(size_t) c] = busChannels > 2 ? loudnessWeightFor (busLayout.getTypeOfChannel (c)) : 1.0;
+        loudnessIn.setChannelWeights (weights.data(), busChannels);
+        loudnessOut.setChannelWeights (weights.data(), busChannels);
     }
     {
         std::lock_guard<std::mutex> lock (analysisMutex);
         detector.prepare (sampleRate);
         finder.prepare (sampleRate);
     }
-    loudnessIn.prepare (sampleRate, channels);
-    loudnessOut.prepare (sampleRate, channels);
+    loudnessIn.prepare (sampleRate, busChannels);
+    loudnessOut.prepare (sampleRate, busChannels);
     {
         // The captured spectra survive a new prepare (hosts call it on every transport start).
         std::lock_guard<std::mutex> lock (matchMutex);
@@ -194,7 +219,7 @@ void ZygoteEqProcessor::prepareToPlay (double sampleRate, int maximumExpectedSam
         }
     }
     scMono.assign ((std::size_t) juce::jmax (1, maximumExpectedSamplesPerBlock), 0.0f);
-    inputCopy.setSize (2, juce::jmax (1, maximumExpectedSamplesPerBlock), false, true, false);
+    inputCopy.setSize (juce::jmax (2, busChannels), juce::jmax (1, maximumExpectedSamplesPerBlock), false, true, false);
     monoScratch.assign ((std::size_t) juce::jmax (1, maximumExpectedSamplesPerBlock), 0.0f);
     scSpectrumMono.assign ((std::size_t) juce::jmax (1, maximumExpectedSamplesPerBlock), 0.0f);
     setLatencySamples (eq.getLatencySamples());
@@ -233,12 +258,14 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             sidechain[c] = sc.getReadPointer (c);
     }
 
-    const int channels = juce::jmin (numIn, dsp::EqProcessor::kMaxChannels);
+    const int totalChannels = std::min ({ numIn, (int) kMaxBusChannels, inputCopy.getNumChannels() });
+    const ChannelGroup mainGroup = groups.empty() ? ChannelGroup { juce::jmin (numIn, 2), { 0, numIn > 1 ? 1 : 0 } } : groups[0];
+    const int channels = juce::jmin (mainGroup.count, numIn);
     // Keep a copy of the input for the pre-EQ analyser and meters (sizes beyond the announced
     // maximum are processed in place without the copy rather than allocating here).
     const bool haveCopy = numSamples <= inputCopy.getNumSamples();
     if (haveCopy)
-        for (int c = 0; c < channels; ++c)
+        for (int c = 0; c < totalChannels; ++c)
             inputCopy.copyFrom (c, 0, buffer, c, 0, numSamples);
 
     auto p = reader.read();
@@ -252,15 +279,42 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     {
         // Offline rendering: designs happen here, so the render does not depend on thread timing.
         std::lock_guard<std::mutex> lock (serviceMutex);
-        eq.serviceLinearPhase (p, serviceSolver);
+        eq.serviceLinearPhase (groupParameters (p, 0), serviceSolver);
+        for (size_t g = 1; g < groups.size() && g - 1 < groupEq.size(); ++g)
+            groupEq[g - 1]->serviceLinearPhase (groupParameters (p, (int) g), serviceSolver);
     }
-    eq.setParameters (p);
+    // Surround: every group switches its latency in the same block (when all of them are ready).
+    bool gate = eq.phaseTargetReady();
+    for (size_t g = 0; g < groupEq.size(); ++g)
+        gate = gate && groupEq[g]->phaseTargetReady();
+    eq.setSwitchGate (gate || groupEq.empty());
+    eq.setParameters (groupParameters (p, 0));
     eq.setAudition (auditionOn.load (std::memory_order_relaxed), auditionFreq.load (std::memory_order_relaxed),
                     auditionQ.load (std::memory_order_relaxed));
     eq.setAdaptiveListen (adaptiveListenBand.load (std::memory_order_relaxed), adaptiveListenDelta.load (std::memory_order_relaxed));
-    eq.process (buffer.getArrayOfWritePointers(), channels, numSamples, sidechainChannels > 0 ? sidechain : nullptr, sidechainChannels);
+    {
+        float* mainPointers[2] = { buffer.getWritePointer (mainGroup.channel[0]),
+                                   buffer.getWritePointer (mainGroup.count > 1 ? mainGroup.channel[1] : mainGroup.channel[0]) };
+        eq.process (mainPointers, channels, numSamples, sidechainChannels > 0 ? sidechain : nullptr, sidechainChannels);
+    }
+    const double gcDb = eq.gainCompensationDb();
+    for (size_t g = 1; g < groups.size() && g - 1 < groupEq.size(); ++g)
+    {
+        const auto& grp = groups[g];
+        auto& e = *groupEq[g - 1];
+        if (grp.channel[0] >= numIn || grp.channel[1] >= numIn)
+            continue;
+        float* pointers[2] = { buffer.getWritePointer (grp.channel[0]), buffer.getWritePointer (grp.channel[1]) };
+        e.setSwitchGate (gate);
+        e.setParameters (groupParameters (p, (int) g));
+        e.setAudition (auditionOn.load (std::memory_order_relaxed), auditionFreq.load (std::memory_order_relaxed),
+                       auditionQ.load (std::memory_order_relaxed));
+        e.setAdaptiveListen (adaptiveListenBand.load (std::memory_order_relaxed), adaptiveListenDelta.load (std::memory_order_relaxed));
+        e.setGainCompFollow (true, gcDb); // linked levels: the front pair's gain compensation for every channel
+        e.process (pointers, grp.count, numSamples, sidechainChannels > 0 ? sidechain : nullptr, sidechainChannels);
+    }
     collectLearning (numSamples);
-    publish (haveCopy ? inputCopy : buffer, buffer, channels, haveCopy ? numSamples : 0, sidechain, sidechainChannels);
+    publish (haveCopy ? inputCopy : buffer, buffer, totalChannels, channels, haveCopy ? numSamples : 0, sidechain, sidechainChannels);
 }
 
 void ZygoteEqProcessor::startLearning (int band, double seconds)
@@ -433,7 +487,7 @@ void ZygoteEqProcessor::processBlockBypassed (juce::AudioBuffer<float>&, juce::M
     // signal aligned with the latency.
 }
 
-void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const juce::AudioBuffer<float>& output,
+void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const juce::AudioBuffer<float>& output, int totalChannels,
                                  int numChannels, int numSamples, const float* const* sidechain, int sidechainChannels) noexcept
 {
     const auto& t = eq.getBlockTelemetry();
@@ -470,14 +524,15 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
         loudnessIn.reset();
         loudnessOut.reset();
     }
-    loudnessIn.process (input.getArrayOfReadPointers(), numChannels, numSamples);
-    loudnessOut.process (output.getArrayOfReadPointers(), numChannels, numSamples);
+    // Loudness and true peak over every channel of the bus (BS.1770 weights); the spectra show the front pair.
+    loudnessIn.process (input.getArrayOfReadPointers(), totalChannels, numSamples);
+    loudnessOut.process (output.getArrayOfReadPointers(), totalChannels, numSamples);
     const bool display = editorOpen.load (relaxed);
     if (display)
     {
         // True peaks are shown by the editor only: no cost while it is closed.
-        truePeakIn.process (input.getArrayOfReadPointers(), numChannels, numSamples);
-        truePeakOut.process (output.getArrayOfReadPointers(), numChannels, numSamples);
+        truePeakIn.process (input.getArrayOfReadPointers(), totalChannels, numSamples);
+        truePeakOut.process (output.getArrayOfReadPointers(), totalChannels, numSamples);
         MeterState::raise (meters.inputTruePeak, truePeakIn.take());
         MeterState::raise (meters.outputTruePeak, truePeakOut.take());
     }
@@ -494,7 +549,7 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
         {
             float s = 0.0f;
             for (int c = 0; c < numChannels; ++c)
-                s += b.getSample (c, i);
+                s += b.getSample (mainChannels[(std::size_t) c], i);
             monoScratch[(std::size_t) i] = s * scale;
         }
     };
@@ -589,7 +644,73 @@ bool ZygoteEqProcessor::serviceDesigns()
         p.gainComp = dsp::GainCompMode::Program;
         p.gainCompLoudness = true;
     }
-    return eq.serviceLinearPhase (p, serviceSolver);
+    bool worked = eq.serviceLinearPhase (groupParameters (p, 0), serviceSolver);
+    for (size_t g = 1; g < groups.size() && g - 1 < groupEq.size(); ++g)
+        worked = groupEq[g - 1]->serviceLinearPhase (groupParameters (p, (int) g), serviceSolver) || worked;
+    return worked;
+}
+
+dsp::EqParameters ZygoteEqProcessor::groupParameters (const dsp::EqParameters& p, int group) const noexcept
+{
+    // A lone channel of a multichannel bus belongs to the mid signal only (dsp::loneChannelParameters).
+    if (groups.size() > 1 && group >= 0 && group < (int) groups.size() && groups[(size_t) group].count == 1)
+        return dsp::loneChannelParameters (p);
+    return p;
+}
+
+std::vector<ZygoteEqProcessor::ChannelGroup> ZygoteEqProcessor::channelGroupsFor (const juce::AudioChannelSet& set)
+{
+    using T = juce::AudioChannelSet::ChannelType;
+    const int n = juce::jlimit (0, (int) kMaxBusChannels, set.size());
+    std::vector<ChannelGroup> out;
+    if (n <= 2)
+    {
+        out.push_back ({ juce::jmax (1, n), { 0, n > 1 ? 1 : 0 } });
+        return out;
+    }
+    static const std::pair<T, T> pairs[] = {
+        { T::left, T::right },                         { T::leftSurround, T::rightSurround },
+        { T::leftSurroundSide, T::rightSurroundSide }, { T::leftSurroundRear, T::rightSurroundRear },
+        { T::wideLeft, T::wideRight },                 { T::leftCentre, T::rightCentre },
+        { T::topFrontLeft, T::topFrontRight },         { T::topSideLeft, T::topSideRight },
+        { T::topRearLeft, T::topRearRight },           { T::bottomFrontLeft, T::bottomFrontRight },
+        { T::bottomSideLeft, T::bottomSideRight },     { T::bottomRearLeft, T::bottomRearRight },
+        { T::proximityLeft, T::proximityRight },
+    };
+    std::array<bool, kMaxBusChannels> used {};
+    for (const auto& [a, b] : pairs)
+    {
+        const int ia = set.getChannelIndexForType (a), ib = set.getChannelIndexForType (b);
+        if (ia >= 0 && ib >= 0 && ia < n && ib < n && ! used[(size_t) ia] && ! used[(size_t) ib])
+        {
+            out.push_back ({ 2, { ia, ib } });
+            used[(size_t) ia] = used[(size_t) ib] = true;
+        }
+    }
+    for (int c = 0; c < n; ++c)
+        if (! used[(size_t) c])
+            out.push_back ({ 1, { c, c } });
+    return out;
+}
+
+double ZygoteEqProcessor::loudnessWeightFor (juce::AudioChannelSet::ChannelType type) noexcept
+{
+    using T = juce::AudioChannelSet::ChannelType;
+    switch (type)
+    {
+        case T::LFE:
+        case T::LFE2:
+            return 0.0;
+        case T::leftSurround:
+        case T::rightSurround:
+        case T::leftSurroundSide:
+        case T::rightSurroundSide:
+        case T::wideLeft:
+        case T::wideRight:
+            return 1.41; // BS.1770-4: elevation under 30 degrees, azimuth 60 to 120 degrees
+        default:
+            return 1.0;
+    }
 }
 
 bool ZygoteEqProcessor::serviceAnalysis (std::vector<float>& scratch)

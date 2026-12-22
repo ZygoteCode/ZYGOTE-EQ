@@ -113,6 +113,20 @@ public:
     [[nodiscard]] bool isCrossfading() const noexcept { return fading; }
     [[nodiscard]] bool isLinearPlaying() const noexcept { return phaseLinear; }
     [[nodiscard]] bool isPhaseSwitching() const noexcept { return phaseFade != PhaseFade::None; }
+
+    /** Surround (0.6.0): the channel groups of one bus play as one equalizer.
+        - setGainCompFollow: use another group's gain compensation (the levels stay linked);
+        - setSwitchGate: a latency switch (phase mode or FIR quality) starts only while the gate is open, so
+          every group switches in the same block; phaseTargetReady says whether this group could switch now
+          (or plays what it should already). */
+    void setGainCompFollow (bool follow, double db) noexcept
+    {
+        gcFollow = follow;
+        gcFollowDb = db;
+    }
+    [[nodiscard]] double gainCompensationDb() const noexcept { return gainComp.compensationDb(); }
+    void setSwitchGate (bool open) noexcept { switchGate = open; }
+    [[nodiscard]] bool phaseTargetReady() const noexcept;
     /** Linear phase: what the last designed FIR really does (any thread but the audio thread). */
     void getLinearRealised (LinearPhaseEngine::Realised& out) const { linear.getRealised (out); }
 
@@ -223,6 +237,8 @@ private:
     // Linear phase and phase switching.
     LinearPhaseEngine linear;
     bool phaseLinear = false;
+    bool gcFollow = false, switchGate = true;
+    double gcFollowDb = 0.0;
     PhaseFade phaseFade = PhaseFade::None;
     double phaseGain = 1.0, phaseStep = 0.0;
     Routing routeCur, routeTgt;

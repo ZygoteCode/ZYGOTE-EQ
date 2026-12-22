@@ -1,5 +1,8 @@
 #include "DSP/Metering/LoudnessMeter.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace zygote::eq::dsp
 {
 std::array<BiquadCoefficients, 2> LoudnessMeter::kWeighting (double sampleRate) noexcept
@@ -61,6 +64,12 @@ void LoudnessMeter::reset() noexcept
     std::fill (histCount.begin(), histCount.end(), 0);
 }
 
+void LoudnessMeter::setChannelWeights (const double* weights, int count) noexcept
+{
+    for (int c = 0; c < kMaxChannels; ++c)
+        weight[(std::size_t) c] = c < count && weights != nullptr && std::isfinite (weights[c]) ? std::clamp (weights[c], 0.0, 2.0) : 1.0;
+}
+
 void LoudnessMeter::process (const float* const* in, int numChannels, int numSamples) noexcept
 {
     const int C = std::min ({ numChannels, channels, kMaxChannels });
@@ -71,7 +80,7 @@ void LoudnessMeter::process (const float* const* in, int numChannels, int numSam
         {
             auto& f = filters[(std::size_t) c];
             const double y = f[1].process (f[0].process (sanitise ((double) in[c][n])));
-            e += y * y; // channel weight G = 1 for left and right
+            e += weight[(std::size_t) c] * (y * y); // BS.1770 channel weight G (1 for left, right, centre)
         }
         subEnergy += e;
         if (++subPos >= subLength)
