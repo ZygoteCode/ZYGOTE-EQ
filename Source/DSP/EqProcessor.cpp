@@ -325,6 +325,7 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
     linear.prepare (fs, preparedChannels);
     for (auto& a : adaptive)
         a.prepare (fs);
+    dynamics.prepare (fs);
     gainComp.prepare (fs);
     int size = 1;
     while (size < LinearPhaseEngine::latencyFor (fs, static_cast<LinearQuality> (kNumLinearQualities - 1)) + kControlInterval + 1)
@@ -386,6 +387,7 @@ void EqProcessor::reset() noexcept
     for (auto& a : adaptive)
         a.reset();
     updateAdaptive (true);
+    dynamics.reset();
     for (int k = 0; k < kNumAdaptiveBands; ++k)
     {
         auto& rt = adRouting[(std::size_t) k];
@@ -449,6 +451,16 @@ EqParameters EqProcessor::sanitised (const EqParameters& p) const noexcept
         a.sensitivity = std::clamp (sanitise (a.sensitivity), 0.25, 4.0);
         a.stereo = (static_cast<int> (a.stereo) >= 0 && static_cast<int> (a.stereo) < kNumStereoModes) ? a.stereo : StereoMode::Stereo;
     }
+    auto& d = q.dynamics;
+    d.detection = (static_cast<int> (d.detection) >= 0 && static_cast<int> (d.detection) < kNumDynamicDetections) ? d.detection
+                                                                                                             : DynamicDetection::Temporal;
+    d.thresholdDb = std::clamp (sanitise (d.thresholdDb), -80.0, 40.0);
+    d.attackMs = std::clamp (sanitise (d.attackMs), 0.5, 100.0);
+    d.releaseMs = std::clamp (sanitise (d.releaseMs), 10.0, 2000.0);
+    d.sensitivity = std::clamp (sanitise (d.sensitivity), 0.25, 4.0);
+    for (auto& set : q.dynamicRange)
+        for (auto& r : set)
+            r = std::clamp (sanitise (r), -kMaxSliderDb, kMaxSliderDb);
     return q;
 }
 
@@ -675,6 +687,8 @@ void EqProcessor::controlTick() noexcept
 
     updateAdaptive (false);
     updateAudition (false);
+    dynamics.configure (target.layout, target.dynamics, target.dynamicRange[(std::size_t) static_cast<int> (target.layout)]);
+    dynamics.tick();
 
     gainComp.setMode (static_cast<GainCompensator::Mode> (static_cast<int> (target.gainComp)), target.gainCompLoudness);
     if (gcDirty && sampleCounter - lastGcUpdate >= gcInterval)
@@ -849,6 +863,46 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
                 sc0 = scDelay[0][si];
                 sc1 = scDelay[1][si];
                 scPeak = std::max (scPeak, std::max (std::abs (in0), std::abs (in1)));
+            }
+
+            // Dynamic faders: band-passes at the fader centres in parallel on the equalizer output, detecting on
+            // the latency-aligned input (or sidechain), routed like the equalizer's stereo mode.
+            if (! dynamics.idle())
+            {
+                const bool sc = target.dynamics.sidechain;
+                const double i0 = sc ? sc0 : (phaseLinear ? dl : x0);
+                const double i1 = sc ? sc1 : (phaseLinear ? dr : x1);
+                switch (C > 1 ? target.stereo : StereoMode::Left)
+                {
+                    case StereoMode::Mid:
+                    case StereoMode::Side:
+                    {
+                        double mid = 0.5 * (l + r), side = 0.5 * (l - r);
+                        if (target.stereo == StereoMode::Side)
+                            dynamics.process (0.5 * (i0 - i1), &side, 1);
+                        else
+                            dynamics.process (0.5 * (i0 + i1), &mid, 1);
+                        l = mid + side;
+                        r = mid - side;
+                        break;
+                    }
+                    case StereoMode::Left:
+                        dynamics.process (i0, &l, 1);
+                        break;
+                    case StereoMode::Right:
+                        dynamics.process (i1, &r, 1);
+                        break;
+                    case StereoMode::Stereo:
+                    case StereoMode::Count:
+                    default:
+                    {
+                        double lr[2] = { l, r };
+                        dynamics.process (0.5 * (i0 + i1), lr, 2);
+                        l = lr[0];
+                        r = lr[1];
+                        break;
+                    }
+                }
             }
 
             // Adaptive bands, in series. Each detects on its routed input (or the routed sidechain) and
@@ -1047,6 +1101,9 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
         telemetry.adaptiveLevelDb[(std::size_t) k] = (float) adaptive[(std::size_t) k].detectorDb();
     }
     telemetry.gainCompDb = (float) amplitudeToDb (gcLin);
+    for (int k = 0; k < kMaxBands; ++k)
+        telemetry.dynamicGainDb[(std::size_t) k] = (float) dynamics.gainDb (k);
+    telemetry.dynamicsActive = ! dynamics.idle();
     telemetry.sidechainPeak = (float) scPeak;
     telemetry.sidechainPresent = scChannels > 0;
     telemetry.latencySamples = getPlayingLatencySamples();

@@ -78,6 +78,30 @@ struct AdaptiveSettings
     bool operator== (const AdaptiveSettings&) const = default;
 };
 
+/** Detection of the dynamic faders (DynamicFaders). */
+enum class DynamicDetection : int
+{
+    Relative = 0, // the band against its neighbours an octave away
+    Temporal,     // the band against its own level over the last seconds
+    Absolute,     // the band level in dBFS
+    Count
+};
+inline constexpr int kNumDynamicDetections = static_cast<int> (DynamicDetection::Count);
+
+/** Settings shared by every dynamic fader (0.5.0); each fader has its own range (EqParameters::dynamicRange). */
+struct DynamicSettings
+{
+    bool enabled = false;
+    DynamicDetection detection = DynamicDetection::Temporal;
+    double thresholdDb = 3.0;  // in the detection's units (dB relative, or dBFS)
+    double attackMs = 10.0;    // 0.5 .. 100
+    double releaseMs = 150.0;  // 10 .. 2000
+    double sensitivity = 1.0;  // knee W = 6 dB / sensitivity (0.25 .. 4)
+    bool sidechain = false;    // detect from the sidechain (routed by the stereo mode) instead of the input
+
+    bool operator== (const DynamicSettings&) const = default;
+};
+
 /** User-facing equalizer settings in natural units. Every layout keeps its own slider set, so
     automation of one layout never changes another. */
 struct EqParameters
@@ -103,6 +127,8 @@ struct EqParameters
     GainCompMode gainComp = GainCompMode::Off;
     bool gainCompLoudness = true; // K-weighted (loudness) rather than plain power (RMS)
     std::array<AdaptiveSettings, kNumAdaptiveBands> adaptive {};
+    DynamicSettings dynamics {};
+    std::array<std::array<double, kMaxBands>, kNumLayouts> dynamicRange {}; // dB per fader and layout (0 = static)
     bool bypass = false;
 
     [[nodiscard]] const std::array<double, kMaxBands>& activeGains() const noexcept

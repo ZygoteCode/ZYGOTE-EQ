@@ -2,6 +2,7 @@
 
 #include "DSP/AdaptiveEQ/AdaptiveBand.h"
 #include "DSP/Core/SvfBlock.h"
+#include "DSP/Dynamics/DynamicFaders.h"
 #include "DSP/Filters/Svf.h"
 #include "DSP/GainCompensation/GainCompensator.h"
 #include "DSP/PhaseEngine/LinearPhaseEngine.h"
@@ -25,6 +26,8 @@ struct EqBlockTelemetry
     bool sidechainPresent = false;
     int latencySamples = 0;
     bool linearPlaying = false, phaseSwitching = false;
+    std::array<float, kMaxBands> dynamicGainDb {}; // dynamic faders: current change of each fader of the layout
+    bool dynamicsActive = false;
 };
 
 /** ZYGOTE EQ top-level processor (docs/ARCHITECTURE.md section 2).
@@ -265,6 +268,7 @@ private:
     // Outputs of the minimum-phase chains for the current block: [0] the chain active at the start of the
     // block, [1] the other one (incoming during a cross-fade).
     std::array<std::array<std::array<double, kControlInterval>, kMaxChannels>, 2> chainOut {};
+    DynamicFaders dynamics;
 
     EqBlockTelemetry telemetry;
 };

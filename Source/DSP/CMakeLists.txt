@@ -13,6 +13,7 @@ add_library(zygote_eq_dsp STATIC
     Analysis/ProblemFinder.cpp
     Analysis/SpectrumMatcher.cpp
     AdaptiveEQ/AdaptiveBand.cpp
+    Dynamics/DynamicFaders.cpp
     GainCompensation/GainCompensator.cpp
     Metering/LoudnessMeter.cpp
     PhaseEngine/PartitionedConvolver.cpp
