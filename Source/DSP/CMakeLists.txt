@@ -18,6 +18,7 @@ add_library(zygote_eq_dsp STATIC
     Dynamics/DynamicKernelAvx2.cpp
     GainCompensation/GainCompensator.cpp
     Metering/LoudnessMeter.cpp
+    Metering/TruePeakMeter.cpp
     PhaseEngine/PartitionedConvolver.cpp
     PhaseEngine/FirDesigner.cpp
     PhaseEngine/LinearPhaseEngine.cpp

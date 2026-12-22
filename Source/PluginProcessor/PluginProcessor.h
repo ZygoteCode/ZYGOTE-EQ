@@ -7,6 +7,7 @@
 #include "DSP/Analysis/ResonanceDetector.h"
 #include "DSP/EqProcessor.h"
 #include "DSP/Metering/LoudnessMeter.h"
+#include "DSP/Metering/TruePeakMeter.h"
 #include "Parameters/ParameterLayout.h"
 #include "Presets/PresetManager.h"
 #include "Utilities/SpscRing.h"
@@ -40,6 +41,7 @@ struct MeterState
     std::atomic<bool> sidechainPresent { false };
     std::array<std::atomic<float>, dsp::kMaxBands> dynamicGainDb {}; // dynamic faders, active layout
     std::atomic<bool> dynamicsActive { false };
+    std::atomic<float> inputTruePeak { 0.0f }, outputTruePeak { 0.0f }; // raise / take (linear, 4x oversampled)
 
     static void raise (std::atomic<float>& a, float v) noexcept
     {
@@ -236,6 +238,7 @@ private:
     std::atomic<double> auditionFreq { 1000.0 }, auditionQ { 4.0 };
 
     dsp::LoudnessMeter loudnessIn, loudnessOut;
+    dsp::TruePeakMeter truePeakIn, truePeakOut;
     std::atomic<bool> loudnessReset { false };
 
     std::array<juce::ValueTree, kNumSlots> slots;

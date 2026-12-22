@@ -1,8 +1,13 @@
+#include "DSP/Core/MathUtils.h"
 #include "DSP/Metering/LoudnessMeter.h"
+#include "DSP/Metering/TruePeakMeter.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <utility>
 #include <vector>
 
 using namespace zygote::eq::dsp;
@@ -137,4 +142,35 @@ TEST_CASE ("EBU Tech 3341 cases 9 and 12: short-term and momentary windows", "[l
         CHECK (checks > 80);
         CHECK (worst <= 0.1);
     }
+}
+
+TEST_CASE ("True-peak meter: inter-sample peaks within BS.1770 accuracy", "[loudness][truepeak]")
+{
+    using namespace zygote::eq::dsp;
+    const double fs = 48000.0;
+    auto measure = [fs] (double f, double phase, double amplitude) {
+        TruePeakMeter meter;
+        std::vector<float> l ((size_t) fs), r ((size_t) fs);
+        float samplePeak = 0.0f;
+        for (size_t n = 0; n < l.size(); ++n)
+        {
+            l[n] = r[n] = (float) (amplitude * std::sin (2.0 * kPi * f * (double) n / fs + phase));
+            samplePeak = std::max (samplePeak, std::abs (l[n]));
+        }
+        const float* ch[2] = { l.data(), r.data() };
+        meter.process (ch, 2, (int) l.size());
+        return std::pair<double, double> { 20.0 * std::log10 ((double) meter.take()), 20.0 * std::log10 ((double) samplePeak) };
+    };
+    const auto [tp997, sp997] = measure (997.0, 0.3, 0.5);
+    CHECK (tp997 == Approx (-6.0206).margin (0.05));
+    // fs/4 with a 45 degree offset: every sample sits 3 dB below the true peak.
+    const auto [tpQuarter, spQuarter] = measure (fs / 4.0, kPi / 4.0, 1.0);
+    INFO ("fs/4: true peak " << tpQuarter << " dBTP, sample peak " << spQuarter << " dBFS");
+    CHECK (spQuarter == Approx (-3.01).margin (0.02));
+    CHECK (tpQuarter == Approx (0.0).margin (0.15));
+    // Close to Nyquist the 4x interpolation may under-read, by less than 0.8 dB.
+    const auto [tp20k, sp20k] = measure (20000.0, 0.7, 1.0);
+    INFO ("20 kHz: true peak " << tp20k << " dBTP, sample peak " << sp20k << " dBFS");
+    CHECK (tp20k > -0.8);
+    CHECK (tp20k < 0.3);
 }

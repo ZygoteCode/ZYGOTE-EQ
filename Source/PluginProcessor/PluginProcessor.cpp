@@ -353,6 +353,10 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
     }
     loudnessIn.process (input.getArrayOfReadPointers(), numChannels, numSamples);
     loudnessOut.process (output.getArrayOfReadPointers(), numChannels, numSamples);
+    truePeakIn.process (input.getArrayOfReadPointers(), numChannels, numSamples);
+    truePeakOut.process (output.getArrayOfReadPointers(), numChannels, numSamples);
+    MeterState::raise (meters.inputTruePeak, truePeakIn.take());
+    MeterState::raise (meters.outputTruePeak, truePeakOut.take());
     meters.inMomentary.store ((float) loudnessIn.momentaryLufs(), relaxed);
     meters.inShortTerm.store ((float) loudnessIn.shortTermLufs(), relaxed);
     meters.inIntegrated.store ((float) loudnessIn.integratedLufs(), relaxed);

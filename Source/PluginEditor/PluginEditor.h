@@ -111,6 +111,8 @@ private:
     dsp::EqDesign lastDesign;
     dsp::StabilityReport stability;
     double levelChange = 0.0, inPeakHoldDb = -120.0, outPeakHoldDb = -120.0, inHoldTime = 0.0, outHoldTime = 0.0;
+    // True peaks (dBTP, 10 s holds) and 10 s mean powers, for the crest-aware headroom read-out.
+    double inTpHoldDb = -120.0, outTpHoldDb = -120.0, inTpTime = 0.0, outTpTime = 0.0, inMeanPower = 0.0, outMeanPower = 0.0;
     bool levelFromProgramme = false;
     int levelTick = 0;
     dsp::EqParameters lastParams;

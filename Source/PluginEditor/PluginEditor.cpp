@@ -796,6 +796,15 @@ void ZygoteEqEditor::refreshFromProcessor()
     };
     hold (inPeakHoldDb, inHoldTime, juce::jmax (inL, inR));
     hold (outPeakHoldDb, outHoldTime, juce::jmax (outL, outR));
+    hold (inTpHoldDb, inTpTime, MeterState::take (m.inputTruePeak));
+    hold (outTpHoldDb, outTpTime, MeterState::take (m.outputTruePeak));
+    {
+        // 10 s mean powers of the input and output (from the per-block RMS), for their crest factors.
+        const double a = std::exp (-dt / 10.0);
+        const double pin = std::pow (10.0, m.inputRmsDb.load() / 10.0), pout = std::pow (10.0, m.outputRmsDb.load() / 10.0);
+        inMeanPower = pin + a * (inMeanPower - pin);
+        outMeanPower = pout + a * (outMeanPower - pout);
+    }
     if (++levelTick >= 30)
     {
         levelTick = 0;
@@ -921,10 +930,17 @@ void ZygoteEqEditor::paint (juce::Graphics& g)
     juce::Colour headColour = c::textMuted;
     if (inPeakHoldDb > -100.0)
     {
-        const double headroom = dsp::estimatedHeadroomDb (inPeakHoldDb, p.inputGainDb, levelChange, p.outputGainDb, m.gainCompDb.load());
+        // True peaks (4x oversampled) instead of sample peaks, and the measured change of the crest factor
+        // (peak over mean power) from input to output: boosting narrow bands raises the peaks more than the level.
+        const double inPeak = juce::jmax (inPeakHoldDb, inTpHoldDb);
+        double crestChange = 0.0;
+        if (inMeanPower > 1.0e-9 && outMeanPower > 1.0e-9 && outTpHoldDb > -100.0)
+            crestChange = juce::jmax (0.0, (outTpHoldDb - 10.0 * std::log10 (outMeanPower)) - (inPeak - 10.0 * std::log10 (inMeanPower)));
+        const double headroom = dsp::estimatedHeadroomDb (inPeak, p.inputGainDb, levelChange, p.outputGainDb, m.gainCompDb.load()) - crestChange;
         head << juce::String (juce::CharPointer_UTF8 ("HEADROOM \xe2\x89\x88 ")) << juce::String (headroom, 1) << " dB"
-             << (levelFromProgramme ? " (programme)" : " (reference)") << "   OUT PK " << juce::String (outPeakHoldDb, 1) << " dBFS   ";
-        headColour = (headroom < 0.0 || outPeakHoldDb > -0.1) ? c::meterHigh : (headroom < 1.0 ? c::meterMid : c::textSecondary);
+             << (crestChange > 0.05 ? " (crest +" + juce::String (crestChange, 1) + ")" : (levelFromProgramme ? juce::String (" (programme)") : juce::String (" (reference)")))
+             << "   OUT TP " << juce::String (juce::jmax (outPeakHoldDb, outTpHoldDb), 1) << " dBTP   ";
+        headColour = (headroom < 0.0 || outTpHoldDb > -0.1) ? c::meterHigh : (headroom < 1.0 ? c::meterMid : c::textSecondary);
     }
     auto bar = statusArea.reduced (10, 2);
     const int rightW = juce::jmin (430, bar.getWidth() / 3);
