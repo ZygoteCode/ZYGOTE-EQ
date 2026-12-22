@@ -4,6 +4,7 @@
 //   zygote_eq_bench inventory <file.vst3> <type|-> <out.json> parameters of one plug-in
 //   zygote_eq_bench measure <recipe.json> <out.json>         every measurement of one recipe
 //   zygote_eq_bench run <config.json> <outdir>               every recipe in its own process (time limit)
+//   zygote_eq_bench render <render.json> <outdir>            loudness-matched stimuli for Tools/ListeningTest
 //
 // A recipe (JSON) names the plug-in, how to put it in a neutral state, its processing modes, and how
 // to set one bell (parametric) or the faders (graphic). The measurements: reported and measured
@@ -32,17 +33,6 @@ juce::var readJson (const juce::String& path)
 bool writeJson (const juce::var& v, const juce::String& path)
 {
     return juce::File (path).replaceWithText (juce::JSON::toString (v, false));
-}
-
-void applySettings (Plugin& p, const juce::var& settings, juce::Array<juce::var>& log)
-{
-    if (auto* o = settings.getDynamicObject())
-        for (const auto& prop : o->getProperties())
-        {
-            juce::String report;
-            setParameter (p, prop.name.toString(), prop.value, report);
-            log.add (report);
-        }
 }
 
 double rmsDb (const std::vector<float>& v, size_t from, size_t to)
@@ -217,41 +207,7 @@ juce::var measureRecipe (const juce::var& recipe)
         // One +12 dB bell at several frequencies (parametric: its own band; graphic: one fader).
         juce::Array<juce::var> bells;
         BellResult reference;
-        auto setBell = [&] (double& f0, double gain) -> bool {
-            juce::String report;
-            if (family == "parametric")
-            {
-                const auto bell = recipe["bell"];
-                applySettings (p, bell["set"], log);
-                bool ok = setParameter (p, bell["freq"].toString(), f0, report);
-                log.add (report);
-                ok = setParameter (p, bell["gain"].toString(), gain, report) && ok;
-                log.add (report);
-                return ok;
-            }
-            if (family == "graphic")
-            {
-                // The fader closest to f0 on a log scale (f0 becomes its exact centre); every other fader at 0 dB.
-                const auto faders = recipe["faders"];
-                int best = -1;
-                double dist = 1.0e9;
-                for (int i = 0; i < faders.size(); ++i)
-                {
-                    const double hz = (double) faders[i]["hz"];
-                    setParameter (p, faders[i]["param"].toString(), 0.0, report);
-                    if (std::abs (std::log2 (hz / f0)) < dist)
-                    {
-                        dist = std::abs (std::log2 (hz / f0));
-                        best = i;
-                    }
-                }
-                if (best < 0 || dist > 0.2)
-                    return false;
-                f0 = (double) faders[best]["hz"];
-                return setParameter (p, faders[best]["param"].toString(), gain, report);
-            }
-            return false;
-        };
+        auto setBell = [&] (double& f0, double gain) -> bool { return zygote::eq::bench::setBell (p, recipe, f0, gain, log); };
         if (family == "parametric" || family == "graphic")
         {
             const std::vector<double> targets = family == "graphic" ? std::vector<double> { 1000.0, 5000.0, 10000.0, 16000.0, 20000.0 }
@@ -494,7 +450,9 @@ int main (int argc, char** argv)
         return writeJson (measureRecipe (readJson (argv[2])), argv[3]) ? 0 : 1;
     if (command == "run" && argc > 3)
         return runAll (argv[2], argv[3]);
+    if (command == "render" && argc > 3)
+        return renderStimuli (argv[2], argv[3]);
     std::printf ("usage: zygote_eq_bench types <vst3> | inventory <vst3> <type|-> <out.json> | measure <recipe.json> <out.json>"
-                 " | run <config.json> <outdir>\n");
+                 " | run <config.json> <outdir> | render <render.json> <outdir>\n");
     return 2;
 }

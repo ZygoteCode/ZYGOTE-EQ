@@ -205,6 +205,54 @@ juce::var inventory (Plugin& p)
     return list;
 }
 
+void applySettings (Plugin& p, const juce::var& settings, juce::Array<juce::var>& log)
+{
+    if (auto* o = settings.getDynamicObject())
+        for (const auto& prop : o->getProperties())
+        {
+            juce::String report;
+            setParameter (p, prop.name.toString(), prop.value, report);
+            log.add (report);
+        }
+}
+
+bool setBell (Plugin& p, const juce::var& recipe, double& f0, double gainDb, juce::Array<juce::var>& log)
+{
+    juce::String report;
+    const auto family = recipe["family"].toString();
+    if (family == "parametric")
+    {
+        const auto bell = recipe["bell"];
+        applySettings (p, bell["set"], log);
+        bool ok = setParameter (p, bell["freq"].toString(), f0, report);
+        log.add (report);
+        ok = setParameter (p, bell["gain"].toString(), gainDb, report) && ok;
+        log.add (report);
+        return ok;
+    }
+    if (family == "graphic")
+    {
+        const auto faders = recipe["faders"];
+        int best = -1;
+        double dist = 1.0e9;
+        for (int i = 0; i < faders.size(); ++i)
+        {
+            const double hz = (double) faders[i]["hz"];
+            setParameter (p, faders[i]["param"].toString(), 0.0, report);
+            if (std::abs (std::log2 (hz / f0)) < dist)
+            {
+                dist = std::abs (std::log2 (hz / f0));
+                best = i;
+            }
+        }
+        if (best < 0 || dist > 0.2)
+            return false;
+        f0 = (double) faders[best]["hz"];
+        return setParameter (p, faders[best]["param"].toString(), gainDb, report);
+    }
+    return false;
+}
+
 std::vector<float> impulseResponse (Plugin& p, int block, int length, bool rightChannel)
 {
     std::vector<float> in ((size_t) length, 0.0f), zero ((size_t) length, 0.0f), l, r;

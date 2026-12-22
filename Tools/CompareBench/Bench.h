@@ -37,6 +37,16 @@ bool parseNumber (const juce::String& text, double& value);
 bool setParameter (Plugin& p, const juce::String& name, const juce::var& value, juce::String& report);
 /** JSON description of every parameter (name, label, steps, default, a few values as text). */
 juce::var inventory (Plugin& p);
+/** Applies every "parameter name": value pair of a JSON object; reports go to log. */
+void applySettings (Plugin& p, const juce::var& settings, juce::Array<juce::var>& log);
+/** One bell of gainDb at f0 as the recipe describes it: a parametric band (recipe "bell"), or the fader
+    closest to f0 on a log scale for a graphic equalizer (f0 becomes the fader's exact centre, every other
+    fader 0 dB). False when the recipe cannot place it. */
+bool setBell (Plugin& p, const juce::var& recipe, double& f0, double gainDb, juce::Array<juce::var>& log);
+
+// ---- listening stimuli ------------------------------------------------------------------------------
+/** Renders loudness-matched stimuli and a manifest for Tools/ListeningTest (format in docs/COMPARISON.md). */
+int renderStimuli (const juce::String& configPath, const juce::String& outDir);
 
 // ---- analysis --------------------------------------------------------------------------------------
 std::vector<float> impulseResponse (Plugin& p, int block, int length, bool rightChannel = false);

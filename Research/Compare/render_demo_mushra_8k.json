@@ -1,0 +1,15 @@
+{
+  "title": "Bell +6 dB at 8 kHz on pink noise",
+  "type": "mushra",
+  "source": "",
+  "seconds": 6,
+  "targetLufs": -23,
+  "bell": { "hz": 8000, "gainDb": 6.0, "q": 2.0 },
+  "anchors": [3500, 7000],
+  "stimuli": [
+    { "id": "zygote_precision", "recipe": "recipes/zygote_eq.json", "mode": "precision-min" },
+    { "id": "proq4_zero", "recipe": "recipes/proq4.json", "mode": "zero" },
+    { "id": "proq4_natural", "recipe": "recipes/proq4.json", "mode": "natural" },
+    { "id": "neutron5", "recipe": "recipes/neutron5_eq.json", "mode": "" }
+  ]
+}
