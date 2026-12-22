@@ -86,14 +86,23 @@ il parametro, e l'host registra i movimenti come automazione. Le assegnazioni si
 stesso menu si dimenticano o si riporta il parametro al valore predefinito. Mentre il plug-in aspetta un controller
 la barra di stato lo dice.
 
-## 8. Fase minima o lineare
+## 8. Fase minima, lineare o naturale
 
-La riga sotto i modi sceglie **MIN PHASE** (filtri IIR, latenza zero) o **LINEAR** (un FIR con esattamente lo stesso
-modulo e nessuno sfasamento). QUALITY regola la lunghezza del FIR: Standard 4096, High 8192, Max 16384 tap a 48 kHz, con
-latenza di 48, 91 o 176 ms; più lungo = più preciso alle basse frequenze. La latenza è comunicata all'host, che la
-compensa. Al cambio l'uscita sfuma brevemente (10 ms giù e 10 ms su) e il passaggio avviene dopo 0.1–0.4 s, il tempo di
-preparare il FIR. La fase lineare evita la distorsione di fase ma introduce pre-ringing sui movimenti forti a bassa
-frequenza: confrontare a orecchio.
+La riga sotto i modi sceglie:
+
+- **MIN PHASE**: filtri IIR, latenza zero, la fase "analogica" della curva (vicino a Nyquist le campane restano
+  quelle analogiche nel modulo).
+- **LINEAR**: un FIR con esattamente lo stesso modulo e nessuno sfasamento. QUALITY regola la lunghezza del FIR a
+  48 kHz: Lowest 512, Lower 1024, Low 2048, Standard 4096, High 8192, Max 16384, Ultra 32768 tap; la latenza è metà
+  della lunghezza (da 5.3 ms a 341 ms). Più lungo = più preciso alle basse frequenze; le qualità corte sono pensate per
+  lavorare in fase lineare sulle frequenze medie e alte con poca latenza (Lowest segue la curva sopra circa 2.5 kHz).
+- **NATURAL**: un FIR con il modulo e la fase dei filtri analogici, anche vicino a Nyquist dove i filtri IIR si
+  piegano; latenza 64 campioni a 44.1–48 kHz (1.3 ms; 128 a 88.2–96, 256 a 176.4–192 kHz) qualunque sia la qualità,
+  nessun pre-ringing oltre quel ritardo. La qualità decide solo quanto il FIR risolve le basse frequenze.
+
+La latenza è comunicata all'host, che la compensa. Al cambio l'uscita sfuma brevemente (10 ms giù e 10 ms su) e il
+passaggio avviene dopo 0.1–0.4 s, il tempo di preparare il FIR. La fase lineare evita la distorsione di fase ma
+introduce pre-ringing sui movimenti forti a bassa frequenza: confrontare a orecchio.
 
 ## 9. Compensazione del guadagno
 
@@ -243,7 +252,37 @@ sotto 40 Hz in High), la barra di stato avvisa di quanto manca e una qualità pi
 **Accessibilità**: con uno screen reader il display è descritto dal riassunto della curva, i meter dalla lettura di
 picco e RMS, e la barra di stato è leggibile come testo.
 
-## 15. Limiti della versione 0.5.0
+**Fase e ritardo di gruppo** (menu ANALYZER, 0.6.0): *Show the phase response* disegna in verde la fase di ciò che
+suona (la cascata IIR in fase minima, il prototipo analogico in fase naturale, nessuna in fase lineare), con la latenza
+tolta; *Show the group delay* il ritardo di gruppo in millisecondi, con la latenza compresa. Scale proprie a destra del
+grafico; passando col mouse si legge il valore. Sotto il mouse si legge anche la **nota musicale** della frequenza
+(La4 = 440 Hz, scarto in cent).
+
+**UI size** (menu ANALYZER): l'intera interfaccia al 75, 100, 125, 150, 175 o 200 %, oltre alla scala dello schermo
+dell'host; vale per tutte le istanze. La finestra resta ridimensionabile.
+
+## 14e. Surround
+
+Su una traccia o un bus surround (fino a 16 canali: 5.1, 7.1, 7.1.4, 9.1.6, Ambisonics...) ogni coppia stereo vera
+(frontale, surround, laterali, posteriori, wide, altezze) è equalizzata come una traccia stereo e ogni altro canale
+(centrale, LFE, componenti ambisoniche) da solo, tutti con le stesse impostazioni. I modi stereo valgono per le coppie:
+un canale solo fa parte del segnale mid, quindi fader, filtri e bande adattive posti su Side, Left o Right non lo
+toccano, quelli su Stereo o Mid sì. Livelli collegati (la compensazione del guadagno della coppia frontale vale per
+tutti), una sola latenza (un cambio di fase o di qualità avviene nello stesso blocco su tutti i canali). Loudness e
+true peak contano tutti i canali (BS.1770: LFE escluso, surround laterali pesati 1.41); display, analizzatore e
+rilevatori mostrano la coppia frontale. La barra di stato indica il layout e il numero di gruppi.
+
+## 14f. Character
+
+Nel pannello laterale, **CHARACTER** aggiunge una saturazione di tipo analogico dopo la curva: **Clean** (default:
+nessuna elaborazione), **Subtle** (morbida, armoniche dispari), **Warm** (asimmetrica, prima la seconda armonica, come
+una valvola), **Tape** (le alte saturano prima, come un nastro). **DRIVE** (0–24 dB) decide quanto forte il segnale
+colpisce la curva; il livello è compensato: i segnali deboli passano con guadagno 1, quelli forti si piegano. La curva
+lavora sovracampionata (4× a 44.1–48 kHz) con filtri senza latenza: l'aliasing resta sotto −140 dB fino a drive 12.
+I filtri di sovracampionamento aggiungono uno sfasamento come un circuito analogico (circa 0.09 ms a 1 kHz), senza
+latenza dichiarata. Costo: circa 1 % di un core. Sessioni e preset di versioni precedenti si aprono in Clean.
+
+## 15. Limiti della versione 0.6.0
 
 Fase mista, fase lineare multirate e convoluzione a partizioni non uniformi non sono offerte finché non è fatta una
 verifica legale dei brevetti collegati. Le soglie di rilevatore e problem finder sono proposte di progetto non ancora

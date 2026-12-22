@@ -501,3 +501,61 @@ Right = diag(1, G) (G il modulo del gruppo a quella frequenza). I quattro elemen
 quattro FIR a fase lineare col metodo della finestra: H_LL e H_RR sulle convoluzioni dirette, H_LR (destra → sinistra) e
 H_RL (sinistra → destra) su due convoluzioni incrociate, che girano solo mentre una tale risposta serve. Il routing è
 dentro la matrice: il passaggio tra una risposta semplice e una 2×2 avviene al silenzio, come un cambio di latenza.
+
+## 15. Fase naturale (0.6.0)
+
+Il prototipo analogico di una campana di centro ω0, fattore Q e guadagno G (A = 10^(G/40)) è
+
+    H_b(s) = (s² + s A ω0 / Q + ω0²) / (s² + s ω0 / (A Q) + ω0²),
+
+i passa-alto e passa-basso sono Butterworth analogici di ordine n e taglio ωc con poli p_k = ωc e^{jπ(2k+n+1)/(2n)}:
+H_LP = ωc^n / Π(s − p_k), H_HP = s^n / Π(s − p_k). La fase naturale realizza H_a(jω) = Π H_b · H_HP · H_LP, modulo e
+fase, con un FIR di N tap:
+
+1. griglia M = 2N punti: H_k = H_a(j 2π k fs / M) e^{−j 2π k d / M}, d = 64 · (fs / 48 kHz arrotondato a 1, 2, 4);
+2. IFFT reale; si tengono i primi N campioni, con una salita a coseno rialzato sui primi d/2 e la coda rastremata
+   (ultimo 25 %);
+3. correzione ai centri dei fader come per la fase lineare (§12): il bersaglio è |bande digitali| · |passa analogici|
+   (`naturalMagnitudeDb`), la correzione scala |H_k| e lascia la fase analogica.
+
+Il ritardo d è il compromesso misurato: la risposta analogica non è limitata in banda (a fs/2 la sua fase non è 0 o π),
+quindi il FIR ha una piccola parte prima di d; con d = 64 l'errore sulle curve normali è sotto 0.003 dB (32: 0.025 dB
+con passa-filtri). Con le posizioni stereo per fader la composizione 2 × 2 del §14 usa le risposte complesse dei gruppi.
+
+## 16. Character: sovracampionamento e curve (0.6.0)
+
+**Semibanda polifase.** H(z) = ½ [A0(z²) + z⁻¹ A1(z²)], con A0 e A1 catene di celle passa-tutto del primo ordine
+(c + z⁻¹)/(1 + c z⁻¹) al tasso basso. Coefficienti in forma chiusa (progetto ellittico, Valenzuela e Constantinides):
+per una banda di transizione t (banda passante fino a ¼ − t/2 del tasso alto, attenuata da ¼ + t/2),
+
+    k = tan²((1 − 2t) π / 4),  e = ½ (1 − (1−k²)^¼) / (1 + (1−k²)^¼),  q = e + 2e⁵ + 15e⁹ + 150e¹³,
+
+e per la cella i (c = i + 1, ordine n = 2 N + 1):
+
+    w = q^¼ Σ_m (−1)^m q^{m(m+1)} sin((2m+1) c π / n) / (½ + Σ_{m≥1} (−1)^m q^{m²} cos(2 m c π / n)),
+    x = √((1 − w² k)(1 − w² / k)) / (1 + w²),  coefficiente = (1 − x) / (1 + x).
+
+Attenuazione: a = 4 q^{n/2}, A = −10 log10(a / (1 + a)). Si sceglie il numero di celle minimo per 110 dB: a 48 kHz il
+primo stadio (t = 0.083) ne ha 7, il secondo (t = 0.29) 4. Banda passante piatta entro 3·10⁻¹¹ dB (misurato).
+
+**Curve.** y = g(s d x) / (s d), d = 10^{drive/20}, con g'(0) = 1:
+
+| modo | g(u) | s |
+|---|---|---|
+| Subtle | tanh u | 0.5 |
+| Warm | (tanh(u + b) − tanh b) / (1 − tanh² b), b = 0.25 | 0.6 |
+| Tape | (2/π) arctan(π u / 2), con pre-enfasi H_p (scaffale del primo ordine, +4 dB da 2 kHz) prima e 1/H_p dopo | 0.6 |
+
+Warm ha armoniche pari: un passa-alto a 1 Hz toglie la componente continua. La curva lavora ad almeno 176.4 kHz
+(4×, 2×, 1×); le armoniche si ripiegano nella banda udibile solo dall'ordine ≈ (176.4 kHz − 20 kHz) / f in su, e per
+tanh le armoniche alte decadono esponenzialmente: −144 dB di aliasing a drive 12 su 7 kHz a −6 dBFS.
+
+## 17. Surround (0.6.0)
+
+Un layout di C ≤ 16 canali si divide in gruppi: le coppie (sinistra, destra) dei tipi frontale, surround, laterale,
+posteriore, wide, centrale sinistro/destro, altezza e basso diventano equalizzatori stereo; ogni altro canale un
+equalizzatore mono. Per un canale solo valgono i parametri p' = p con i fader, i filtri e le bande adattive il cui
+posto (o il modo stereo, per i Global) è Side, Left o Right messi a 0 dB / spenti: nella decomposizione M/S di ogni
+coppia un canale centrale è puro mid. La compensazione di guadagno g_c della coppia frontale si applica a tutti i
+gruppi; un cambio di latenza parte solo quando tutti i gruppi hanno il proprio progetto pronto (cancello comune).
+Loudness: z = Σ_i G_i z_i con G = 0 per LFE, 1.41 per i surround tra 60° e 120° (BS.1770-4, tabella 3), 1 altrove.

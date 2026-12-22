@@ -146,3 +146,21 @@ incluso in JUCE), Catch2 (BSL-1.0, solo test), NumPy/SciPy/Matplotlib (solo stru
   lock-free dal thread audio al thread dei messaggi); il lavoro di sola visualizzazione gira solo con l'editor aperto.
 - `UI/DynamicsPanel`, `UI/PresetBrowser`; menu dei parametri (`ParameterMenuHost`) e palette commutabile (`Theme.h`).
 - `Tools/CompareBench` (banco e renderer di stimoli), `Tools/ListeningTest` (pagina ABX/MUSHRA).
+
+## 10. Moduli e cambi della 0.6.0
+
+- `DSP/PhaseEngine`: il motore FIR lavora con un *codice di progetto* (qualità + bit "naturale"); `FirDesigner` ha
+  `designFromComplexGrid` e `designNaturalCorrected` (griglia complessa, ritardo, correzione ai centri) e
+  `magnitudeAt`; `loadMatrixNatural` compone le risposte complesse delle posizioni stereo. `EqDesign` espone
+  `analogResponse`, `analogPassResponse`, `naturalMagnitudeDb` e `digitalResponse` (anche per il display).
+- `DSP/Character/Saturator`: progetto ellittico dei semibanda polifase (`HalfBandDesign`), `HalfBandUp/Down`, curve,
+  sovracampionamento ricorsivo a stadi, dissolvenze di modo; nel `EqProcessor` dopo guadagni e compensazione, prima di
+  bypass e ascolto. Clean: lo stadio non gira (bit-esatto) e il percorso veloce a regime resta.
+- `EqProcessor`: `setGainCompFollow`, `setSwitchGate` e `phaseTargetReady` per i gruppi surround.
+- `PluginProcessor`: `channelGroupsFor` (layout → gruppi), `groupEq` (processori dei gruppi oltre il primo),
+  `groupParameters` (`loneChannelParameters` per i canali soli), pesi di loudness per tipo di canale, meter su tutti i
+  canali, bus fino a 16 canali.
+- `Parameters`: `StableChoiceParameter` (valori normalizzati stabili), parametri `character` e `drive` (versione di
+  stato 5, migrazione: Clean).
+- `UI`: `ChoiceBox` sugli indici con ordine di visualizzazione; display con fase e ritardo di gruppo, nota musicale;
+  editor con riga Character e dimensione dell'interfaccia (`setScaleFactor` × zoom, `ui-settings.json`).

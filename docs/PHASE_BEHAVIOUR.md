@@ -164,3 +164,21 @@ stato avvisa quando un centro è più di 0.5 dB lontano.
 Con fader in posizioni diverse dal modo stereo la risposta è un sistema 2×2 (`MATHEMATICAL_MODEL.md` §14): quattro FIR
 della stessa lunghezza e latenza, due convoluzioni dirette e due incrociate. Il costo di convoluzione raddoppia solo
 mentre una risposta 2×2 è voluta o suona; senza posizioni per fader il percorso è quello di prima, bit per bit.
+
+### 2.9 Fase naturale (0.6.0)
+
+Tre comportamenti di fase per lo stesso modulo: minimo (IIR, latenza zero), lineare (FIR simmetrico, latenza N/2),
+naturale (FIR del prototipo analogico, latenza 64 campioni a 44.1–48 kHz). La fase naturale è la fase minima del
+prototipo analogico, quindi è quella dei filtri IIR alle frequenze basse e medie, e se ne distingue vicino a Nyquist,
+dove il progetto bilineare dei passa-filtri si deforma. Misurato (100 Hz–20 kHz, curva ±6 dB con passa-alto e
+passa-basso): 0.13 dB e 0.07 gradi dal bersaglio a 48 kHz, 0.02 dB e 0.04 gradi a 96 kHz. L'energia prima del ritardo
+è quella della parte non causale della risposta limitata in banda (da −32 a −17 dB dell'energia totale secondo la
+curva), contenuta nei 64 campioni: nessun pre-ringing oltre 1.3 ms.
+
+### 2.10 Qualità corte e Character
+
+Le qualità Low, Lower e Lowest (2048, 1024, 512 tap) portano la latenza lineare fino a 256 campioni; la correzione ai
+centri le tiene entro 0.003 dB sopra 600, 1200 e 2500 Hz. Il Character (§16 del modello matematico) aggiunge la fase dei
+semibanda IIR di sovracampionamento: circa 4.3 campioni di ritardo di gruppo a 1 kHz (48 kHz), crescente verso 20 kHz,
+come un circuito analogico; nessuna latenza dichiarata. In fase lineare o naturale con Character attivo la fase totale
+non è più esattamente quella del modo scelto.

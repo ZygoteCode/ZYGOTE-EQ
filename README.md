@@ -2,7 +2,7 @@
 
 **Professional graphic equalizer plugin (VST3) built on the ZYGOTE Perceptual Band Architecture — what you draw is what you get, and the curve on screen is the curve you hear.**
 
-![ZYGOTE EQ 0.5.0 — the graphic page with two faders placed on Mid and Side](docs/images/zygote_eq_ui_v0.5.png)
+![ZYGOTE EQ 0.6.0 — the graphic page: phase modes MIN / LINEAR / NATURAL and the Character row](docs/images/zygote_eq_ui_v0.6.png)
 
 ZYGOTE EQ is a 10, 15 or 31-band graphic equalizer for voice, instruments, buses, mixing and mastering, with particular
 care for vocal equalization. It is free software (AGPL-3.0), written in C++20 on JUCE, and every claim below is backed by
@@ -19,27 +19,20 @@ for the band filter gains (Newton iterations with an exact Jacobian on the real 
 response hits every slider. Measured on the same random settings, Precision mode stays within **0.005 dB** at every band
 centre, at 44.1, 48 and 96 kHz, for all three layouts.
 
-## What's new in 0.5.0
+## What's new in 0.6.0
 
-- **Dynamic faders**: every fader can move with the level of its own band (relative to its neighbours, to its own
-  recent level, or to an absolute threshold), on its own DYNAMIC page; 31 dynamic faders cost about 0.3 % of a core.
-- **Stereo placement per fader**: any fader on Stereo, Mid, Side, Left or Right, each placement solved by ZPBA on its own
-  faders, in minimum and linear phase (a 2 x 2 FIR system).
-- **Linear phase that follows the curve**: the FIR is corrected at the fader centres (High: 4.06 -> 0.01 dB on random
-  +-12 dB curves) and the display shows what the FIR really does, with a warning when a curve is finer than the chosen
-  quality can resolve.
-- **Focused adaptive detection** (a +12 dB resonance reads +7.4 to +8.9 dB instead of +3.4 to +6.5) and **LEARN** for the
-  threshold.
-- **True peak and a crest-aware headroom estimate**; analyser **freeze, snapshots, sidechain spectrum**, right-click
-  **peak actions**, and **masking between instances**.
-- **MIDI learn**, a **preset browser** with search, tags and preview, a named **undo history**, a **colour-blind safe
-  palette** and screen-reader descriptions.
-- **Lower CPU with identical output**: minimum phase -36 % in stereo and -50 % in mid/side (AVX2 wavefront), linear
-  phase High -0.5 % and Ultra -1.9 % of a core, and the fixed cost with a flat curve from about 1.5 % to 0.4 % of a core.
-- **Proof**: bit-exact baselines of 74 DSP scenarios and all 189 presets, fuzz tests of states and presets,
-  AddressSanitizer, a comparative measurement bench and an ABX/MUSHRA listening kit (in `Tools/`).
+- **Natural phase at 64 samples** (1.3 ms at 48 kHz): an FIR of the analog prototype, magnitude and phase, with no
+  cramping near Nyquist and no pre-ringing beyond the delay; within 0.13 dB and 0.07 degree of the target at 48 kHz.
+- **Linear phase down to 256 samples**: three shorter qualities (Low, Lower, Lowest: 2048 / 1024 / 512 taps).
+- **Surround up to 9.1.6**: stereo pairs as stereo equalizers, lone channels (centre, LFE) in the mid signal, linked
+  levels, one latency, BS.1770 surround loudness over every channel.
+- **Character**: Subtle, Warm and Tape saturation after the curve, level compensated, oversampled with zero-latency
+  elliptic half-bands (aliasing -144 dB at drive 12), about 1 % of a core; Clean (default) is bit-exact.
+- **Phase and group-delay views**, **UI size** 75-200 %, **musical note** read-out.
+- **Nothing changes for 0.5.0 users**: every earlier baseline scenario and preset renders bit for bit, and automation of
+  Phase Mode and Quality recorded with 0.5.0 keeps its meaning. Full list in [CHANGELOG.md](CHANGELOG.md).
 
-## Features (v0.5.0)
+## Features (v0.6.0)
 
 **Equalizer**
 
@@ -53,11 +46,16 @@ centre, at 44.1, 48 and 96 kHz, for all three layouts.
   programme; the long-term spectra, the match curve and the fader values are shown before you apply them through ZPBA.
 - **10 / 15 / 31 bands** on exact IEC 61260-1 base-ten centres with ISO 266 nominal labels; each layout keeps its own
   sliders, and switching layout carries the curve over.
-- **Minimum or linear phase.** Minimum phase: zero latency, analog-matched bells that are not squeezed near Nyquist.
-  Linear phase: an FIR with the same magnitude (window method on a 2x finer grid), partitioned convolution with a
-  zero-latency time-domain head and two impulse-response slots sharing one input history, so curve changes cross-fade
-  without gaps. Four qualities (4096 / 8192 / 16384 / 32768 taps at 48 kHz; latency exactly half the FIR: 43 / 85 / 171 /
-  341 ms, reported to the host).
+- **Minimum, linear or natural phase.** Minimum phase: zero latency, analog-matched bells that are not squeezed near
+  Nyquist. Linear phase: an FIR with the same magnitude (window method on a 2x finer grid, corrected at the fader
+  centres), partitioned convolution with a zero-latency time-domain head and two impulse-response slots sharing one input
+  history, so curve changes cross-fade without gaps. Seven qualities (512 to 32768 taps at 48 kHz; latency exactly half
+  the FIR: 5.3 ms to 341 ms, reported to the host). Natural phase: the analog prototype's magnitude and phase as an FIR
+  delayed by 64 samples (1.3 ms), whatever the quality.
+- **Surround up to 9.1.6** (16 channels): stereo pairs run as stereo equalizers, lone channels in the mid signal, with
+  linked levels and one latency; loudness and true peak over every channel.
+- **Character**: Clean, Subtle, Warm or Tape saturation after the curve with a level-compensated Drive (0-24 dB),
+  oversampled to 176.4 kHz or more with zero-latency polyphase elliptic half-bands.
 - **Butterworth high- and low-pass filters**, 6 to 48 dB/octave; **Stereo, Mid, Side, Left or Right** processing (exact in
   both phase modes; the untouched part stays aligned with the latency).
 
@@ -91,7 +89,9 @@ centre, at 44.1, 48 and 96 kHz, for all three layouts.
 
 - **Frequency response display** computed from the very filters that process the audio: actual response (including
   what the adaptive bands are doing), dashed target curve, band curves, target-minus-result, resonance markers, problem
-  regions; **spectrum analyser** (pre/post, 2k–32k FFT, averaging, peak hold, fractional-octave smoothing, tilt).
+  regions, **phase or group delay** of what plays, frequency and musical note under the mouse; **spectrum analyser**
+  (pre/post, 2k–32k FFT, averaging, peak hold, fractional-octave smoothing, tilt, freeze, snapshots, sidechain).
+- **UI size** 75-200 % on top of the host's display scale, freely resizable window, colour-blind safe palette.
 - **Graphic faders** with multi-selection and group moves, fine adjustment, keyboard control, reset/invert/flatten.
 - **189 factory presets** (24 of them with adaptive bands: de-essers, resonance and boom control, harshness, sidechain
   unmasking, dynamic air) in eight categories (Vocal, Singing, Podcast & Broadcast, Instruments, Mixing, Mastering,
@@ -99,6 +99,8 @@ centre, at 44.1, 48 and 96 kHz, for all three layouts.
   favourites, undo/redo.
 - **Real-time safe** (no allocation or locks in the audio callback; FIR designs and analysis on a service thread),
   output independent of the host block size, deterministic offline renders.
+
+![Group delay view: a 60 Hz high-pass and two bells, latency included](docs/images/zygote_eq_ui_v0.6_groupdelay.png)
 
 ![Match page: reference and programme spectra, the match curve and the fader values it gives](docs/images/zygote_eq_ui_v0.4_match.png)
 
@@ -118,7 +120,11 @@ centre, at 44.1, 48 and 96 kHz, for all three layouts.
 | Relative adaptive detection, +12 dB resonance on pink noise (Q 1-8) | Focused +7.4 to +8.9 dB, Wide +3.4 to +6.5 dB; pink noise about 0 dB |
 | True peak (4x oversampled) | 997 Hz within 0.05 dB; an fs/4 sine sampled 3 dB below its peak reads 0 dBTP within 0.15 dB |
 | One ZPBA solve, 31 bands (Precision / Perceptual) / one linear-phase FIR design (High) | 76 / 235 µs / 2.9 ms (service thread) |
-| Latency | 0 samples (minimum phase); N/2 samples (linear phase, no block latency since 0.4.0) |
+| Latency | 0 samples (minimum phase); 64 samples at 44.1-48 kHz (natural phase); N/2 samples (linear phase: 256 to 16384 samples at 48 kHz, no block latency) |
+| Natural phase against the analog target, 100 Hz–20 kHz (48 / 96 kHz) | 0.13 dB and 0.07 degree / 0.02 dB and 0.04 degree |
+| Character: small-signal gain (every mode and rate) / aliasing of 7 kHz at -6 dBFS (drive 6 / 12 / 24 dB) | within 0.0006 dB / -165 / -144 / -86 dB |
+| Character oversampling half-bands (110 dB design, 7 / 4 / 3 sections) | pass band flat within 3e-11 dB; stop band -112 / -133 / -146 dB |
+| CPU, 31 bands, stereo, 48 kHz (loaded machine) | natural phase High 1.1 %; Character +1.0 %; linear Lowest 1.0 % |
 | Adaptive band filters near Nyquist (48 kHz, 18 kHz, ±9 dB) | error against the analog prototype 1.2-2.4 dB (bilinear: 5.0-8.4 dB); exactly the set gain at the centre frequency |
 | Match EQ: a known curve recovered from programme and reference spectra | within 0.17 dB (same programme), 0.32 dB (independent noise) |
 | THD+N of the signal path (100 Hz / 1 kHz / 10 kHz, 0 / -20 / -60 dBFS, minimum and linear phase) | -145 to -157 dB: the noise floor of 32-bit float; an adaptive band in its knee -109 dB |
@@ -134,7 +140,7 @@ comparison: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md), [docs/PHASE_BEHAVIOUR.
 
 ## Installation (Windows 10/11 x64)
 
-1. Download `ZYGOTE-EQ-v0.5.0-windows-x64-VST3.zip` from [Releases](https://github.com/ZygoteCode/ZYGOTE-EQ/releases).
+1. Download `ZYGOTE-EQ-v0.6.0-windows-x64-VST3.zip` from [Releases](https://github.com/ZygoteCode/ZYGOTE-EQ/releases).
 2. Copy the whole `ZYGOTE EQ.vst3` folder to `C:\Program Files\Common Files\VST3\` (administrator rights required).
 3. Rescan plug-ins in your host: **ZYGOTE EQ** by **ZygoteCode**, category Fx | EQ.
 
@@ -181,8 +187,8 @@ The automated validation is done (distortion, chaos and fuzz runs, block sizes, 
 baselines, AddressSanitizer). Still to do, with people and software the project has not run: listening tests (the kit is
 in `Tools/ListeningTest`, the protocol in [docs/LISTENING_TESTS.md](docs/LISTENING_TESTS.md)), tests in a range of DAWs and
 plug-in validators, calibration of the detector and problem-finder thresholds on labelled real recordings, macOS and AAX
-builds, and mixed phase, multirate linear phase and non-uniform partitioned convolution once a legal review of the
-related patents is done. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
+builds (they need a Mac and Avid's signing tools), and mixed phase, multirate linear phase and non-uniform partitioned
+convolution once a legal review of the related patents is done. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Prior art and references
 

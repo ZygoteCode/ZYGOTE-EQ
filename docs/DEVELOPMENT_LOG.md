@@ -210,3 +210,31 @@ più vicino possibile al meglio disponibile.
   uniformi prima di una verifica legale.
 - **AddressSanitizer**: libreria DSP e 98 casi di test unitari compilati con `/fsanitize=address`: nessun errore di
   memoria.
+
+## 2026-12-22 — Versione 0.6.0
+
+Obiettivo: niente di essenziale mancante, latenza minima, nessuna regressione.
+
+- **Fase naturale.** Il FIR è il prototipo analogico (campane analogiche e Butterworth analogici, modulo e fase)
+  campionato su una griglia 2x più fine, ritardato di 64 campioni (dissolvenza a coseno rialzato sulla prima metà del
+  ritardo, coda rastremata). Misura del ritardo (test `[.research]` in `FirDesignerTests.cpp`): da 32 a 512 campioni
+  l'errore sulle curve normali è sotto 0.003 dB già a 64, quindi 64 (1.33 ms a 48 kHz). Il bersaglio ai centri dei fader
+  è il modulo delle bande digitali (le sliders) per i passa-alto/basso analogici: con il bersaglio tutto digitale il
+  passa-basso bilineare (che "stringe" vicino a Nyquist) dava 1.66 dB di errore a 48 kHz; dopo, 0.13 dB e 0.07 gradi.
+- **Qualità corte** Low / Lower / Lowest (2048 / 1024 / 512 tap). Con la correzione ai centri, sopra 600 / 1200 /
+  2500 Hz l'errore resta sotto 0.003 dB.
+- **Parametri stabili.** Aggiungere scelte a un parametro a scelta sposta i valori normalizzati, e le automazioni
+  registrate dagli host (che li salvano normalizzati) cambierebbero significato. `StableChoiceParameter` tiene le scelte
+  vecchie ai loro valori e mette le nuove nei punti liberi della griglia dei passi dell'host: Phase 0 / 1 / 0.5,
+  Quality 0, 1/3, 2/3, 1 più 1/6, 1/2, 5/6 (sette scelte: ogni passo dell'host è una scelta diversa). La combo box ora
+  lavora sugli indici (l'attaccamento JUCE presuppone passi uniformi).
+- **Surround.** Gruppi di canali dal layout (coppie vere, canali soli), un `EqProcessor` per gruppo con le stesse
+  impostazioni, regola del canale solo (fa parte del mid), compensazione del guadagno della coppia frontale per tutti,
+  cancello di cambio latenza comune. Test 7.1.4: uscite identiche con lo stesso segnale, posizione Side neutra, fase
+  lineare allineata; loudness surround +1.49 dB per Ls (peso 1.41), LFE escluso.
+- **Character.** Prima versione 8x a 48 kHz: aliasing eccellente ma 3 % di CPU; passata a "almeno 176.4 kHz"
+  (4x a 48 kHz): 1 % di CPU, aliasing -144 dB a drive 12 e -86 dB a drive 24 su 7 kHz a -6 dBFS. Il ritardo di gruppo
+  dei filtri di sovracampionamento è di 4.3 campioni a 1 kHz (fase "analogica", nessuna latenza dichiarata).
+- **Viste di fase e ritardo di gruppo**, dimensione dell'interfaccia (via `setScaleFactor`, moltiplicata per la scala
+  dell'host), nota musicale nell'hover, loudness SSE2 identico al bit (test con un terzo canale muto).
+- Baseline: 11 scenari nuovi (fase naturale, qualità corte, Character); i 74 della 0.5.0 invariati al bit.

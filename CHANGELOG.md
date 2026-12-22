@@ -3,6 +3,50 @@
 All notable changes to ZYGOTE EQ are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-22
+
+Natural phase at 64 samples of latency (1.3 ms), linear phase down to 256 samples, surround up to 9.1.6,
+analog-style character modes, phase and group-delay views, a UI size setting and musical note read-outs. Every curve,
+session and preset of 0.5.0 renders bit for bit as before (the 74 baseline scenarios of 0.5.0 and all 189 presets), and
+automation recorded with 0.5.0 keeps its meaning.
+
+### Added
+- **Natural phase** (Phase: MIN PHASE / LINEAR / NATURAL): an FIR of the analog prototype - the analog bells and the
+  analog Butterworth pass filters, magnitude and phase - delayed by 64 samples at 44.1-48 kHz (128 at 88.2-96, 256 at
+  176.4-192 kHz). No cramping near Nyquist and no pre-ringing beyond the 1.3 ms delay. Measured against the target:
+  0.13 dB and 0.07 degree at 48 kHz, 0.02 dB and 0.04 degree at 96 kHz (100 Hz-20 kHz). The FIR is corrected at the
+  fader centres like the linear design, and
+  per-fader placement composes the complex responses of each placement (2 x 2 system).
+- **Shorter linear-phase qualities**: Low, Lower and Lowest (2048 / 1024 / 512 taps at 48 kHz, latency 1024 / 512 / 256
+  samples). The quality list is now ordered by length.
+- **Surround up to 9.1.6** (16 channels, input = output): real stereo pairs (front, surround, side, rear, wide, centre
+  pair, height and bottom pairs) run as stereo equalizers, any other channel (centre, LFE, ambisonic components) alone,
+  all with the same settings. A lone channel belongs to the mid signal only: faders, pass filters and adaptive bands
+  placed on Side, Left or Right leave it alone. Linked levels (every group follows the front pair's gain compensation)
+  and one latency (a phase-mode or quality switch starts in the same block for every group). Loudness (BS.1770, LFE
+  weight 0, side surrounds 1.41) and true peak over every channel; the status line shows the layout.
+- **Character**: Clean (default: the stage does not run), Subtle (symmetric, odd harmonics), Warm (asymmetric, second
+  harmonic first), Tape (the highs saturate first). Drive 0-24 dB, level compensated: small signals keep unity gain
+  (within 0.0006 dB). The curve runs at 176.4 kHz or more (4x at 44.1-48 kHz) between polyphase IIR half-bands
+  (closed-form elliptic design, 110 dB stop band), so there is no latency; aliasing of a 7 kHz tone at -6 dBFS stays
+  at -165 dB (drive 6), -144 dB (drive 12), -86 dB (drive 24). About 1 % of a core at 48 kHz. Mode changes fade through
+  the clean signal.
+- **Phase and group delay views** (ANALYZER menu): the phase of what plays (IIR cascade, analog prototype in natural
+  phase, none in linear phase) and its group delay including the latency, with a hover read-out.
+- **UI size** 75-200 % (ANALYZER menu), on top of the host's display scale, remembered for every instance.
+- **Musical note** of the frequency under the mouse (A4 = 440 Hz, in cents).
+
+### Changed
+- **Phase Mode and Linear Phase Quality keep their older normalised values** (Minimum 0, Linear 1; Standard 0, High
+  1/3, Max 2/3, Ultra 1): the new choices take the free points of the host's step grid, so automation and MIDI recorded
+  with 0.5.0 keep their meaning, and every host step is a different choice.
+- **Loudness meter**: both channels' K-weighting in one SSE2 register, identical readings.
+- The side panel has a Character row; the pass-filter knobs are slightly smaller.
+
+### Compatibility
+- Sessions (state version 5) and presets from before 0.6.0 load with Character Clean, so they sound exactly as before.
+- Two new parameters (Character, Character Drive) are appended: every earlier parameter keeps its index and ID.
+
 ## [0.5.0] - 2026-12-22
 
 Dynamic faders, per-fader stereo placement, a more precise linear phase, focused adaptive detection, true peak,

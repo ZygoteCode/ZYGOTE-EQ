@@ -446,7 +446,14 @@ void ResponseDisplay::paint (juce::Graphics& g)
         size_t idx = 0;
         while (idx + 1 < curves.freqs.size() && curves.freqs[idx + 1] < f)
             ++idx;
-        juce::String text = (f >= 1000.0f ? juce::String (f / 1000.0f, 2) + " kHz" : juce::String (f, 1) + " Hz") + "   "
+        // The musical note of the frequency (A4 = 440 Hz) and how far from it, in cents (0.6.0).
+        const double midi = 69.0 + 12.0 * std::log2 ((double) f / 440.0);
+        const int note = (int) std::lround (midi);
+        const int cents = (int) std::lround (100.0 * (midi - note));
+        static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        const juce::String noteText = juce::String (names[((note % 12) + 12) % 12]) + juce::String (note / 12 - 1)
+                                      + (cents == 0 ? juce::String() : (cents > 0 ? " +" : " ") + juce::String (cents) + " c");
+        juce::String text = (f >= 1000.0f ? juce::String (f / 1000.0f, 2) + " kHz" : juce::String (f, 1) + " Hz") + " (" + noteText + ")   "
                             + juce::String (curves.actual[idx], 2) + " dB";
         if (! curves.target.empty())
             text << "   target " << juce::String (curves.target[idx], 2) << " dB";

@@ -17,6 +17,8 @@
 | — | **v0.4.0** | rilascio |
 | M10 Confronto e perfezionamento | banco comparativo e kit d'ascolto, baseline bit-esatte, CPU (kernel AVX2 a onda, costo fisso), fader dinamici, posizione stereo per fader, rivelatore Focused e LEARN, FIR lineare corretto ai centri con risposta reale, true peak e headroom con la cresta, analizzatore (freeze, snapshot, sidechain, azioni sul picco), masking tra istanze, MIDI learn, browser dei preset, cronologia di undo, palette per daltonici, accessibilità, fuzzing e AddressSanitizer | completata nella 0.5.0; non incluse in attesa di verifica legale: fase mista, multirate, partizioni non uniformi |
 | — | **v0.5.0** | rilascio |
+| M11 Latenza, formati e colore | fase naturale (FIR del prototipo analogico, 64 campioni), qualità lineari corte (fino a 256 campioni), parametri con valori normalizzati stabili, surround fino a 9.1.6 (gruppi di canali, livelli collegati, una latenza, loudness surround), modi Character con sovracampionamento IIR ellittico senza latenza, viste di fase e ritardo di gruppo, dimensione dell'interfaccia, nota musicale, loudness SSE2 | completata nella 0.6.0; ancora fuori: fase mista, multirate e partizioni non uniformi (brevetti), macOS e AAX (servono un Mac e gli strumenti di firma Avid), prove d'ascolto e in DAW con persone |
+| — | **v0.6.0** | rilascio |
 
 Punti aperti trasversali: verifica di freedom-to-operate (non un parere legale; rivendicazioni e scadenze non lette)
 su US 7,266,205 (precedente commerciale della compensazione dell'interazione), US 11889280, US 12114137 e US 5572443

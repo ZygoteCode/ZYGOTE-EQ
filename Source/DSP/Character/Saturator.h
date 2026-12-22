@@ -48,8 +48,8 @@ private:
 };
 
 /** The saturation stage of one or two channels. Each mode is a memoryless curve g with unity slope at zero,
-    run at 8x the rate at 44.1-48 kHz (4x at 88.2-96 kHz, 2x above) between half-band filters (110 dB), so its
-    harmonics do not fold back into the audible band:
+    run at 176.4 kHz or more (4x at 44.1-48 kHz, 2x at 88.2-96 kHz, 1x above) between half-band filters (110 dB),
+    so its harmonics do not fold back into the audible band:
         y = g (s d x) / (s d),    d = 10^(drive / 20),
     s placing 0 dBFS on the curve (Subtle 0.5, Warm 0.6, Tape 0.6). Small signals pass with unity gain
     whatever the drive; louder ones bend. Warm removes the DC its asymmetry makes (1 Hz high-pass); Tape
@@ -85,7 +85,7 @@ private:
     void resetChannel (Channel& ch) noexcept;
 
     double fs = 48000.0;
-    int factor = 8, stages = 3;
+    int factor = 4, stages = 2;
     CharacterMode mode = CharacterMode::Clean, pending = CharacterMode::Clean;
     double drive = 1.0, pendingDrive = 1.0, scale = 1.0, invScale = 1.0;
     double mix = 0.0, mixStep = 0.0, driveCoef = 0.0;

@@ -175,7 +175,7 @@ double Saturator::inputScale (CharacterMode m) noexcept
 void Saturator::prepare (double sampleRate)
 {
     fs = sampleRate > 0.0 ? sampleRate : 48000.0;
-    stages = fs <= 50000.0 ? 3 : (fs <= 100000.0 ? 2 : 1);
+    stages = fs <= 50000.0 ? 2 : (fs <= 100000.0 ? 1 : 0); // the curve runs at 176.4 kHz or more
     factor = 1 << stages;
     // Each stage passes 0 to 20 kHz (0.43 fs at 44.1 kHz) and stops, at 110 dB, what would fold into that band:
     // stage k runs at 2^(k+1) fs, transition t = 0.5 - edge / (2^k fs).

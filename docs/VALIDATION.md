@@ -79,3 +79,22 @@ d'host VST3, compreso il test della latenza della fase lineare riportata tramite
   (2 055 233 asserzioni) passano senza alcun errore di memoria.
 - **Equivalenza dei kernel SIMD**: prodotto scalare, multiply-accumulate complesso, cascata SVF a onda e banco dei fader
   dinamici danno gli stessi bit in AVX2, SSE2 e scalare (test dedicati).
+
+## 8. Criteri della 0.6.0
+
+- **Nessuna regressione**: le baseline bit-esatte della 0.5.0 (74 scenari DSP, 189 preset) restano identiche; i modi
+  nuovi hanno scenari propri (fase naturale semplice, Side, posizioni per fader, 96 kHz; qualità corte; Character in
+  ogni modo, anche in fase lineare a 96 kHz).
+- **Compatibilità delle automazioni**: i valori normalizzati delle scelte esistenti di Phase Mode e Quality non
+  cambiano (test: 0 → Minimum, 1 → Linear, 1/3 → High...), ogni passo della griglia dell'host è una scelta diversa,
+  indice → normalizzato → indice è l'identità; la combo box lavora sugli indici.
+- **Fase naturale**: modulo e fase contro il prototipo analogico (48 e 96 kHz), latenza 64/128, matrice 2 × 2 con
+  canale destro come ritardo puro, cambi tra lineare, naturale e minima nel processore senza valori non finiti.
+- **Surround**: gruppi dei layout da mono a 9.1.6 e Ambisonics, identità tra canali, regola del canale solo,
+  allineamento in fase lineare, pesi di loudness.
+- **Character**: progetto dei semibanda (banda passante e attenuata misurate), guadagno unitario ai segnali deboli,
+  armoniche per modo, aliasing, dissolvenza al cambio di modo senza scalini, Clean bit-esatto (il drive non conta),
+  migrazione delle sessioni e dei preset precedenti (Clean).
+- **Display**: la fase mostrata coincide con quella misurata sull'elaborazione; la dimensione dell'interfaccia si
+  moltiplica alla scala dell'host e si ricorda.
+- **Loudness SSE2**: letture identiche al bit al percorso scalare.

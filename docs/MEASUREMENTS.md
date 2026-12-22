@@ -273,3 +273,36 @@ richiede 10–50 ms sul thread di servizio.
 
 **True peak**: 997 Hz entro 0.05 dB; una sinusoide a fs/4 campionata 3 dB sotto il picco legge 0 dBTP entro 0.15 dB;
 20 kHz a 48 kHz sotto-legge meno di 0.8 dB.
+
+## 8.4 Misure della 0.6.0
+
+Macchina condivisa e carica: le CPU sono pessimistiche (taratura 19 ms invece di circa 12).
+
+| misura | risultato |
+|---|---|
+| fase naturale contro il bersaglio, 100 Hz–20 kHz, 48 / 96 kHz | 0.13 dB e 0.07° / 0.02 dB e 0.04° |
+| fase naturale, ritardo 32 / 64 / 128 campioni, curva con HP 48 dB/oct e LP 12 dB/oct | 0.025 / 0.003 / 0.000 dB |
+| fase naturale, fader posto a sinistra: canale destro | ritardo puro (impulso a 64 campioni entro 10⁻⁹, nessuna perdita a sinistra) |
+| qualità Low / Lower / Lowest, errore sopra 600 / 1200 / 2500 Hz | 0.0014 / 0.0025 / 0.0003 dB |
+| semibanda di sovracampionamento (t = 0.083 / 0.29 / 0.40; 7 / 4 / 3 celle) | banda passante entro 3·10⁻¹¹ dB; banda attenuata −112 / −133 / −146 dB |
+| Character, guadagno a −60 dBFS, ogni modo, 44.1–192 kHz, drive 24 dB | entro 0.0006 dB |
+| Character, 1 kHz a −6 dBFS, drive 6 dB: H2 / H3 | Subtle −308 / −34 dB; Warm −24 / −33 dB; Tape −308 / −27 dB |
+| Character Subtle, aliasing (7 kHz a −6 dBFS, drive 6 / 12 / 24 dB) | −165 / −144 / −86 dB |
+| Character Subtle, aliasing (11 kHz a −6 dBFS, drive 6 / 12 dB) | −138 / −128 dB |
+| Character, ritardo di gruppo dei filtri a 1 kHz (48 kHz) | 4.3 campioni |
+| surround 7.1.4, stesso segnale su tutti i canali | uscite identiche entro 10⁻⁶; fader posto su Side: ogni canale invariato entro 10⁻⁵ |
+| loudness surround 5.1: rumore su Ls contro lo stesso su L / su LFE | +1.49 dB (peso 1.41) / sotto −60 LUFS |
+| fase mostrata contro la fase dell'elaborazione (IIR, 60 Hz–18 kHz) | entro 0.05° e 0.01 dB |
+
+**CPU (% di un core, 31 bande, stereo, blocchi da 256, 48 / 96 kHz)**
+
+| caso | 0.6.0 |
+|---|---|
+| DSP a curva piatta | 0.11 / 0.20 |
+| Precision | 0.47 / 0.95 |
+| fase naturale Standard / High | 1.00 / 2.17; 1.08 / 2.53 |
+| fase lineare Lowest | 0.99 / 2.17 |
+| Character Subtle / Tape (in più) | +1.00 / +0.99; +1.05 / +1.14 |
+
+Baseline: i 74 scenari DSP della 0.5.0 e i 189 preset danno gli stessi bit; 11 scenari nuovi (4 fase naturale, 3
+qualità corte, 4 Character).

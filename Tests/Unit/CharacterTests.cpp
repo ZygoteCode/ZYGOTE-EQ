@@ -92,7 +92,7 @@ TEST_CASE ("Character: Clean does nothing; every mode keeps small signals at uni
         s.set (CharacterMode::Clean, 24.0);
         s.reset();
         CHECK_FALSE (s.active());
-        CHECK (s.oversampling() == (fs <= 50000.0 ? 8 : (fs <= 100000.0 ? 4 : 2)));
+        CHECK (s.oversampling() == (fs <= 50000.0 ? 4 : (fs <= 100000.0 ? 2 : 1)));
         for (auto m : { CharacterMode::Subtle, CharacterMode::Warm, CharacterMode::Tape })
         {
             s.set (m, 24.0);
