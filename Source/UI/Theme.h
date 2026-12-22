@@ -8,29 +8,64 @@ namespace zygote::eq::ui
     role. Text colours keep at least ~7:1 contrast against the panels (WCAG AAA for body text). */
 namespace colours
 {
-    inline const juce::Colour background   { 0xff15171b };
-    inline const juce::Colour panel        { 0xff1d2026 };
-    inline const juce::Colour panelRaised  { 0xff252930 };
-    inline const juce::Colour panelEdge    { 0xff32373f };
-    inline const juce::Colour metalLight   { 0xffc9ced6 };
-    inline const juce::Colour metalDark    { 0xff4a5059 };
-    inline const juce::Colour textPrimary  { 0xffe8eaee };
-    inline const juce::Colour textSecondary{ 0xffa3aab5 };
-    inline const juce::Colour textMuted    { 0xff6f7782 };
-    inline const juce::Colour accent       { 0xff62c6e4 }; // ZYGOTE family accent
-    inline const juce::Colour response     { 0xff62c6e4 }; // actual DSP response
-    inline const juce::Colour target       { 0xfff0aa3c }; // slider target curve
-    inline const juce::Colour bandCurve    { 0xffad86f5 }; // individual band responses
-    inline const juce::Colour difference   { 0xffe8615a }; // target - actual
-    inline const juce::Colour passFilter   { 0xff5fd394 }; // high / low pass
-    inline const juce::Colour spectrumPre  { 0xff6f7782 };
-    inline const juce::Colour spectrumPost { 0xffc9ced6 };
-    inline const juce::Colour selection    { 0xfff2d65e };
-    inline const juce::Colour meterLow     { 0xff4fbf8a };
-    inline const juce::Colour meterMid     { 0xffe2c24f };
-    inline const juce::Colour meterHigh    { 0xffe8615a };
-    inline const juce::Colour dynamic      { 0xfff08a4b }; // dynamic faders (orange: apart from the cyan accent for every colour vision)
+    // Mutable so the palette can change at run time (applyPalette); read them at paint time.
+    inline juce::Colour background   { 0xff15171b };
+    inline juce::Colour panel        { 0xff1d2026 };
+    inline juce::Colour panelRaised  { 0xff252930 };
+    inline juce::Colour panelEdge    { 0xff32373f };
+    inline juce::Colour metalLight   { 0xffc9ced6 };
+    inline juce::Colour metalDark    { 0xff4a5059 };
+    inline juce::Colour textPrimary  { 0xffe8eaee };
+    inline juce::Colour textSecondary{ 0xffa3aab5 };
+    inline juce::Colour textMuted    { 0xff6f7782 };
+    inline juce::Colour accent       { 0xff62c6e4 }; // ZYGOTE family accent
+    inline juce::Colour response     { 0xff62c6e4 }; // actual DSP response
+    inline juce::Colour target       { 0xfff0aa3c }; // slider target curve
+    inline juce::Colour bandCurve    { 0xffad86f5 }; // individual band responses
+    inline juce::Colour difference   { 0xffe8615a }; // target - actual
+    inline juce::Colour passFilter   { 0xff5fd394 }; // high / low pass
+    inline juce::Colour spectrumPre  { 0xff6f7782 };
+    inline juce::Colour spectrumPost { 0xffc9ced6 };
+    inline juce::Colour selection    { 0xfff2d65e };
+    inline juce::Colour meterLow     { 0xff4fbf8a };
+    inline juce::Colour meterMid     { 0xffe2c24f };
+    inline juce::Colour meterHigh    { 0xffe8615a };
+    inline juce::Colour dynamic      { 0xfff08a4b }; // dynamic faders
+    inline juce::Colour adaptive     { 0xff4fd1c5 }; // adaptive bands
 } // namespace colours
+
+/** Colour palettes. ColourBlindSafe uses the Okabe-Ito set (sky blue, orange, reddish purple, vermillion,
+    bluish green, yellow, blue): the roles stay apart for protanopia, deuteranopia and tritanopia, and
+    meters go blue / orange / vermillion instead of green / yellow / red. */
+enum class Palette
+{
+    Standard,
+    ColourBlindSafe
+};
+
+inline Palette& currentPalette() noexcept
+{
+    static Palette p = Palette::Standard;
+    return p;
+}
+
+inline void applyPalette (Palette p) noexcept
+{
+    namespace c = colours;
+    currentPalette() = p;
+    const bool safe = p == Palette::ColourBlindSafe;
+    c::accent = c::response = juce::Colour (safe ? 0xff56b4e9 : 0xff62c6e4);
+    c::target = juce::Colour (safe ? 0xffe69f00 : 0xfff0aa3c);
+    c::bandCurve = juce::Colour (safe ? 0xffcc79a7 : 0xffad86f5);
+    c::difference = juce::Colour (safe ? 0xffd55e00 : 0xffe8615a);
+    c::passFilter = juce::Colour (safe ? 0xff009e73 : 0xff5fd394);
+    c::selection = juce::Colour (safe ? 0xfff0e442 : 0xfff2d65e);
+    c::meterLow = juce::Colour (safe ? 0xff0072b2 : 0xff4fbf8a);
+    c::meterMid = juce::Colour (safe ? 0xffe69f00 : 0xffe2c24f);
+    c::meterHigh = juce::Colour (safe ? 0xffd55e00 : 0xffe8615a);
+    c::dynamic = juce::Colour (safe ? 0xffcc79a7 : 0xfff08a4b);
+    c::adaptive = juce::Colour (safe ? 0xff009e73 : 0xff4fd1c5);
+}
 
 inline juce::Font font (float height, bool bold = false)
 {

@@ -4,11 +4,6 @@
 
 namespace zygote::eq::ui
 {
-namespace
-{
-    const juce::Colour kAdaptive { 0xff4fd1c5 };
-}
-
 AdaptivePanel::AdaptivePanel (juce::AudioProcessorValueTreeState& state)
 {
     namespace a = params::adaptive;
@@ -18,16 +13,16 @@ AdaptivePanel::AdaptivePanel (juce::AudioProcessorValueTreeState& state)
         auto id = [b] (const char* field) { return params::adaptiveId (b, field); };
         band.on = std::make_unique<Toggle> (state, id (a::on), "BAND " + juce::String (b + 1),
                                             "Enable this adaptive band: it acts only while its condition holds.");
-        band.freq = std::make_unique<Knob> (state, id (a::freq), "Freq", kAdaptive, "Centre frequency of the band.");
-        band.q = std::make_unique<Knob> (state, id (a::q), "Q", kAdaptive, "Bandwidth of the band (higher Q = narrower).");
-        band.thresh = std::make_unique<Knob> (state, id (a::thresh), "Thresh", kAdaptive,
+        band.freq = std::make_unique<Knob> (state, id (a::freq), "Freq", colours::adaptive, "Centre frequency of the band.");
+        band.q = std::make_unique<Knob> (state, id (a::q), "Q", colours::adaptive, "Bandwidth of the band (higher Q = narrower).");
+        band.thresh = std::make_unique<Knob> (state, id (a::thresh), "Thresh", colours::adaptive,
                                               "Relative: dB above the spectral neighbourhood (pink noise reads about 0 dB). "
                                               "Absolute: band level in dBFS. LEARN sets it from the material.");
-        band.range = std::make_unique<Knob> (state, id (a::range), "Range", kAdaptive, "Largest cut or boost the band may apply.");
-        band.attack = std::make_unique<Knob> (state, id (a::attack), "Attack", kAdaptive,
+        band.range = std::make_unique<Knob> (state, id (a::range), "Range", colours::adaptive, "Largest cut or boost the band may apply.");
+        band.attack = std::make_unique<Knob> (state, id (a::attack), "Attack", colours::adaptive,
                                               "How fast the band acts (never faster than its own filter allows).");
-        band.release = std::make_unique<Knob> (state, id (a::release), "Release", kAdaptive, "How fast the band returns to 0 dB.");
-        band.sens = std::make_unique<Knob> (state, id (a::sens), "Sens", kAdaptive,
+        band.release = std::make_unique<Knob> (state, id (a::release), "Release", colours::adaptive, "How fast the band returns to 0 dB.");
+        band.sens = std::make_unique<Knob> (state, id (a::sens), "Sens", colours::adaptive,
                                             "Sensitivity: the knee is 6 dB divided by this value (higher = more abrupt).");
         band.dir = std::make_unique<ChoiceBox> (state, id (a::dir), "", "Cut above the threshold, or boost below it.");
         band.detect = std::make_unique<ChoiceBox> (state, id (a::detect), "",
@@ -131,7 +126,7 @@ void AdaptivePanel::paint (juce::Graphics& g)
         g.fillRoundedRectangle (m, 3.0f);
         const float mid = m.getCentreX();
         const float x = mid + juce::jlimit (-1.0f, 1.0f, gain[(size_t) b] / 24.0f) * m.getWidth() * 0.5f;
-        g.setColour (enabled[(size_t) b] ? kAdaptive : c::textMuted);
+        g.setColour (enabled[(size_t) b] ? colours::adaptive : c::textMuted);
         g.fillRect (juce::Rectangle<float> (juce::jmin (mid, x), m.getY() + 2.0f, std::abs (x - mid), m.getHeight() - 4.0f));
         g.setColour (c::panelEdge);
         g.drawVerticalLine ((int) mid, m.getY(), m.getBottom());

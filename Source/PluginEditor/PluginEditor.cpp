@@ -83,6 +83,10 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     redoButton.setTooltip ("Redo (Ctrl+Y).");
     undoButton.onClick = [this] { processor.getUndoManager().undo(); };
     redoButton.onClick = [this] { processor.getUndoManager().redo(); };
+    undoButton.setTooltip ("Undo the last change (Ctrl+Z). Right-click: the history, to go back several steps at once.");
+    redoButton.setTooltip ("Redo (Ctrl+Y). Right-click: the history of undone steps.");
+    undoButton.onRightClick = [this] { showHistory (true); };
+    redoButton.onRightClick = [this] { showHistory (false); };
 
     styleToggleButton (preButton, "Show the input spectrum (before the equalizer).", true);
     styleToggleButton (postButton, "Show the output spectrum (after the equalizer).", true);
@@ -225,7 +229,21 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
         addAndMakeVisible (comp);
 
     // After the children exist, so that every child (e.g. slider text boxes) is rebuilt with it.
+    // The palette is a user preference shared by every instance (ui-settings.json next to the presets).
+    {
+        const auto settings = juce::JSON::parse (presets::PresetManager::getRootDirectory().getChildFile ("ui-settings.json").loadFileAsString());
+        ui::applyPalette (settings["palette"].toString() == "colourblind" ? ui::Palette::ColourBlindSafe : ui::Palette::Standard);
+        lookAndFeel.applyColours();
+    }
     setLookAndFeel (&lookAndFeel);
+    display.setTitle ("Frequency response");
+    inputMeter.setTitle ("Input level");
+    outputMeter.setTitle ("Output level");
+    // The status line is painted; this transparent label carries the same text for screen readers.
+    statusLabel.setColour (juce::Label::textColourId, juce::Colours::transparentBlack);
+    statusLabel.setInterceptsMouseClicks (false, false);
+    statusLabel.setTitle ("Status");
+    addAndMakeVisible (statusLabel);
 
     stereoBox.setHorizontal (true);
     qualityBox.setHorizontal (true);
@@ -321,6 +339,8 @@ void ZygoteEqEditor::showAnalyzerMenu()
     if (others.empty())
         masking.addItem (698, "(no other ZYGOTE EQ in this host process)", false);
     m.addSubMenu ("Masking: compare with", masking);
+    m.addSeparator();
+    m.addItem (800, "Colour-blind safe palette", true, ui::currentPalette() == ui::Palette::ColourBlindSafe);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&analyzerButton), [this, averages, smooths, tilts, others] (int r) {
         auto o = display.getOptions();
         if (r >= 111 && r <= 115) { fftOrder = r - 100; configureAnalyzers(); }
@@ -338,6 +358,7 @@ void ZygoteEqEditor::showAnalyzerMenu()
             display.setSidechainSpectrum (showSidechain ? &analyzerSc : nullptr);
         }
         else if (r == 699) setMaskingTarget (0);
+        else if (r == 800) setPalette (ui::currentPalette() == ui::Palette::Standard ? ui::Palette::ColourBlindSafe : ui::Palette::Standard);
         else if (r >= 700 && r < 700 + (int) others.size()) setMaskingTarget (others[(size_t) (r - 700)].id);
     });
 }
@@ -615,6 +636,8 @@ void ZygoteEqEditor::recomputeCurves (const dsp::EqParameters& p)
                 s << " " << names[r] << " " << count[(size_t) r];
     }
     statusText = s;
+    display.setDescription (s); // the curve summary for screen readers
+    statusLabel.setText (s, juce::dontSendNotification);
     repaint (statusArea);
 }
 
@@ -802,6 +825,12 @@ void ZygoteEqEditor::refreshFromProcessor()
 
     if (std::abs (processor.getCurrentSampleRate() - analyzerRate) > 0.5)
         configureAnalyzers();
+    if (++accessibilityTick >= 15)
+    {
+        accessibilityTick = 0; // twice a second: the meter readings for screen readers
+        inputMeter.setDescription (inputMeter.readout());
+        outputMeter.setDescription (outputMeter.readout());
+    }
     for (auto [ring, analyzer] : { std::pair { &processor.getAnalyzerInput(), &analyzerPre },
                                    std::pair { &processor.getAnalyzerOutput(), &analyzerPost },
                                    std::pair { &processor.getAnalyzerSidechain(), &analyzerSc } })
@@ -1065,6 +1094,7 @@ void ZygoteEqEditor::resized()
     }
     r.removeFromTop (8);
     statusArea = r.removeFromBottom (26);
+    statusLabel.setBounds (statusArea);
     r.removeFromBottom (8);
 
     sideArea = r.removeFromRight (260);
@@ -1222,6 +1252,48 @@ void ZygoteEqEditor::showSpectrumMenu (float hz)
             showPage (4);
         }
     });
+}
+
+void ZygoteEqEditor::showHistory (bool isUndo)
+{
+    // The named history; choosing a step undoes (or redoes) every step up to it.
+    auto& um = processor.getUndoManager();
+    const auto steps = isUndo ? um.getUndoDescriptions() : um.getRedoDescriptions();
+    juce::PopupMenu m;
+    m.addSectionHeader (isUndo ? "Undo up to" : "Redo up to");
+    for (int i = 0; i < steps.size() && i < 40; ++i)
+        m.addItem (i + 1, juce::String (i + 1) + ".  " + (steps[i].isNotEmpty() ? steps[i] : juce::String ("Change")));
+    if (steps.isEmpty())
+        m.addItem (-1, "(nothing)", false);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (isUndo ? &undoButton : &redoButton), [this, isUndo] (int r) {
+        auto& u = processor.getUndoManager();
+        for (int i = 0; i < r; ++i)
+            if (! (isUndo ? u.undo() : u.redo()))
+                break;
+    });
+}
+
+void ZygoteEqEditor::setPalette (ui::Palette palette)
+{
+    ui::applyPalette (palette);
+    lookAndFeel.applyColours();
+    // Knobs keep their colour role: re-read it everywhere.
+    std::function<void (juce::Component&)> refresh = [&refresh] (juce::Component& c) {
+        if (auto* k = dynamic_cast<ui::Knob*> (&c))
+            k->refreshColours();
+        for (auto* child : c.getChildren())
+            refresh (*child);
+    };
+    refresh (*this);
+    sendLookAndFeelChange();
+    if (haveParams)
+        recomputeCurves (lastParams);
+    repaint();
+    auto* settings = new juce::DynamicObject();
+    settings->setProperty ("palette", palette == ui::Palette::ColourBlindSafe ? "colourblind" : "standard");
+    const auto dir = presets::PresetManager::getRootDirectory();
+    dir.createDirectory();
+    dir.getChildFile ("ui-settings.json").replaceWithText (juce::JSON::toString (juce::var (settings)));
 }
 
 } // namespace zygote::eq

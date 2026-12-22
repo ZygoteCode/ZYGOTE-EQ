@@ -3,7 +3,8 @@
 namespace zygote::eq::ui
 {
 Knob::Knob (juce::AudioProcessorValueTreeState& state, const juce::String& parameterId, const juce::String& name,
-            juce::Colour accent, const juce::String& tooltip)
+            const juce::Colour& accent, const juce::String& tooltip)
+    : accentRole (&accent)
 {
     label.setText (name.toUpperCase(), juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centred);

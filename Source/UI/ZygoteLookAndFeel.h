@@ -10,6 +10,8 @@ class ZygoteLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
     ZygoteLookAndFeel();
+    /** Re-reads the colour roles (after applyPalette). */
+    void applyColours();
 
     void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height, float sliderPosProportional,
                            float rotaryStartAngle, float rotaryEndAngle, juce::Slider&) override;

@@ -787,12 +787,25 @@ void ZygoteEqProcessor::endMorph()
     }
 }
 
-void ZygoteEqProcessor::parameterChanged (const juce::String&, float)
+void ZygoteEqProcessor::parameterChanged (const juce::String& parameterId, float)
 {
     // Any change that is not the morph itself (an edit, automation, a preset) makes the live curve
     // the active slot's curve again.
     if (! suppressBlendTracking.load())
         liveIsBlend.store (false);
+
+    // Undo history: the transaction is named after the first parameter it changed (edits on the message
+    // thread only; host automation is not undoable).
+    if (juce::MessageManager::existsAndIsCurrentThread())
+    {
+        auto* p = state.getParameter (parameterId);
+        const juce::String name = p != nullptr ? p->getName (64) : parameterId;
+        const auto current = undoManager.getCurrentTransactionName();
+        if (current.isEmpty())
+            undoManager.setCurrentTransactionName (name);
+        else if (current != name && ! current.endsWith (" and more"))
+            undoManager.setCurrentTransactionName (current + " and more");
+    }
 }
 
 //==================================================================================================

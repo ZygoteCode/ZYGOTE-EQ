@@ -13,15 +13,39 @@ namespace zygote::eq::ui
 class Knob final : public juce::Component
 {
 public:
+    /** accent: one of the colours:: roles (its address is kept, so a palette change can be shown). */
     Knob (juce::AudioProcessorValueTreeState& state, const juce::String& parameterId, const juce::String& name,
-          juce::Colour accent, const juce::String& tooltip);
+          const juce::Colour& accent, const juce::String& tooltip);
     void resized() override;
+    /** Re-reads the colour role (after applyPalette). */
+    void refreshColours() { slider.setColour (juce::Slider::rotarySliderFillColourId, *accentRole); repaint(); }
 
     juce::Slider slider;
 
 private:
     juce::Label label;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+    const juce::Colour* accentRole = nullptr;
+};
+
+/** Text button whose right-click runs onRightClick instead of a click (e.g. the undo history). */
+class MenuButton final : public juce::TextButton
+{
+public:
+    using juce::TextButton::TextButton;
+    std::function<void()> onRightClick;
+
+protected:
+    void clicked (const juce::ModifierKeys& modifiers) override
+    {
+        if (modifiers.isPopupMenu())
+        {
+            if (onRightClick)
+                onRightClick();
+            return;
+        }
+        juce::TextButton::clicked (modifiers);
+    }
 };
 
 /** Toggle bound to a boolean parameter. */

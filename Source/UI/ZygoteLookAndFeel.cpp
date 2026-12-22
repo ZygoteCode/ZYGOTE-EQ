@@ -4,6 +4,11 @@ namespace zygote::eq::ui
 {
 ZygoteLookAndFeel::ZygoteLookAndFeel()
 {
+    applyColours();
+}
+
+void ZygoteLookAndFeel::applyColours()
+{
     setColour (juce::ResizableWindow::backgroundColourId, colours::background);
     setColour (juce::Slider::textBoxTextColourId, colours::textPrimary);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);

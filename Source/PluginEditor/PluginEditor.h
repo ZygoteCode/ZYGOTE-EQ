@@ -43,6 +43,8 @@ public:
     void refreshFromProcessor();
     /** Shows one page of the bottom area: 0 graphic faders, 1 adaptive bands, 2 analysis, 3 match, 4 dynamic faders. */
     void showPage (int page);
+    void showHistory (bool undo);
+    void setPalette (ui::Palette palette);
     /** Draw mode of the response display (the DRAW switch). */
     void setDrawMode (bool on);
 
@@ -75,7 +77,7 @@ private:
     params::ParameterReader reader;
 
     ui::PresetBar presetBar;
-    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" };
+    ui::MenuButton undoButton { "UNDO" }, redoButton { "REDO" };
     ui::Toggle bypass;
     ui::SegmentedChoice modeSelector, layoutSelector;
     ui::ChoiceBox stereoBox;
@@ -108,7 +110,8 @@ private:
     dsp::SpectrumAnalyzer analyzerPre, analyzerPost, analyzerSc;
     bool analyzerFrozen = false, showSidechain = false;
     std::uint64_t maskingTarget = 0; // another instance shown for masking (0: none)
-    int maskTick = 0;
+    int maskTick = 0, accessibilityTick = 0;
+    juce::Label statusLabel;
     std::vector<float> fifoScratch;
     int fftOrder = 13, overlap = 4;
     double averagingSeconds = 0.25, peakFallDbPerSecond = 12.0, analyzerRate = 0.0;

@@ -17,6 +17,13 @@ public:
     /** Linear peaks per channel and the block RMS in dB. */
     void push (float left, float right, float rmsDb, int numChannels, float dtSeconds);
     void paint (juce::Graphics&) override;
+    /** Screen readers: a level indicator whose description holds the current reading. */
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+    {
+        return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::staticText);
+    }
+    /** Peak and RMS as text (for the accessibility description). */
+    [[nodiscard]] juce::String readout() const;
 
 private:
     float dbToY (float db, juce::Rectangle<float> r) const;

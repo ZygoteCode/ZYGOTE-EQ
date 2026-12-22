@@ -89,4 +89,11 @@ void LevelMeter::paint (juce::Graphics& g)
     g.fillRect (bars.withY (dbToY (rms, bars) - 1.0f).withHeight (2.0f));
 }
 
+juce::String LevelMeter::readout() const
+{
+    const float peak = channels > 1 ? juce::jmax (display[0], display[1]) : display[0];
+    return title + " level: peak " + (peak <= -119.0f ? juce::String ("silent") : juce::String (peak, 1) + " dBFS") + ", RMS "
+           + (rms <= -119.0f ? juce::String ("silent") : juce::String (rms, 1) + " dBFS");
+}
+
 } // namespace zygote::eq::ui

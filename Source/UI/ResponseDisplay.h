@@ -71,6 +71,11 @@ public:
     [[nodiscard]] const Options& getOptions() const noexcept { return options; }
 
     void paint (juce::Graphics&) override;
+    /** Screen readers: an image whose description is the curve summary set by the editor. */
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+    {
+        return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::image);
+    }
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;

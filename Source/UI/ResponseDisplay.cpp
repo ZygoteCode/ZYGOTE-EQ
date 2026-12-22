@@ -6,7 +6,6 @@ namespace
 {
     constexpr float kMinHz = 20.0f, kMaxHz = 20000.0f;
     constexpr float kSpecTopDb = 6.0f, kSpecBottomDb = -96.0f;
-    const juce::Colour kAdaptive { 0xff4fd1c5 };
 
     juce::String hzLabel (float f)
     {
@@ -308,7 +307,7 @@ void ResponseDisplay::paint (juce::Graphics& g)
     for (const auto& a : overlays.adaptive)
         if (a.enabled && ! a.db.empty())
         {
-            g.setColour (kAdaptive.withAlpha (0.75f));
+            g.setColour (colours::adaptive.withAlpha (0.75f));
             g.strokePath (curvePath (a.db), juce::PathStrokeType (1.2f));
         }
     if (! curves.actual.empty())
@@ -332,7 +331,7 @@ void ResponseDisplay::paint (juce::Graphics& g)
         const float x = xFor (a.frequencyHz), y = juce::jlimit (r.getY() + 4.0f, r.getBottom() - 4.0f, yFor (a.gainDb));
         juce::Path diamond;
         diamond.addQuadrilateral (x, y - 6.0f, x + 6.0f, y, x, y + 6.0f, x - 6.0f, y);
-        g.setColour (kAdaptive);
+        g.setColour (colours::adaptive);
         g.fillPath (diamond);
     }
     for (const auto& [f, confidence] : overlays.resonances)
