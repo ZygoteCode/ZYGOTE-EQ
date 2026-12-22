@@ -22,6 +22,9 @@ gaincomp/program-k 08287bd2d3922d82 -17.078053 0.615758717
 gaincomp/program-rms feb38cc9988ef200 -17.203850 0.613441169
 lin/31/precision/random/high/mid 4fad14328f2e4783 -16.048614 0.666518629
 lin/31/precision/vocal/high 37c9993742d603aa -17.711674 0.509864569
+lin/31/precision/vocal/low 51d397a4fd0f5496 -17.450962 0.510260403
+lin/31/precision/vocal/lower 8dc23d6be864f72c -17.419818 0.510382652
+lin/31/precision/vocal/lowest f9dc07ccf28b2c4e -17.452067 0.502278686
 lin/31/precision/vocal/max cbacd6c5e9332369 -18.062800 0.509860575
 lin/31/precision/vocal/standard 82a248cbedafade0 -17.531255 0.509870052
 lin/31/precision/vocal/ultra 8f123ce5d787a8fb -18.898020 0.509860039
@@ -70,7 +73,11 @@ min/31/precision/vocal/passfilters-48 6d93fb3c31152ab7 -18.677641 0.44630003
 min/31/precision/vocal/passfilters-6 be75ea4e8975b8ca -18.857203 0.440448582
 min/31/precision/vocal/right 63c7000fb5a76144 -17.688089 0.507411897
 min/31/precision/vocal/side cd0843c78e7cd5e8 -17.967333 0.476845145
+nat/31/precision/random/standard/side 2ae6a833f82681cf -16.046109 0.603998363
+nat/31/precision/vocal/high ad65ebda7eae4203 -17.394085 0.508151174
+nat/31/precision/vocal/high/placed 462d06f9990ecd82 -17.747564 0.490825742
 rate/192000/min/precision/vocal d5407414ee7815e7 -17.300823 0.546044946
 rate/44100/min/precision/vocal 3358185d05f8029d -17.559155 0.51384145
 rate/96000/lin/high/vocal 2abfe39fdc54fde5 -18.146813 0.521533191
 rate/96000/min/precision/vocal 0ffb6eac45f75d62 -17.476199 0.529986382
+rate/96000/nat/high/vocal 7b0e1a09581fe47c -17.490328 0.530814886

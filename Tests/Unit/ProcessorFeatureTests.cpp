@@ -661,3 +661,42 @@ TEST_CASE ("Digital silence never triggers an adaptive band", "[processor][adapt
     run (eq, l, r, 512, service);
     CHECK (eq.getBlockTelemetry().adaptiveGainDb[0] == 0.0f);
 }
+
+TEST_CASE ("Natural phase in the processor: 64 samples of latency, switches to and from linear phase", "[processor][natural]")
+{
+    EqProcessor eq;
+    auto p = smoothCurve();
+    p.phase = PhaseMode::Natural;
+    p.linearQuality = LinearQuality::High;
+    eq.setParameters (p);
+    eq.prepare (kFs, 256, 2);
+    CHECK (eq.getLatencySamples() == 64);
+    CHECK (eq.getPlayingLatencySamples() == 64);
+    CHECK (eq.isLinearPlaying());
+    // Bypass is the input delayed by the latency, exactly.
+    {
+        auto q = p;
+        q.bypass = true;
+        eq.setParameters (q);
+        auto l = whiteNoise (12000, 21), r = whiteNoise (12000, 22);
+        const auto l0 = l;
+        GraphicSolver service;
+        run (eq, l, r, 256, service);
+        for (size_t i = 6000; i < l.size(); ++i)
+            REQUIRE (l[i] == l0[i - 64]);
+        eq.setParameters (p);
+    }
+    GraphicSolver service;
+    for (auto next : { PhaseMode::Linear, PhaseMode::Natural, PhaseMode::Minimum, PhaseMode::Natural })
+    {
+        p.phase = next;
+        eq.setParameters (p);
+        const int want = next == PhaseMode::Minimum ? 0 : next == PhaseMode::Natural ? 64 : 4096;
+        CHECK (eq.getLatencySamples() == want);
+        auto l = whiteNoise (48000, 23), r = whiteNoise (48000, 24);
+        run (eq, l, r, 256, service);
+        for (float v : l)
+            REQUIRE (std::isfinite (v));
+        CHECK (eq.getPlayingLatencySamples() == want);
+    }
+}

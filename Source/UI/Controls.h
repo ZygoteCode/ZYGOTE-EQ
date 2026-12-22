@@ -119,8 +119,10 @@ private:
 class ChoiceBox final : public juce::Component
 {
 public:
+    /** Items are the parameter's choices, listed in `order` (choice indices; empty = index order). The box
+        works with choice indices, so choices whose normalised values are not evenly spaced work too. */
     ChoiceBox (juce::AudioProcessorValueTreeState& state, const juce::String& parameterId, const juce::String& caption,
-               const juce::String& tooltip);
+               const juce::String& tooltip, const std::vector<int>& order = {});
     void resized() override;
     /** Caption on the left of the box instead of above it (for toolbar rows). */
     void setHorizontal (bool h) { horizontal = h; resized(); }
@@ -130,7 +132,8 @@ public:
 private:
     juce::Label label;
     bool horizontal = false;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
+    std::unique_ptr<juce::ParameterAttachment> attachment;
+    bool updating = false;
 };
 
 } // namespace zygote::eq::ui

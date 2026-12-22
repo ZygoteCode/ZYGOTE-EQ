@@ -65,6 +65,41 @@ void FirDesigner::designLinearWindowedFromGrid (const double* grid, double taper
     }
 }
 
+void FirDesigner::designFromComplexGrid (const std::complex<double>* grid, int delay, double taper, double* ir) noexcept
+{
+    const int d = std::clamp (delay, 0, n - 1);
+    for (int k = 0; k <= m / 2; ++k)
+        binsOver[(std::size_t) k] = grid[k] * std::polar (1.0, -kTwoPi * (double) k * d / (double) m);
+    fftOver->inverse (binsOver.data(), bufferOver.data());
+    const int fadeIn = std::max (1, d / 2);
+    const double tail = clamp01 (taper) * n;
+    for (int t = 0; t < n; ++t)
+    {
+        double w = 1.0;
+        if (t < fadeIn)
+            w = 0.5 - 0.5 * std::cos (kPi * (t + 0.5) / fadeIn);
+        const double fromEnd = (double) (n - 1 - t);
+        if (tail > 0.0 && fromEnd < tail)
+            w *= 0.5 - 0.5 * std::cos (kPi * fromEnd / tail);
+        ir[t] = w * bufferOver[(std::size_t) t];
+    }
+}
+
+double FirDesigner::magnitudeAt (const double* ir, int n, double f, double fs) noexcept
+{
+    const double w = kTwoPi * f / fs;
+    const std::complex<double> step = std::polar (1.0, -w);
+    std::complex<double> phasor (1.0, 0.0), acc (0.0, 0.0);
+    for (int i = 0; i < n; ++i)
+    {
+        acc += ir[i] * phasor;
+        phasor *= step;
+        if ((i & 1023) == 1023)
+            phasor = std::polar (1.0, -w * (double) (i + 1));
+    }
+    return std::abs (acc);
+}
+
 double FirDesigner::symmetricAmplitude (const double* ir, int n, double f, double fs) noexcept
 {
     // A(w) = sum h[i] cos(w (i - n/2)), by a unit phasor renormalised every 1024 taps.
@@ -145,6 +180,86 @@ double FirDesigner::designLinearCorrected (const EqDesign& design, double fs, do
         for (int k = 0; k < used; ++k)
         {
             const double a = std::abs (symmetricAmplitude (ir, n, std::exp2 (logF[k]), fs));
+            errors[k] = target[k] - 20.0 * std::log10 (std::max (a, 1.0e-9));
+            worst = std::max (worst, std::abs (errors[k]));
+        }
+        if (worst < bestWorst)
+        {
+            bestWorst = worst;
+            std::copy (ir, ir + n, bestIr.begin());
+            std::copy (correction, correction + used, bestCorrection);
+            std::copy (errors, errors + used, bestErrors);
+        }
+        else
+            step *= 0.5;
+        if (bestWorst < 0.01 || step < 0.02)
+            break;
+        for (int k = 0; k < used; ++k)
+            correction[k] = std::clamp (bestCorrection[k] + step * bestErrors[k], -kMaxCorrectionDb, kMaxCorrectionDb);
+    }
+    std::copy (bestIr.begin(), bestIr.begin() + n, ir);
+    return bestWorst;
+}
+
+double FirDesigner::designNaturalCorrected (const std::complex<double>* grid, const EqDesign& design, double fs, int delay, double taper,
+                                            const double* centresHz, int numCentres, double* ir) noexcept
+{
+    constexpr int kMaxCentres = 64;
+    if (correctedComplex.size() < (std::size_t) (m / 2 + 1))
+        correctedComplex.resize ((std::size_t) (m / 2 + 1));
+    const int count = std::clamp (numCentres, 0, kMaxCentres);
+    double target[kMaxCentres] {}, correction[kMaxCentres] {}, logF[kMaxCentres] {};
+    int used = 0;
+    for (int k = 0; k < count; ++k)
+    {
+        const double f = centresHz[k];
+        if (! (f > 0.0) || f >= 0.45 * fs)
+            continue;
+        target[used] = std::max (design.naturalMagnitudeDb (f, fs), -120.0); // the bands as designed, analog pass filters
+        logF[used] = std::log2 (f);
+        ++used;
+    }
+    for (int b = 0; b <= m / 2; ++b)
+    {
+        double pos = 0.0;
+        if (used > 1 && b > 0)
+        {
+            const double lf = std::log2 ((double) b * fs / (double) m);
+            if (lf >= logF[used - 1])
+                pos = (double) (used - 1);
+            else if (lf > logF[0])
+            {
+                int j = 0;
+                while (j + 1 < used && logF[j + 1] < lf)
+                    ++j;
+                pos = (double) j + (lf - logF[j]) / (logF[j + 1] - logF[j]);
+            }
+        }
+        gridPosition[(std::size_t) b] = pos;
+    }
+    double bestWorst = 1.0e9, step = 0.7;
+    double bestCorrection[kMaxCentres] {}, bestErrors[kMaxCentres] {};
+    for (int it = 0; it <= kCorrectionIterations; ++it)
+    {
+        for (int b = 0; b <= m / 2; ++b)
+        {
+            double c = 0.0;
+            if (used == 1)
+                c = correction[0];
+            else if (used > 1)
+            {
+                const double pos = gridPosition[(std::size_t) b];
+                const int j = std::min ((int) pos, used - 1);
+                const double t = pos - (double) j;
+                c = j + 1 < used ? correction[j] + t * (correction[j + 1] - correction[j]) : correction[j];
+            }
+            correctedComplex[(std::size_t) b] = grid[b] * std::pow (10.0, c / 20.0);
+        }
+        designFromComplexGrid (correctedComplex.data(), delay, taper, ir);
+        double worst = 0.0, errors[kMaxCentres] {};
+        for (int k = 0; k < used; ++k)
+        {
+            const double a = magnitudeAt (ir, n, std::exp2 (logF[k]), fs);
             errors[k] = target[k] - 20.0 * std::log10 (std::max (a, 1.0e-9));
             worst = std::max (worst, std::abs (errors[k]));
         }

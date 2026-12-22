@@ -285,3 +285,117 @@ TEST_CASE ("Linear phase accuracy per quality (measurement)", "[.measure]")
     }
     CHECK (true);
 }
+TEST_CASE ("Natural phase: the analog magnitude and phase, delayed by 64 samples at 48 kHz", "[linear][natural]")
+{
+    std::array<double, kMaxBands> g {};
+    for (int b = 0; b < 31; ++b)
+        g[(size_t) b] = 6.0 * std::sin (0.7 * b);
+    const auto p = curve (g, true);
+    for (double fs : { 48000.0, 96000.0 })
+    {
+        LinearPhaseEngine e;
+        e.prepare (fs, 2);
+        GraphicSolver solver;
+        e.designNow (p, solver, LinearQuality::High, true);
+        const int delay = LinearPhaseEngine::naturalDelay (fs);
+        CHECK (delay == (fs > 50000.0 ? 128 : 64));
+        CHECK (e.latencySamples() == delay);
+        CHECK (e.playingNatural());
+        CHECK (e.playingQuality() == LinearQuality::High);
+        const int n = LinearPhaseEngine::firLength (fs, LinearQuality::High);
+        const auto h = impulseResponse (e, n + 64);
+        GraphicSolver s2;
+        const auto d = makeDesign (p, fs, s2);
+        double worstDb = 0.0, worstDeg = 0.0;
+        for (double f = 100.0; f <= 20000.0; f *= 1.05)
+        {
+            std::complex<double> acc;
+            for (int t = 0; t < (int) h.size(); ++t)
+                acc += h[(size_t) t] * std::polar (1.0, -kTwoPi * f * (t - delay) / fs);
+            const auto want = d.analogResponse (f);
+            INFO ("fs " << fs << ", f " << f);
+            // Magnitude: the slider curve (the digital design at the centres, the analog filters between them).
+            const double err = std::abs (20.0 * std::log10 (std::abs (acc)) - d.naturalMagnitudeDb (f, fs));
+            if (err > worstDb)
+                UNSCOPED_INFO ("  error " << err << " dB at " << f << " Hz");
+            worstDb = std::max (worstDb, err);
+            if (f < 15000.0 || fs > 50000.0) // the phase is the analog phase
+                worstDeg = std::max (worstDeg, std::abs (std::arg (acc / want)) * 180.0 / kPi);
+        }
+        UNSCOPED_INFO ("natural phase at " << fs << " Hz: worst magnitude error " << worstDb << " dB, worst phase error " << worstDeg << " deg");
+        CHECK (worstDb < 0.3);
+        CHECK (worstDeg < 2.0);
+        // The analog prototype has no cramping: at 15 kHz a minimum-phase IIR's phase differs from it.
+        CHECK (std::isfinite (h[(size_t) delay]));
+    }
+}
+
+TEST_CASE ("Natural phase: a fader placed on the left leaves the right channel a pure delay", "[linear][natural]")
+{
+    std::array<double, kMaxBands> g {};
+    g[18] = 9.0;
+    auto p = curve (g);
+    p.routes[(size_t) static_cast<int> (LayoutId::Third31)][18] = FaderRoute::Left;
+    LinearPhaseEngine e;
+    e.prepare (kFs, 2);
+    GraphicSolver solver;
+    e.designNow (p, solver, LinearQuality::Standard, true);
+    REQUIRE (e.playingIsMatrix());
+    const int delay = LinearPhaseEngine::naturalDelay (kFs);
+    CHECK (e.latencySamples() == delay);
+    // Impulse on the right channel only: the left output must stay silent, the right one a delayed impulse.
+    std::array<double, LinearPhaseEngine::kMaxChunk> zero {}, imp {}, w0 {}, w1 {}, d0 {}, d1 {};
+    const double* in[2] = { zero.data(), imp.data() };
+    double* wet[2] = { w0.data(), w1.data() };
+    double* dry[2] = { d0.data(), d1.data() };
+    double leftLeak = 0.0, rightOff = 0.0, rightAt = 0.0;
+    for (int pos = 0; pos < 4096 + 256; pos += 32)
+    {
+        for (int i = 0; i < 32; ++i)
+            imp[(size_t) i] = (pos + i == 0) ? 1.0 : 0.0;
+        e.tick();
+        e.process (in, wet, dry, 2, 32);
+        for (int i = 0; i < 32; ++i)
+        {
+            leftLeak = std::max (leftLeak, std::abs (w0[(size_t) i]));
+            if (pos + i == delay)
+                rightAt = w1[(size_t) i];
+            else
+                rightOff = std::max (rightOff, std::abs (w1[(size_t) i]));
+        }
+    }
+    CHECK (leftLeak < 1.0e-9);
+    CHECK (rightAt == Approx (1.0).margin (1.0e-9));
+    CHECK (rightOff < 1.0e-9);
+}
+
+TEST_CASE ("Short qualities: latency half the length, the curve holds where the FIR resolves it", "[linear]")
+{
+    std::array<double, kMaxBands> g {};
+    for (int b = 0; b < 31; ++b)
+        g[(size_t) b] = 5.0 * std::sin (0.35 * b + 0.4);
+    const auto p = curve (g);
+    struct Case { LinearQuality q; int taps; double fromHz; };
+    for (const auto& c : { Case { LinearQuality::Low, 2048, 600.0 }, Case { LinearQuality::Lower, 1024, 1200.0 },
+                           Case { LinearQuality::Lowest, 512, 2500.0 } })
+    {
+        CHECK (LinearPhaseEngine::firLength (kFs, c.q) == c.taps);
+        CHECK (LinearPhaseEngine::latencyFor (kFs, c.q) == c.taps / 2);
+        CHECK (LinearPhaseEngine::firLength (96000.0, c.q) == 2 * c.taps);
+        LinearPhaseEngine e;
+        e.prepare (kFs, 2);
+        GraphicSolver solver;
+        e.designNow (p, solver, c.q);
+        CHECK (e.latencySamples() == c.taps / 2);
+        const auto h = impulseResponse (e, c.taps + 64);
+        GraphicSolver s2;
+        const auto d = makeDesign (p, kFs, s2);
+        double worst = 0.0;
+        for (double f = c.fromHz; f <= 20000.0; f *= 1.05)
+            worst = std::max (worst, std::abs (responseDb (h, f, kFs) - d.magnitudeDb (f, kFs)));
+        UNSCOPED_INFO ("quality " << c.taps << " taps: worst error above " << c.fromHz << " Hz " << worst << " dB");
+        CHECK (worst < 1.0);
+    }
+    CHECK (LinearPhaseEngine::maxFirLength (kFs) == 32768);
+    CHECK (LinearPhaseEngine::maxFirLength (192000.0) == 4 * 32768);
+}

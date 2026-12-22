@@ -25,6 +25,7 @@ const char* phaseModeName (PhaseMode mode) noexcept
         case PhaseMode::Minimum: return "Minimum Phase";
         case PhaseMode::Linear:  return "Linear Phase";
         case PhaseMode::Mixed:   return "Mixed Phase";
+        case PhaseMode::Natural: return "Natural Phase";
         case PhaseMode::Count:   break;
     }
     return "Minimum Phase";
@@ -51,6 +52,49 @@ double EqDesign::bandsMagnitudeDb (double f, double fs) const noexcept
     for (int b = 0; b < bands.numBands; ++b)
         product *= bandSections[(std::size_t) b].magnitudeSquared (s2);
     return 10.0 * std::log10 (std::max (product, 1.0e-300));
+}
+
+std::complex<double> EqDesign::analogResponse (double f) const noexcept
+{
+    const std::complex<double> s (0.0, kTwoPi * f);
+    std::complex<double> h (1.0, 0.0);
+    for (int b = 0; b < bands.numBands; ++b)
+    {
+        const double w0 = kTwoPi * bands.centreHz[(std::size_t) b], q = bands.q[(std::size_t) b];
+        const double a = std::pow (10.0, bands.gainDb[(std::size_t) b] / 40.0);
+        if (a == 1.0)
+            continue;
+        h *= (s * s + s * (a * w0 / q) + w0 * w0) / (s * s + s * (w0 / (a * q)) + w0 * w0);
+    }
+    return h * analogPassResponse (f);
+}
+
+std::complex<double> EqDesign::analogPassResponse (double f) const noexcept
+{
+    const std::complex<double> s (0.0, kTwoPi * f);
+    std::complex<double> h (1.0, 0.0);
+    // Butterworth: poles w_c exp(j pi (2k + n + 1) / (2n)); low-pass w_c^n / prod (s - p_k), high-pass s^n / prod (s - p_k).
+    auto butterworth = [&s] (double cutoffHz, int order, bool high) {
+        const double wc = kTwoPi * cutoffHz;
+        std::complex<double> num (1.0, 0.0), den (1.0, 0.0);
+        for (int k = 0; k < order; ++k)
+        {
+            const auto pole = std::polar (wc, kPi * (2.0 * k + order + 1.0) / (2.0 * order));
+            den *= s - pole;
+            num *= high ? s : std::complex<double> (wc, 0.0);
+        }
+        return num / den;
+    };
+    if (hpOn)
+        h *= butterworth (hpHz, hpOrder, true);
+    if (lpOn)
+        h *= butterworth (lpHz, lpOrder, false);
+    return h;
+}
+
+double EqDesign::naturalMagnitudeDb (double f, double fs) const noexcept
+{
+    return bandsMagnitudeDb (f, fs) + 20.0 * std::log10 (std::max (std::abs (analogPassResponse (f)), 1.0e-12));
 }
 
 double EqDesign::magnitudeSquared (double s2) const noexcept
@@ -95,6 +139,10 @@ EqDesign makeDesign (const EqParameters& p, double fs, GraphicSolver& solver) no
     d.lpOn = p.lpOn;
     d.hp = butterworthHighPass (p.hpFreq, p.hpSlope, fs);
     d.lp = butterworthLowPass (p.lpFreq, p.lpSlope, fs);
+    d.hpHz = p.hpFreq;
+    d.lpHz = p.lpFreq;
+    d.hpOrder = passOrderFromSlope (p.hpSlope);
+    d.lpOrder = passOrderFromSlope (p.lpSlope);
     d.computeSections (fs);
     return d;
 }

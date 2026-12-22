@@ -59,6 +59,18 @@ public:
     /** Amplitude of a symmetric (linear-phase) FIR of n taps at frequency f, delay n / 2 removed (sign kept). */
     static double symmetricAmplitude (const double* ir, int n, double f, double fs) noexcept;
     [[nodiscard]] int gridSize() const noexcept { return m; }
+
+    /** Natural phase (0.6.0): any complex response given on the grid (k fs / gridSize(), k <= gridSize() / 2),
+        delayed by `delay` samples; the first half of the delay fades in (raised cosine), the last `taper`
+        fraction of the taps fades out. Latency: `delay` samples. */
+    void designFromComplexGrid (const std::complex<double>* grid, int delay, double taper, double* ir) noexcept;
+    /** |H| of any FIR of n taps at frequency f (complex sum, phasor renormalised every 1024 taps). */
+    static double magnitudeAt (const double* ir, int n, double f, double fs) noexcept;
+    /** designFromComplexGrid with the magnitude at the fader centres corrected to the design's, as
+        designLinearCorrected does (the correction scales |H|; the phase stays the grid's). Returns the worst
+        remaining centre error, dB. */
+    double designNaturalCorrected (const std::complex<double>* grid, const EqDesign& design, double fs, int delay, double taper,
+                                   const double* centresHz, int numCentres, double* ir) noexcept;
     /** |H| of a design at k fs / points, k = 0 .. points / 2 (DC and Nyquist just inside the band). */
     static void sampleMagnitude (const EqDesign& design, double fs, int points, double* out) noexcept;
 
@@ -69,6 +81,7 @@ private:
     std::vector<double> magnitude, buffer, magnitudeOver, bufferOver;
     std::vector<std::complex<double>> bins, binsOver;
     std::vector<double> corrected, gridPosition, bestIr; // pre-compensated grid, bin positions, best FIR (designLinearCorrected)
+    std::vector<std::complex<double>> correctedComplex;  // natural phase, allocated on first use
 };
 
 } // namespace zygote::eq::dsp

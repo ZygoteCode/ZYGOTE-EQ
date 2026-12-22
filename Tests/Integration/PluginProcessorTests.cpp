@@ -884,3 +884,52 @@ TEST_CASE ("Preset browser: search, tags, preview and cancel back to the exact v
     for (int i = 0; i < (int) before.size(); ++i)
         CHECK (raw (i) == before[(size_t) i]);
 }
+
+TEST_CASE ("Choices appended in 0.6.0 keep the older normalised values; natural phase reports 64 samples", "[plugin]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    auto& s = proc.getValueTreeState();
+    auto* phase = s.getParameter ("phase");
+    auto* quality = s.getParameter ("linQuality");
+    REQUIRE (phase != nullptr);
+    REQUIRE (quality != nullptr);
+    // Older normalised values: Minimum 0, Linear 1; Standard 0, High 1/3, Max 2/3, Ultra 1 (automation recorded
+    // with 0.5.0 and earlier keeps its meaning).
+    CHECK (phase->convertFrom0to1 (0.0f) == 0.0f);
+    CHECK (phase->convertFrom0to1 (1.0f) == 1.0f);
+    CHECK (phase->convertFrom0to1 (0.5f) == 2.0f);
+    CHECK (phase->getText (0.5f, 64) == "Natural Phase");
+    CHECK (phase->getText (1.0f, 64) == "Linear Phase");
+    CHECK (phase->getDefaultValue() == 0.0f);
+    CHECK (quality->convertFrom0to1 (0.0f) == 0.0f);
+    CHECK (quality->convertFrom0to1 (1.0f / 3.0f) == 1.0f);
+    CHECK (quality->convertFrom0to1 (2.0f / 3.0f) == 2.0f);
+    CHECK (quality->convertFrom0to1 (1.0f) == 3.0f);
+    CHECK (quality->getDefaultValue() == Approx (1.0f / 3.0f));
+    CHECK (quality->getText (quality->convertTo0to1 (6.0f), 64) == "Lowest");
+    // A host steps a discrete parameter on k / (steps - 1): every step is another choice, and every choice is a step.
+    for (auto* prm : { phase, quality })
+    {
+        std::set<int> seen;
+        const int steps = prm->getNumSteps();
+        CHECK (steps == prm->getAllValueStrings().size());
+        for (int k = 0; k < steps; ++k)
+            seen.insert (juce::roundToInt (prm->convertFrom0to1 ((float) k / (float) (steps - 1))));
+        CHECK ((int) seen.size() == steps);
+        for (int i = 0; i < steps; ++i)
+            CHECK (juce::roundToInt (prm->convertFrom0to1 (prm->convertTo0to1 ((float) i))) == i);
+    }
+    CHECK (getParam (s, "phase") == 0.0f);
+    CHECK (getParam (s, "linQuality") == 1.0f);
+    // Natural phase: 64 samples at 48 kHz, whatever the quality; linear phase Lowest: 256.
+    setParam (s, "phase", 2.0f);
+    proc.prepareToPlay (48000.0, 512);
+    CHECK (proc.getLatencySamples() == 64);
+    proc.releaseResources();
+    setParam (s, "phase", 1.0f);
+    setParam (s, "linQuality", 6.0f);
+    proc.prepareToPlay (48000.0, 512);
+    CHECK (proc.getLatencySamples() == 256);
+    proc.releaseResources();
+}

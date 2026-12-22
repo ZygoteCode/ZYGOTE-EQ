@@ -51,7 +51,19 @@ public:
     static constexpr double kFirTaper = 0.25;
 
     [[nodiscard]] static int firLength (double fs, LinearQuality q) noexcept;
-    [[nodiscard]] static int latencyFor (double fs, LinearQuality q) noexcept;
+    /** The longest FIR of any quality (buffers are sized for it). */
+    [[nodiscard]] static int maxFirLength (double fs) noexcept;
+    /** Latency of a linear-phase FIR (N/2), or of a natural-phase one (a fixed short delay). */
+    [[nodiscard]] static int latencyFor (double fs, LinearQuality q, bool natural = false) noexcept;
+    /** Natural phase (0.6.0): the analog prototype's magnitude and phase, delayed by 64 samples at 44.1-48 kHz
+        (the same time at higher rates): measured within 0.003 dB and 0.01 degree of the analog response on
+        ordinary curves (MEASUREMENTS.md). */
+    [[nodiscard]] static int naturalDelay (double fs) noexcept;
+    /** A design is a quality plus the natural flag: code = quality + kNaturalBit when natural. */
+    static constexpr int kNaturalBit = 8;
+    [[nodiscard]] static int codeOf (LinearQuality q, bool natural) noexcept { return static_cast<int> (q) + (natural ? kNaturalBit : 0); }
+    [[nodiscard]] static LinearQuality qualityOf (int code) noexcept { return static_cast<LinearQuality> (code % kNaturalBit); }
+    [[nodiscard]] static bool naturalOf (int code) noexcept { return code >= kNaturalBit; }
 
     void prepare (double sampleRate, int numChannels);
     /** Clears the signal histories (keeps the loaded responses and the slot states). */
@@ -59,7 +71,7 @@ public:
 
     // ---- audio thread -------------------------------------------------------------------------
     /** Desired state, called at every control tick. */
-    void setTarget (bool wanted, LinearQuality q) noexcept;
+    void setTarget (bool wanted, LinearQuality q, bool natural = false) noexcept;
     /** Picks up a newly loaded response and advances the slot state machine (control tick). */
     void tick() noexcept;
     /** A response that changes the latency (or the first one) is ready to take over. */
@@ -74,7 +86,8 @@ public:
     [[nodiscard]] bool playingIsMatrix() const noexcept { return playing && activeSlot >= 0 && slotMatrix[(std::size_t) activeSlot]; }
     /** Feed the two cross convolvers (left to right, right to left) while a 2 x 2 response may be needed. */
     void setCrossFeeding (bool on) noexcept;
-    [[nodiscard]] LinearQuality playingQuality() const noexcept { return activeQuality; }
+    [[nodiscard]] LinearQuality playingQuality() const noexcept { return qualityOf (activeQuality); }
+    [[nodiscard]] bool playingNatural() const noexcept { return playing && naturalOf (activeQuality); }
     /** Latency of the playing response (0 when none plays). */
     [[nodiscard]] int latencySamples() const noexcept;
 
@@ -102,13 +115,15 @@ public:
     void getRealised (Realised& out) const;
 
     /** Synchronous design into slot 0 and immediate playback (prepare time: no audio, no service). */
-    void designNow (const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept;
+    void designNow (const EqParameters& p, GraphicSolver& solver, LinearQuality q, bool natural = false) noexcept;
 
 private:
     static bool sameCurve (const EqParameters& a, const EqParameters& b) noexcept;
-    void load (int slot, const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept;
+    void load (int slot, const EqParameters& p, GraphicSolver& solver, int code) noexcept;
     void finishFade() noexcept;
-    void loadMatrix (int slot, const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept;
+    void loadMatrix (int slot, const EqParameters& p, GraphicSolver& solver, int code) noexcept;
+    void loadMatrixNatural (int slot, const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept;
+    [[nodiscard]] static int latencyOfCode (double fs, int code) noexcept;
     void offer (int slot) noexcept;
     void discardIncoming() noexcept;
 
@@ -123,8 +138,9 @@ private:
     bool crossFeeding = false;
     int crossFed = 0;
     std::vector<double> groupMagnitude, gridLL, gridLR, gridRL, gridRR; // service thread scratch
+    std::vector<std::complex<double>> groupResponse, cgridLL, cgridLR, cgridRL, cgridRR, naturalGrid; // natural phase
     float lastWorstCentreDb = 0.0f;
-    void publishRealised (int n, LinearQuality q) noexcept;
+    void publishRealised (int n, int code) noexcept;
     mutable std::mutex realisedLock;
     Realised realised;
     std::array<FirDesigner, kNumLinearQualities> designers;
@@ -137,7 +153,7 @@ private:
     // response may take over once they hold a full FIR length (fed >= N + B).
     bool playing = false, pendingSwitch = false, fading = false, feeding = false;
     int fed = 0;
-    LinearQuality activeQuality = LinearQuality::High, incomingQuality = LinearQuality::High;
+    int activeQuality = 1, incomingQuality = 1; // design codes (quality, + kNaturalBit when natural)
     int activeSlot = -1, incomingSlot = -1, offeredSlot = -1, requestedQuality = -1;
     double fade = 0.0, fadeStep = 0.0;
 

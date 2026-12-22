@@ -38,7 +38,7 @@ struct MeterState
     std::array<std::atomic<float>, dsp::kNumAdaptiveBands> adaptiveGainDb {}, adaptiveLevelDb {};
     std::atomic<float> gainCompDb { 0.0f };
     std::atomic<int> playingLatency { 0 };
-    std::atomic<bool> linearPlaying { false }, phaseSwitching { false };
+    std::atomic<bool> linearPlaying { false }, naturalPlaying { false }, phaseSwitching { false };
     std::atomic<float> sidechainPeak { 0.0f }; // raise / take
     std::atomic<bool> sidechainPresent { false };
     std::array<std::atomic<float>, dsp::kMaxBands> dynamicGainDb {}; // dynamic faders, active layout

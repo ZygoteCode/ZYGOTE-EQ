@@ -161,7 +161,7 @@ bool ZygoteEqProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
 int ZygoteEqProcessor::latencyForCurrentParameters() const noexcept
 {
     const auto p = reader.read();
-    return p.phase == dsp::PhaseMode::Linear ? dsp::LinearPhaseEngine::latencyFor (currentSampleRate.load(), p.linearQuality) : 0;
+    return dsp::isFirPhase (p.phase) ? dsp::LinearPhaseEngine::latencyFor (currentSampleRate.load(), p.linearQuality, p.phase == dsp::PhaseMode::Natural) : 0;
 }
 
 void ZygoteEqProcessor::prepareToPlay (double sampleRate, int maximumExpectedSamplesPerBlock)
@@ -457,6 +457,7 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
     meters.dynamicsActive.store (t.dynamicsActive, relaxed);
     meters.playingLatency.store (t.latencySamples, relaxed);
     meters.linearPlaying.store (t.linearPlaying, relaxed);
+    meters.naturalPlaying.store (t.naturalPlaying, relaxed);
     meters.phaseSwitching.store (t.phaseSwitching, relaxed);
     meters.sidechainPresent.store (t.sidechainPresent, relaxed);
     MeterState::raise (meters.sidechainPeak, t.sidechainPeak);
@@ -633,7 +634,7 @@ int ZygoteEqProcessor::serviceIdleMilliseconds() const noexcept
 {
     // Linear-phase designs are possible only with linear phase selected, analysis only when switched on;
     // otherwise the thread wakes 20 times a second instead of 250.
-    const bool possible = reader.read().phase == dsp::PhaseMode::Linear || resonanceOn.load() || problemsOn.load() || captureRef.load()
+    const bool possible = dsp::isFirPhase (reader.read().phase) || resonanceOn.load() || problemsOn.load() || captureRef.load()
                           || captureSrc.load();
     return possible ? 10 : 50;
 }

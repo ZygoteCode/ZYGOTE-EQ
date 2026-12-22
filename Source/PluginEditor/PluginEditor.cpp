@@ -45,17 +45,20 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
                         "31 bands, one-third of an octave apart (20 Hz - 20 kHz)." }),
       stereoBox (p.getValueTreeState(), params::id::stereo, "Stereo",
                  "Process both channels, only the mid or side signal, or only the left or right channel."),
-      phaseSelector (p.getValueTreeState(), params::id::phase, { "MIN PHASE", "LINEAR" }, "Phase mode",
+      phaseSelector (p.getValueTreeState(), params::id::phase, { "MIN PHASE", "LINEAR", "NATURAL" }, "Phase mode",
                      { "Minimum phase: IIR filters, zero latency (the analog-like phase of the curve).",
                        "Linear phase: an FIR with exactly the same magnitude and no phase shift; adds latency (shown in the status "
-                       "bar) and pre-ringing on strong low-frequency moves." }),
+                       "bar) and pre-ringing on strong low-frequency moves.",
+                       "Natural phase: an FIR with the magnitude and the phase of the analog filters, also near Nyquist where IIR "
+                       "filters bend; 64 samples of latency at 48 kHz (1.3 ms), no pre-ringing beyond it." }),
       gainCompSelector (p.getValueTreeState(), params::id::gainComp, { "OFF", "CURVE", "PROGRAM" }, "Gain compensation",
                         { "No gain compensation.",
                           "Compensate the level change the curve would cause on a reference spectrum (-4.5 dB/octave).",
                           "Compensate the level change the curve causes on the long-term spectrum of the input (measured over 5 s)." }),
       qualityBox (p.getValueTreeState(), params::id::linQuality, "Quality",
-                  "Length of the linear-phase FIR: Standard 4096, High 8192, Max 16384, Ultra 32768 taps at 48 kHz (latency: half "
-                  "the length). Longer = more accurate at low frequencies, more latency."),
+                  "Length of the FIR at 48 kHz: Lowest 512, Lower 1024, Low 2048, Standard 4096, High 8192, Max 16384, Ultra 32768 "
+                  "taps. Linear phase: latency half the length (Lowest: 256 samples, 5.3 ms). Natural phase: latency 64 samples "
+                  "whatever the length. Longer = more accurate at low frequencies.", params::qualityDisplayOrder()),
       gainCompWeightBox (p.getValueTreeState(), params::id::gainCompWeight, "Weighting",
                          "RMS: plain power. Loudness: K-weighted power (BS.1770), closer to perceived loudness."),
       bands (p.getValueTreeState()),
@@ -552,12 +555,12 @@ void ZygoteEqEditor::recomputeCurves (const dsp::EqParameters& p)
     // Linear phase: the display shows what the FIR really does (the window limits the resolution at low
     // frequencies; the design is corrected at the fader centres, the rest is shown as it is).
     linearWorstDb = 0.0f;
-    if (p.phase == dsp::PhaseMode::Linear)
+    if (dsp::isFirPhase (p.phase))
     {
         dsp::LinearPhaseEngine::Realised r;
         processor.getLinearRealised (r);
         realisedVersion = r.version;
-        if (r.valid && r.quality == static_cast<int> (p.linearQuality))
+        if (r.valid && r.quality == dsp::LinearPhaseEngine::codeOf (p.linearQuality, p.phase == dsp::PhaseMode::Natural))
         {
             const double lo = std::log ((double) r.hz.front()), span = std::log ((double) r.hz.back()) - lo;
             peakDb = -1000.0f;
@@ -904,7 +907,7 @@ void ZygoteEqEditor::refreshFromProcessor()
                          || p.hpFreq != lastParams.hpFreq || p.hpSlope != lastParams.hpSlope || p.lpOn != lastParams.lpOn
                          || p.lpFreq != lastParams.lpFreq || p.lpSlope != lastParams.lpSlope || p.routes != lastParams.routes
                          || p.stereo != lastParams.stereo;
-    if (! changed && haveParams && p.phase == dsp::PhaseMode::Linear)
+    if (! changed && haveParams && dsp::isFirPhase (p.phase))
     {
         // A new FIR arrived from the service thread: show what it does.
         dsp::LinearPhaseEngine::Realised r;
@@ -935,7 +938,7 @@ void ZygoteEqEditor::refreshFromProcessor()
     hpSlope.setEnabled (p.hpOn);
     lpFreq.setEnabled (p.lpOn);
     lpSlope.setEnabled (p.lpOn);
-    qualityBox.setEnabled (p.phase == dsp::PhaseMode::Linear);
+    qualityBox.setEnabled (dsp::isFirPhase (p.phase));
     gainCompWeightBox.setEnabled (p.gainComp != dsp::GainCompMode::Off && ! processor.isLevelMatched());
     gainCompSelector.setEnabled (! processor.isLevelMatched());
     for (int s = 0; s < 3; ++s)
@@ -996,7 +999,8 @@ void ZygoteEqEditor::paint (juce::Graphics& g)
     g.setFont (ui::font (12.0f));
     const int latency = processor.getLatencySamples();
     const double fs = processor.getCurrentSampleRate();
-    juce::String right = (m.linearPlaying.load() ? "Linear phase   " : "") + juce::String ("Latency ") + juce::String (latency) + " samples";
+    juce::String right = (m.naturalPlaying.load() ? "Natural phase   " : m.linearPlaying.load() ? "Linear phase   " : "") + juce::String ("Latency ")
+                         + juce::String (latency) + " samples";
     if (latency > 0)
         right << " (" << juce::String (1000.0 * latency / fs, 1) << " ms)";
     right << "   " << juce::String (fs / 1000.0, 1) << " kHz";

@@ -80,13 +80,13 @@ const juce::StringArray& stereoChoices()
 
 const juce::StringArray& phaseChoices()
 {
-    static const juce::StringArray c { "Minimum Phase", "Linear Phase" };
+    static const juce::StringArray c { "Minimum Phase", "Linear Phase", "Natural Phase" };
     return c;
 }
 
 const juce::StringArray& qualityChoices()
 {
-    static const juce::StringArray c { "Standard", "High", "Max", "Ultra" };
+    static const juce::StringArray c { "Standard", "High", "Max", "Ultra", "Low", "Lower", "Lowest" };
     return c;
 }
 
@@ -121,6 +121,41 @@ const juce::StringArray& slopeChoices()
         return s;
     }();
     return c;
+}
+
+StableChoiceParameter::StableChoiceParameter (const juce::ParameterID& pid, const juce::String& name, const juce::StringArray& c,
+                                              std::vector<float> pos, int def)
+    : juce::AudioParameterChoice (pid, name, c, def),
+      positions (std::move (pos)),
+      stable ([this] {
+          const float last = (float) (positions.size() - 1);
+          juce::NormalisableRange<float> r { 0.0f, last,
+                                             [this] (float, float, float v) {
+                                                 int best = 0;
+                                                 for (int i = 1; i < (int) positions.size(); ++i)
+                                                     if (std::abs (positions[(size_t) i] - v) < std::abs (positions[(size_t) best] - v))
+                                                         best = i;
+                                                 return (float) best;
+                                             },
+                                             [this] (float, float, float v) { return positionOf (juce::roundToInt (v)); },
+                                             [] (float start, float end, float v) { return (float) juce::roundToInt (juce::jlimit (start, end, v)); } };
+          r.interval = 1.0f;
+          return r;
+      }()),
+      defaultIndex (def)
+{
+    jassert ((int) positions.size() == c.size());
+}
+
+float StableChoiceParameter::positionOf (int index) const noexcept
+{
+    return positions[(size_t) std::clamp (index, 0, (int) positions.size() - 1)];
+}
+
+const std::vector<int>& qualityDisplayOrder()
+{
+    static const std::vector<int> order { 6, 5, 4, 0, 1, 2, 3 }; // Lowest, Lower, Low, Standard, High, Max, Ultra
+    return order;
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
@@ -163,8 +198,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id::bypass, 1 }, "Bypass", false));
 
     // v2 (0.2.0): phase engine, gain compensation, adaptive bands.
-    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::phase, 2 }, "Phase Mode", phaseChoices(), 0));
-    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::linQuality, 2 }, "Linear Phase Quality", qualityChoices(), 1));
+    // 0.6.0: Natural Phase and three shorter qualities appended; the older choices keep their normalised values
+    // (Minimum 0, Linear 1; Standard 0, High 1/3, Max 2/3, Ultra 1) so recorded automation keeps its meaning.
+    p.push_back (std::make_unique<StableChoiceParameter> (juce::ParameterID { id::phase, 2 }, "Phase Mode", phaseChoices(),
+                                                          std::vector<float> { 0.0f, 1.0f, 0.5f }, 0));
+    p.push_back (std::make_unique<StableChoiceParameter> (juce::ParameterID { id::linQuality, 2 }, "Linear Phase Quality", qualityChoices(),
+                                                          std::vector<float> { 0.0f, 2.0f / 6.0f, 4.0f / 6.0f, 1.0f, 1.0f / 6.0f, 3.0f / 6.0f, 5.0f / 6.0f }, 1));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::gainComp, 2 }, "Gain Compensation", gainCompChoices(), 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::gainCompWeight, 2 }, "Gain Compensation Weighting",
                                                                juce::StringArray { "RMS", "Loudness" }, 1));
@@ -324,7 +363,10 @@ dsp::EqParameters ParameterReader::read() const noexcept
     p.outputGainDb = outputGain->load (relaxed);
     p.stereo = static_cast<dsp::StereoMode> (std::clamp (juce::roundToInt (stereo->load (relaxed)), 0, dsp::kNumStereoModes - 1));
     p.bypass = bypass->load (relaxed) >= 0.5f;
-    p.phase = juce::roundToInt (phase->load (relaxed)) == 1 ? dsp::PhaseMode::Linear : dsp::PhaseMode::Minimum;
+    {
+        const int ph = juce::roundToInt (phase->load (relaxed));
+        p.phase = ph == 1 ? dsp::PhaseMode::Linear : ph == 2 ? dsp::PhaseMode::Natural : dsp::PhaseMode::Minimum;
+    }
     p.linearQuality = static_cast<dsp::LinearQuality> (std::clamp (juce::roundToInt (linQuality->load (relaxed)), 0, dsp::kNumLinearQualities - 1));
     p.gainComp = static_cast<dsp::GainCompMode> (std::clamp (juce::roundToInt (gainComp->load (relaxed)), 0, dsp::kNumGainCompModes - 1));
     p.gainCompLoudness = juce::roundToInt (gainCompWeight->load (relaxed)) == 1;

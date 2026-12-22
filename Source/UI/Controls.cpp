@@ -107,18 +107,38 @@ void SegmentedChoice::resized()
 
 //==================================================================================================
 ChoiceBox::ChoiceBox (juce::AudioProcessorValueTreeState& state, const juce::String& parameterId, const juce::String& caption,
-                      const juce::String& tooltip)
+                      const juce::String& tooltip, const std::vector<int>& order)
 {
     label.setText (caption.toUpperCase(), juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centred);
     label.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (label);
-    if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (state.getParameter (parameterId)))
-        box.addItemList (choice->choices, 1);
+    auto* parameter = state.getParameter (parameterId);
+    if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (parameter))
+    {
+        // Item id = choice index + 1, listed in the requested order.
+        if (order.empty())
+            box.addItemList (choice->choices, 1);
+        else
+            for (int index : order)
+                if (index >= 0 && index < choice->choices.size())
+                    box.addItem (choice->choices[index], index + 1);
+    }
     box.setTooltip (tooltip);
     box.setTitle (caption);
     addAndMakeVisible (box);
-    attachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (state, parameterId, box);
+    if (parameter != nullptr)
+    {
+        attachment = std::make_unique<juce::ParameterAttachment> (*parameter, [this] (float v) {
+            const juce::ScopedValueSetter<bool> guard (updating, true);
+            box.setSelectedId (juce::roundToInt (v) + 1, juce::dontSendNotification);
+        });
+        box.onChange = [this] {
+            if (! updating && box.getSelectedId() > 0)
+                attachment->setValueAsCompleteGesture ((float) (box.getSelectedId() - 1));
+        };
+        attachment->sendInitialUpdate();
+    }
 }
 
 void ChoiceBox::resized()

@@ -328,7 +328,7 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
     dynamics.prepare (fs);
     gainComp.prepare (fs);
     int size = 1;
-    while (size < LinearPhaseEngine::latencyFor (fs, static_cast<LinearQuality> (kNumLinearQualities - 1)) + kControlInterval + 1)
+    while (size < LinearPhaseEngine::maxFirLength (fs) / 2 + kControlInterval + 1)
         size <<= 1;
     for (auto& d : rawDelay)
         d.assign ((std::size_t) size, 0.0);
@@ -346,10 +346,10 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
     prepared = true;
     target = sanitised (target);
     reset();
-    if (target.phase == PhaseMode::Linear)
+    if (isFirPhase (target.phase))
     {
-        // No audio runs yet: the first response is designed here, so playback starts in linear phase.
-        linear.designNow (target, solver, target.linearQuality);
+        // No audio runs yet: the first response is designed here, so playback starts in linear (or natural) phase.
+        linear.designNow (target, solver, target.linearQuality, target.phase == PhaseMode::Natural);
         phaseLinear = true;
         routeCur = routeTgt = routingFor (linear.playingIsMatrix() ? StereoMode::Stereo : target.stereo);
     }
@@ -434,7 +434,7 @@ EqParameters EqProcessor::sanitised (const EqParameters& p) const noexcept
     q.layout = (static_cast<int> (p.layout) >= 0 && static_cast<int> (p.layout) < kNumLayouts) ? p.layout : LayoutId::Third31;
     q.mode = (static_cast<int> (p.mode) >= 0 && static_cast<int> (p.mode) < kNumBandModes) ? p.mode : BandMode::Precision;
     q.stereo = (static_cast<int> (p.stereo) >= 0 && static_cast<int> (p.stereo) < kNumStereoModes) ? p.stereo : StereoMode::Stereo;
-    q.phase = p.phase == PhaseMode::Linear ? PhaseMode::Linear : PhaseMode::Minimum; // mixed phase is not offered
+    q.phase = isFirPhase (p.phase) ? p.phase : PhaseMode::Minimum; // mixed phase is not offered
     q.linearQuality = (static_cast<int> (p.linearQuality) >= 0 && static_cast<int> (p.linearQuality) < kNumLinearQualities)
                           ? p.linearQuality
                           : LinearQuality::High;
@@ -530,7 +530,7 @@ void EqProcessor::updateListenWanted() noexcept
 
 int EqProcessor::getLatencySamples() const noexcept
 {
-    return target.phase == PhaseMode::Linear ? LinearPhaseEngine::latencyFor (fs, target.linearQuality) : 0;
+    return isFirPhase (target.phase) ? LinearPhaseEngine::latencyFor (fs, target.linearQuality, target.phase == PhaseMode::Natural) : 0;
 }
 
 int EqProcessor::getPlayingLatencySamples() const noexcept
@@ -769,8 +769,8 @@ void EqProcessor::controlTick() noexcept
     }
 
     // Phase engine: responses arrive from the service thread; latency changes switch at silence.
-    const bool wantLinear = target.phase == PhaseMode::Linear;
-    linear.setTarget (wantLinear, target.linearQuality);
+    const bool wantLinear = isFirPhase (target.phase);
+    linear.setTarget (wantLinear, target.linearQuality, target.phase == PhaseMode::Natural);
     linear.setCrossFeeding (wantLinear && target.hasRoutedFaders());
     linear.tick();
     if (phaseFade == PhaseFade::None)
@@ -1276,6 +1276,7 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
     telemetry.sidechainPresent = scChannels > 0;
     telemetry.latencySamples = getPlayingLatencySamples();
     telemetry.linearPlaying = phaseLinear;
+    telemetry.naturalPlaying = phaseLinear && linear.playingNatural();
     telemetry.phaseSwitching = phaseFade != PhaseFade::None;
 }
 

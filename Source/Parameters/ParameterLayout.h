@@ -83,6 +83,29 @@ inline constexpr std::array<double, dsp::kNumAdaptiveBands> kAdaptiveDefaultHz {
 inline constexpr std::array<int, 8> kSlopes { 6, 12, 18, 24, 30, 36, 42, 48 };
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+/** A choice parameter whose choices keep their normalised positions when choices are appended (0.6.0):
+    host automation and MIDI recorded as normalised values keep their meaning. positions[i] is the normalised
+    value of choice i; the older choices keep k / (L - 1), the appended ones take the free points of the
+    uniform grid of all the choices (hosts step discrete parameters on that grid, so every point is a choice).
+    The stored state is the choice index, as before. */
+class StableChoiceParameter final : public juce::AudioParameterChoice
+{
+public:
+    StableChoiceParameter (const juce::ParameterID& pid, const juce::String& name, const juce::StringArray& choices,
+                           std::vector<float> positions, int defaultIndex);
+    const juce::NormalisableRange<float>& getNormalisableRange() const override { return stable; }
+    [[nodiscard]] float positionOf (int index) const noexcept;
+
+private:
+    float getDefaultValue() const override { return positionOf (defaultIndex); }
+    std::vector<float> positions;
+    juce::NormalisableRange<float> stable;
+    int defaultIndex = 0;
+};
+
+/** The order the editor lists the quality choices in (shortest FIR first). */
+const std::vector<int>& qualityDisplayOrder();
 const juce::StringArray& layoutChoices();
 const juce::StringArray& modeChoices();
 const juce::StringArray& stereoChoices();

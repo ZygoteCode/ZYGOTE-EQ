@@ -172,7 +172,8 @@ std::vector<Scenario> scenarios()
         return render (p, 48000.0, 1.0, 256);
     });
     // Linear phase, every quality, and a stereo mode.
-    const char* qualityNames[] = { "standard", "high", "max", "ultra" };
+    const char* qualityNames[] = { "standard", "high", "max", "ultra", "low", "lower", "lowest" };
+    static_assert (std::size (qualityNames) == (std::size_t) kNumLinearQualities);
     for (int q = 0; q < kNumLinearQualities; ++q)
         add (std::string ("lin/31/precision/vocal/") + qualityNames[q], [q] {
             EqParameters p;
@@ -187,6 +188,37 @@ std::vector<Scenario> scenarios()
         p.phase = PhaseMode::Linear;
         p.stereo = StereoMode::Mid;
         return render (p, 48000.0, 1.0, 256);
+    });
+    // Natural phase (0.6.0): plain, mid/side and per-fader placement (2 x 2 responses).
+    add ("nat/31/precision/vocal/high", [] {
+        EqParameters p;
+        curve (p, LayoutId::Third31, 0);
+        p.phase = PhaseMode::Natural;
+        return render (p, 48000.0, 1.0, 256);
+    });
+    add ("nat/31/precision/random/standard/side", [] {
+        EqParameters p;
+        curve (p, LayoutId::Third31, 1);
+        p.phase = PhaseMode::Natural;
+        p.linearQuality = LinearQuality::Standard;
+        p.stereo = StereoMode::Side;
+        return render (p, 48000.0, 1.0, 256);
+    });
+    add ("nat/31/precision/vocal/high/placed", [] {
+        EqParameters p;
+        curve (p, LayoutId::Third31, 0);
+        p.phase = PhaseMode::Natural;
+        auto& r = p.routes[(std::size_t) static_cast<int> (LayoutId::Third31)];
+        r[10] = FaderRoute::Mid;
+        r[22] = FaderRoute::Side;
+        r[28] = FaderRoute::Left;
+        return render (p, 48000.0, 1.0, 256);
+    });
+    add ("rate/96000/nat/high/vocal", [] {
+        EqParameters p;
+        curve (p, LayoutId::Third31, 0);
+        p.phase = PhaseMode::Natural;
+        return render (p, 96000.0, 0.6, 256);
     });
     // Sample rates.
     for (double fs : { 44100.0, 96000.0, 192000.0 })

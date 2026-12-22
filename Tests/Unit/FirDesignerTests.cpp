@@ -5,6 +5,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <complex>
+#include <functional>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -166,6 +168,59 @@ TEST_CASE ("Linear-phase FIR corrected at the fader centres (measurement)", "[.r
             const double after = worstAt (rmsAfter);
             std::printf ("quality %d (%6d taps) %-12s centres: before %6.2f dB (rms %5.2f)   after %6.2f dB (rms %5.2f)   %.1f ms\n", qi, n, pat.name,
                          before, rmsBefore, after, rmsAfter, ms);
+        }
+    }
+}
+
+TEST_CASE ("Natural phase: accuracy against the analog prototype for each delay (measurement)", "[.research]")
+{
+    using namespace zygote::eq::dsp;
+    const double fs = 48000.0;
+    const int n = 16384;
+    FirDesigner designer;
+    designer.prepare (14, LinearPhaseEngine::kFirOversample);
+    const int m = designer.gridSize();
+    std::vector<std::complex<double>> grid ((size_t) (m / 2 + 1));
+    std::vector<double> ir ((size_t) n);
+    const auto layout = (size_t) static_cast<int> (LayoutId::Third31);
+    struct Curve { const char* name; std::function<void (EqParameters&)> set; };
+    const Curve curves[] = {
+        { "vocal", [layout] (EqParameters& p) { p.gains[layout][10] = -3.0; p.gains[layout][22] = 4.0; p.gains[layout][28] = 6.0; } },
+        { "HP48 40 Hz + LP12 16 kHz", [] (EqParameters& p) { p.hpOn = p.lpOn = true; p.hpFreq = 40.0; p.hpSlope = 48; p.lpFreq = 16000.0; p.lpSlope = 12; } },
+        { "alternating +-12", [layout] (EqParameters& p) { for (int b = 0; b < 31; ++b) p.gains[layout][(size_t) b] = (b % 2 == 0) ? 12.0 : -12.0; } },
+        { "air +12 at 16k and 20k", [layout] (EqParameters& p) { p.gains[layout][29] = 12.0; p.gains[layout][30] = 12.0; } },
+    };
+    for (const auto& c : curves)
+    {
+        EqParameters p;
+        c.set (p);
+        GraphicSolver solver;
+        const auto design = makeDesign (p, fs, solver);
+        for (int k = 0; k <= m / 2; ++k)
+            grid[(size_t) k] = design.analogResponse ((double) k * fs / m);
+        for (int delay : { 32, 64, 128, 192, 256, 384, 512 })
+        {
+            designer.designFromComplexGrid (grid.data(), delay, 0.25, ir.data());
+            double magErr = 0.0, phaseErr = 0.0, pre = 0.0, total = 0.0;
+            for (double f = 20.0; f < 20000.0; f *= std::exp2 (1.0 / 24.0))
+            {
+                // FIR response with the delay removed, against the analog prototype.
+                std::complex<double> acc;
+                for (int t = 0; t < n; ++t)
+                    acc += ir[(size_t) t] * std::polar (1.0, -kTwoPi * f * (t - delay) / fs);
+                const auto want = design.analogResponse (f);
+                magErr = std::max (magErr, std::abs (20.0 * std::log10 (std::abs (acc) / std::abs (want))));
+                if (std::abs (want) > 1.0e-3 && f > 100.0)
+                    phaseErr = std::max (phaseErr, std::abs (std::arg (acc / want)) * 180.0 / kPi);
+            }
+            for (int t = 0; t < n; ++t)
+            {
+                total += ir[(size_t) t] * ir[(size_t) t];
+                if (t < delay)
+                    pre += ir[(size_t) t] * ir[(size_t) t];
+            }
+            std::printf ("%-26s delay %4d (%5.2f ms): magnitude error %6.3f dB, phase error %6.2f deg (100 Hz-20 kHz), energy before the delay %6.1f dB\n",
+                         c.name, delay, 1000.0 * delay / fs, magErr, phaseErr, 10.0 * std::log10 (std::max (pre / total, 1.0e-30)));
         }
     }
 }

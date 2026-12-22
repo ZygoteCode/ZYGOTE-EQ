@@ -25,7 +25,7 @@ struct EqBlockTelemetry
     float sidechainPeak = 0.0f;
     bool sidechainPresent = false;
     int latencySamples = 0;
-    bool linearPlaying = false, phaseSwitching = false;
+    bool linearPlaying = false, naturalPlaying = false, phaseSwitching = false;
     std::array<float, kMaxBands> dynamicGainDb {}; // dynamic faders: current change of each fader of the layout
     bool dynamicsActive = false;
 };
