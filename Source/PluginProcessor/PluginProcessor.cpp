@@ -20,7 +20,8 @@ public:
         {
             const bool designed = owner.serviceDesigns();
             const bool analysed = owner.serviceAnalysis (scratch);
-            if (! designed && ! analysed)
+            const bool masked = owner.serviceMasking (scratch);
+            if (! designed && ! analysed && ! masked)
                 wait (owner.serviceIdleMilliseconds()); // patient when nothing can come: 50 ms, 10 ms while work is possible
         }
     }
@@ -102,6 +103,9 @@ ZygoteEqProcessor::ZygoteEqProcessor()
         adaptiveOnRaw[(std::size_t) b] = state.getRawParameterValue (params::adaptiveId (b, params::adaptive::on));
     eq.setParameters (reader.read());
     analyzerPre.prepare (1 << 15);
+    analyzerSc.prepare (1 << 15);
+    maskRing.prepare (1 << 16);
+    maskingId = MaskingRegistry::instance().join ({});
     analyzerPost.prepare (1 << 15);
     analysisRing.prepare (1 << 16);
     matchRefRing.prepare (1 << 17);
@@ -130,6 +134,7 @@ ZygoteEqProcessor::~ZygoteEqProcessor()
     if (matchLoader != nullptr)
         matchLoader->stopThread (-1);
     service->stopThread (-1);
+    MaskingRegistry::instance().leave (maskingId);
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
             if (! params::isGlobalParameter (r->getParameterID()))
@@ -191,6 +196,7 @@ void ZygoteEqProcessor::prepareToPlay (double sampleRate, int maximumExpectedSam
     scMono.assign ((std::size_t) juce::jmax (1, maximumExpectedSamplesPerBlock), 0.0f);
     inputCopy.setSize (2, juce::jmax (1, maximumExpectedSamplesPerBlock), false, true, false);
     monoScratch.assign ((std::size_t) juce::jmax (1, maximumExpectedSamplesPerBlock), 0.0f);
+    scSpectrumMono.assign ((std::size_t) juce::jmax (1, maximumExpectedSamplesPerBlock), 0.0f);
     setLatencySamples (eq.getLatencySamples());
 }
 
@@ -353,10 +359,15 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
     }
     loudnessIn.process (input.getArrayOfReadPointers(), numChannels, numSamples);
     loudnessOut.process (output.getArrayOfReadPointers(), numChannels, numSamples);
-    truePeakIn.process (input.getArrayOfReadPointers(), numChannels, numSamples);
-    truePeakOut.process (output.getArrayOfReadPointers(), numChannels, numSamples);
-    MeterState::raise (meters.inputTruePeak, truePeakIn.take());
-    MeterState::raise (meters.outputTruePeak, truePeakOut.take());
+    const bool display = editorOpen.load (relaxed);
+    if (display)
+    {
+        // True peaks are shown by the editor only: no cost while it is closed.
+        truePeakIn.process (input.getArrayOfReadPointers(), numChannels, numSamples);
+        truePeakOut.process (output.getArrayOfReadPointers(), numChannels, numSamples);
+        MeterState::raise (meters.inputTruePeak, truePeakIn.take());
+        MeterState::raise (meters.outputTruePeak, truePeakOut.take());
+    }
     meters.inMomentary.store ((float) loudnessIn.momentaryLufs(), relaxed);
     meters.inShortTerm.store ((float) loudnessIn.shortTermLufs(), relaxed);
     meters.inIntegrated.store ((float) loudnessIn.integratedLufs(), relaxed);
@@ -374,8 +385,14 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
             monoScratch[(std::size_t) i] = s * scale;
         }
     };
-    mono (input);
-    analyzerPre.push (monoScratch.data(), numSamples);
+    // The mono mixdowns only when something reads them (display, analysis, capture, masking).
+    const bool analysis = resonanceOn.load (relaxed) || problemsOn.load (relaxed);
+    const bool capture = captureSrc.load (relaxed) || captureRef.load (relaxed);
+    const bool masking = MaskingRegistry::instance().watched();
+    if (display || analysis || capture)
+        mono (input);
+    if (display)
+        analyzerPre.push (monoScratch.data(), numSamples);
     if (resonanceOn.load (relaxed) || problemsOn.load (relaxed))
         analysisRing.push (monoScratch.data(), numSamples);
     if (captureSrc.load (relaxed))
@@ -396,8 +413,57 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
             matchRefRing.push (scMono.data(), numSamples);
         }
     }
-    mono (output);
-    analyzerPost.push (monoScratch.data(), numSamples);
+    if (display || masking)
+        mono (output);
+    if (display)
+        analyzerPost.push (monoScratch.data(), numSamples);
+    if (masking)
+        maskRing.push (monoScratch.data(), numSamples); // what the other instances see of this one
+    if (display && sidechainSpectrum.load (relaxed) && sidechainChannels > 0 && (int) scSpectrumMono.size() >= numSamples)
+    {
+        for (int i = 0; i < numSamples; ++i)
+        {
+            float s = 0.0f;
+            for (int c = 0; c < sidechainChannels; ++c)
+                s += sidechain[c][i];
+            scSpectrumMono[(std::size_t) i] = s / (float) sidechainChannels;
+        }
+        analyzerSc.push (scSpectrumMono.data(), numSamples);
+    }
+}
+
+void ZygoteEqProcessor::updateTrackProperties (const TrackProperties& properties)
+{
+    if (properties.name.has_value() && properties.name->isNotEmpty())
+        MaskingRegistry::instance().rename (maskingId, *properties.name);
+}
+
+bool ZygoteEqProcessor::serviceMasking (std::vector<float>& scratch)
+{
+    bool worked = false;
+    const double fs = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+    std::lock_guard<std::mutex> lock (maskMutex);
+    if (std::abs (fs - maskRate) > 0.5)
+    {
+        maskAnalyzer.configure (fs, 12, 4, 1.0, 20.0);
+        maskRate = fs;
+    }
+    int got;
+    while ((got = maskRing.pop (scratch.data(), (int) scratch.size())) > 0)
+    {
+        maskAnalyzer.push (scratch.data(), got);
+        worked = true;
+    }
+    const double now = juce::Time::getMillisecondCounterHiRes() * 1.0e-3;
+    if (worked && now - lastMaskPublish >= 0.25)
+    {
+        lastMaskPublish = now;
+        std::array<float, MaskingRegistry::kBands> db {};
+        for (int k = 0; k < MaskingRegistry::kBands; ++k)
+            db[(std::size_t) k] = (float) maskAnalyzer.smoothedDb (MaskingRegistry::bandHz (k), 1.0 / 6.0, false);
+        MaskingRegistry::instance().publish (maskingId, db);
+    }
+    return false; // never keeps the thread awake by itself
 }
 
 //==================================================================================================

@@ -100,6 +100,54 @@ juce::Path ResponseDisplay::curvePath (const std::vector<float>& db) const
     return p;
 }
 
+void ResponseDisplay::setSnapshot (std::vector<float> hz, std::vector<float> db, const juce::String& label)
+{
+    snapHz = std::move (hz);
+    snapDb = std::move (db);
+    snapLabel = label;
+    repaint();
+}
+
+void ResponseDisplay::setMasking (std::vector<float> hz, std::vector<float> db, const juce::String& name)
+{
+    maskHz = std::move (hz);
+    maskDb = std::move (db);
+    maskName = name;
+    repaint();
+}
+
+std::vector<ResponseDisplay::MaskedRegion> ResponseDisplay::maskedRegions() const
+{
+    std::vector<MaskedRegion> out;
+    if (post == nullptr || post->numBins() == 0 || maskHz.empty())
+        return out;
+    MaskedRegion current;
+    bool open = false;
+    for (size_t k = 0; k < maskHz.size(); ++k)
+    {
+        const float own = (float) post->smoothedDb (maskHz[k], 1.0 / 6.0, false);
+        const bool masked = maskDb[k] > -90.0f && own > -90.0f && maskDb[k] >= own - 3.0f;
+        if (masked)
+        {
+            if (! open)
+            {
+                current = { maskHz[k], maskHz[k], maskDb[k] - own };
+                open = true;
+            }
+            current.highHz = maskHz[k];
+            current.excessDb = std::max (current.excessDb, maskDb[k] - own);
+        }
+        else if (open)
+        {
+            out.push_back (current);
+            open = false;
+        }
+    }
+    if (open)
+        out.push_back (current);
+    return out;
+}
+
 void ResponseDisplay::drawSpectrum (juce::Graphics& g, const dsp::SpectrumAnalyzer& a, bool filled, juce::Colour c) const
 {
     const auto r = plot();
@@ -196,6 +244,47 @@ void ResponseDisplay::paint (juce::Graphics& g)
         drawSpectrum (g, *pre, true, colours::spectrumPre);
     if (post != nullptr && options.showPost && post->numBins() > 0)
         drawSpectrum (g, *post, false, colours::spectrumPost);
+    if (sidechain != nullptr && sidechain->numBins() > 0)
+        drawSpectrum (g, *sidechain, false, colours::meterMid);
+    auto stored = [this] (const std::vector<float>& hz, const std::vector<float>& db) {
+        juce::Path p;
+        for (size_t i = 0; i < hz.size(); ++i)
+        {
+            const float x = xFor (hz[i]), y = ySpectrum (db[i] + options.tiltDbPerOctave * std::log2 (hz[i] / 1000.0f));
+            if (i == 0)
+                p.startNewSubPath (x, y);
+            else
+                p.lineTo (x, y);
+        }
+        return p;
+    };
+    if (! snapHz.empty())
+    {
+        juce::Path dashed;
+        const float dashes[] = { 4.0f, 3.0f };
+        juce::PathStrokeType (1.2f).createDashedStroke (dashed, stored (snapHz, snapDb), dashes, 2);
+        g.setColour (colours::metalLight.withAlpha (0.8f));
+        g.fillPath (dashed);
+        g.setFont (font (11.0f));
+        g.drawText ("SNAPSHOT " + snapLabel, plot().reduced (8.0f, 4.0f).removeFromTop (14.0f), juce::Justification::centredLeft);
+    }
+    if (! maskHz.empty())
+    {
+        const auto r = plot();
+        for (const auto& m : maskedRegions())
+        {
+            const float x0 = xFor (m.lowHz * std::exp2 (-1.0f / 12.0f)), x1 = xFor (m.highHz * std::exp2 (1.0f / 12.0f));
+            g.setColour (colours::difference.withAlpha (juce::jlimit (0.08f, 0.28f, 0.08f + 0.02f * (m.excessDb + 3.0f))));
+            g.fillRect (juce::Rectangle<float> (x0, r.getY(), x1 - x0, r.getHeight()));
+        }
+        juce::Path dotted;
+        const float dots[] = { 1.5f, 3.0f };
+        juce::PathStrokeType (1.4f).createDashedStroke (dotted, stored (maskHz, maskDb), dots, 2);
+        g.setColour (colours::difference.withAlpha (0.9f));
+        g.fillPath (dotted);
+        g.setFont (font (11.0f));
+        g.drawText ("MASKING: " + maskName, plot().reduced (8.0f, 4.0f).removeFromTop (28.0f).removeFromBottom (14.0f), juce::Justification::centredLeft);
+    }
 
     if (options.showBands)
     {
@@ -387,6 +476,12 @@ void ResponseDisplay::drawStroke (juce::Point<float> from, juce::Point<float> to
 
 void ResponseDisplay::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu() && ! drawMode && bandNear (e.position) < 0)
+    {
+        if (onSpectrumMenu)
+            onSpectrumMenu (hzFor (e.position.x));
+        return;
+    }
     if (e.mods.isAltDown() && onAudition)
     {
         auditionDrag = true;

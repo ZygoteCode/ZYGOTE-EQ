@@ -18,6 +18,7 @@ endif()
 
 target_sources(zygote_eq_plugin_shared INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/PluginProcessor/PluginProcessor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PluginProcessor/MaskingRegistry.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PluginEditor/PluginEditor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Parameters/ParameterLayout.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Presets/PresetManager.cpp"

@@ -38,6 +38,8 @@ public:
 
     void prepare (double sampleRate);
     void reset() noexcept;
+    /** Analysing the programme (Program mode): analyse() does work every sample. */
+    [[nodiscard]] bool analysing() const noexcept { return mode == Mode::Program; }
     void setMode (Mode m, bool kWeighted) noexcept;
 
     /** Recomputes |H_b|^2 for a new design (cheap: 93 magnitude evaluations of the cascade). */

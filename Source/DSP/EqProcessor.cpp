@@ -912,6 +912,51 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
         if (layersInBlock)
             runLayersBlock (len);
 
+        // Steady state (nothing fades, listens, adapts or moves): the per-sample loop below reduces to the
+        // output gain, the delay lines and the telemetry; the same operations, without the branches.
+        bool steady = ! phaseLinear && phaseFade == PhaseFade::None && phaseGain >= 1.0 && ! fading && dynamics.idle()
+                      && auditionMix <= 0.0 && listenCur.mode == ListenMode::Off && listenWanted.mode == ListenMode::Off
+                      && bypassMix == bypassTarget && bypassMix <= 0.0 && gcLin == gcTargetLin && gOut == gOutTarget
+                      && ! gainComp.analysing() && (! layersOn || layersInBlock);
+        for (int k = 0; k < kNumAdaptiveBands && steady; ++k)
+            steady = adaptive[(std::size_t) k].isIdle() && listenCur.band != k && ! adRouting[(std::size_t) k].fading;
+        if (steady)
+        {
+            for (int k = 0; k < kNumAdaptiveBands; ++k)
+            {
+                auto& rt = adRouting[(std::size_t) k];
+                adAsleep[(std::size_t) k] = true;
+                rt.route[(std::size_t) rt.active] = C > 1 ? adaptive[(std::size_t) k].getSettings().stereo : StereoMode::Stereo;
+            }
+            const double g = gcLin * gOut;
+            const auto& o = chainOut[0];
+            for (int i = 0; i < len; ++i)
+            {
+                const double u0 = uBuf[0][(std::size_t) i], u1 = uBuf[1][(std::size_t) i];
+                const double in0 = scChannels > 0 ? sanitise ((double) sidechain[0][pos + i]) : 0.0;
+                const double in1 = scChannels > 1 ? sanitise ((double) sidechain[1][pos + i]) : in0;
+                scDelay[0][(std::size_t) rawWrite] = in0;
+                scDelay[1][(std::size_t) rawWrite] = in1;
+                scPeak = std::max (scPeak, std::max (std::abs (in0), std::abs (in1)));
+                const double o0 = o[0][(std::size_t) i] * g, o1 = o[1][(std::size_t) i] * g;
+                rawDelay[0][(std::size_t) rawWrite] = u0;
+                rawDelay[1][(std::size_t) rawWrite] = u1;
+                rawWrite = (rawWrite + 1) & rawMask;
+                channels[0][pos + i] = (float) o0;
+                if (C > 1)
+                    channels[1][pos + i] = (float) o1;
+                telemetry.inputPeak[0] = std::max (telemetry.inputPeak[0], (float) std::abs (u0));
+                telemetry.outputPeak[0] = std::max (telemetry.outputPeak[0], (float) std::abs (o0));
+                if (C > 1)
+                {
+                    telemetry.inputPeak[1] = std::max (telemetry.inputPeak[1], (float) std::abs (u1));
+                    telemetry.outputPeak[1] = std::max (telemetry.outputPeak[1], (float) std::abs (o1));
+                }
+                sumIn += u0 * u0 + u1 * u1;
+                sumOut += o0 * o0 + o1 * o1;
+            }
+        }
+        else
         for (int i = 0; i < len; ++i)
         {
             const double x0 = xBuf[0][(std::size_t) i], x1 = xBuf[1][(std::size_t) i];

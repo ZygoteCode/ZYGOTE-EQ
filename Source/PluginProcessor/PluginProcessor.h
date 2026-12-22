@@ -3,12 +3,14 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "DSP/Analysis/ProblemFinder.h"
+#include "DSP/Analysis/SpectrumAnalyzer.h"
 #include "DSP/Analysis/SpectrumMatcher.h"
 #include "DSP/Analysis/ResonanceDetector.h"
 #include "DSP/EqProcessor.h"
 #include "DSP/Metering/LoudnessMeter.h"
 #include "DSP/Metering/TruePeakMeter.h"
 #include "Parameters/ParameterLayout.h"
+#include "PluginProcessor/MaskingRegistry.h"
 #include "Presets/PresetManager.h"
 #include "Utilities/SpscRing.h"
 
@@ -96,6 +98,14 @@ public:
     /** Pre- and post-EQ mono signals for the spectrum analyser (GUI thread pops). */
     SpscRing& getAnalyzerInput() noexcept { return analyzerPre; }
     SpscRing& getAnalyzerOutput() noexcept { return analyzerPost; }
+    /** Sidechain (mono) for its spectrum, fed while setSidechainSpectrum (true). */
+    SpscRing& getAnalyzerSidechain() noexcept { return analyzerSc; }
+    void setSidechainSpectrum (bool on) noexcept { sidechainSpectrum.store (on); }
+    /** The editor is open: display-only work (analyser rings, true peaks) runs only then. */
+    void setEditorOpen (bool open) noexcept { editorOpen.store (open); }
+    /** This instance in the process-wide masking registry. */
+    [[nodiscard]] std::uint64_t getMaskingId() const noexcept { return maskingId; }
+    void updateTrackProperties (const TrackProperties& properties) override;
     double getCurrentSampleRate() const noexcept { return currentSampleRate.load(); }
 
     /** Created on first use, on the message thread (reads preset files). */
@@ -218,7 +228,15 @@ private:
     params::ParameterReader reader;
     dsp::EqProcessor eq;
     MeterState meters;
-    SpscRing analyzerPre, analyzerPost, analysisRing;
+    SpscRing analyzerPre, analyzerPost, analysisRing, analyzerSc, maskRing;
+    std::atomic<bool> editorOpen { false }, sidechainSpectrum { false };
+    std::vector<float> scSpectrumMono;
+    // Masking: the output spectrum, analysed on the service thread and published about 4 times a second.
+    std::uint64_t maskingId = 0;
+    dsp::SpectrumAnalyzer maskAnalyzer;
+    double maskRate = 0.0, lastMaskPublish = 0.0;
+    std::mutex maskMutex;
+    bool serviceMasking (std::vector<float>& scratch);
     juce::AudioBuffer<float> inputCopy;
     std::vector<float> monoScratch;
     std::atomic<double> currentSampleRate { 48000.0 };

@@ -56,6 +56,9 @@ private:
     void refreshAnalysis();
     void configureAnalyzers();
     void showAnalyzerMenu();
+    void showSpectrumMenu (float frequencyHz);
+    void takeSnapshot();
+    void setMaskingTarget (std::uint64_t id);
     void showCopyMenu();
     void setBandValue (int band, float db);
     void setParameter (const juce::String& id, float value);
@@ -102,7 +105,10 @@ private:
     ui::ChoiceBox hpSlope, lpSlope;
     juce::TooltipWindow tooltips { this, 600 };
 
-    dsp::SpectrumAnalyzer analyzerPre, analyzerPost;
+    dsp::SpectrumAnalyzer analyzerPre, analyzerPost, analyzerSc;
+    bool analyzerFrozen = false, showSidechain = false;
+    std::uint64_t maskingTarget = 0; // another instance shown for masking (0: none)
+    int maskTick = 0;
     std::vector<float> fifoScratch;
     int fftOrder = 13, overlap = 4;
     double averagingSeconds = 0.25, peakFallDbPerSecond = 12.0, analyzerRate = 0.0;

@@ -27,3 +27,4 @@ Research/Compare/test_*.json
 
 # Patent notes are not published: whether to share them is the owner's decision
 Research/notes/patents_*.md
+Research/Compare/results_*/

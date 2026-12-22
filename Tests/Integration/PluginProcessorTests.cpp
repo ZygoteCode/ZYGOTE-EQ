@@ -3,6 +3,9 @@
 #include "PluginEditor/PluginEditor.h"
 #include "PluginProcessor/PluginProcessor.h"
 
+#include <algorithm>
+#include <optional>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -72,6 +75,11 @@ TEST_CASE ("Default state is a bit-exact pass-through with zero latency", "[plug
             for (int i = 0; i < 512; ++i)
                 REQUIRE (buffer.getSample (c, i) == copy.getSample (c, i));
     }
+    // Display-only work runs while an editor is open: nothing for the analysers without one.
+    CHECK (proc.getAnalyzerInput().available() == 0);
+    CHECK (proc.getAnalyzerOutput().available() == 0);
+    proc.setEditorOpen (true);
+    proc.processBlock (buffer, midi);
     CHECK (proc.getAnalyzerInput().available() > 0);
     CHECK (proc.getAnalyzerOutput().available() > 0);
 }
@@ -771,4 +779,41 @@ TEST_CASE ("Editor snapshots of every page (manual look, PNG in the build folder
         juce::PNGImageFormat png;
         CHECK (png.writeImageToStream (image, out));
     }
+}
+
+TEST_CASE ("Masking: instances publish their output spectrum while an editor watches", "[plugin][masking]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor a, b;
+    auto& registry = MaskingRegistry::instance();
+    // Each sees the other, published or not (for the menu).
+    const auto seen = registry.others (a.getMaskingId(), 0.0, false);
+    CHECK (std::any_of (seen.begin(), seen.end(), [&b] (const MaskingRegistry::Entry& e) { return e.id == b.getMaskingId(); }));
+    b.updateTrackProperties ({ juce::String ("Bass"), std::nullopt });
+    MaskingRegistry::Entry entry;
+    REQUIRE (registry.find (b.getMaskingId(), entry));
+    CHECK (entry.name == "Bass");
+    // With a viewer, b's output spectrum is analysed by its service thread and published.
+    registry.addViewer();
+    b.setPlayConfigDetails (2, 2, 48000.0, 512);
+    b.prepareToPlay (48000.0, 512);
+    juce::AudioBuffer<float> buffer (2, 512);
+    juce::MidiBuffer midi;
+    for (int blk = 0; blk < 200; ++blk)
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 512; ++i)
+                buffer.setSample (c, i, 0.3f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 250.0 * (blk * 512 + i) / 48000.0));
+        b.processBlock (buffer, midi);
+    }
+    bool published = false;
+    for (int wait = 0; wait < 100 && ! published; ++wait)
+    {
+        juce::Thread::sleep (20);
+        published = registry.find (b.getMaskingId(), entry) && entry.hasSpectrum;
+    }
+    registry.removeViewer();
+    REQUIRE (published);
+    // The 250 Hz tone dominates its band (k = 6 log2 (250 / 20) = 21.9).
+    CHECK (entry.db[22] > entry.db[40] + 20.0f);
 }

@@ -73,6 +73,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
       hpSlope (p.getValueTreeState(), params::id::hpSlope, "HP Slope", "High-pass slope, 6 to 48 dB per octave."),
       lpSlope (p.getValueTreeState(), params::id::lpSlope, "LP Slope", "Low-pass slope, 6 to 48 dB per octave.")
 {
+    processor.setEditorOpen (true);
     layoutSelector.onSelect = [this] (int previous, int next) {
         // Carry the current curve over to the new layout's own sliders (undoable).
         params::convertCurve (processor.getValueTreeState(), static_cast<dsp::LayoutId> (previous), static_cast<dsp::LayoutId> (next));
@@ -153,6 +154,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
             prm->beginChangeGesture();
     };
     display.onBandValue = [this] (int b, float v) { setBandValue (b, v); };
+    display.onSpectrumMenu = [this] (float hz) { showSpectrumMenu (hz); };
     display.onBandGestureEnd = [this] (int b) {
         if (auto* prm = processor.getValueTreeState().getParameter (params::bandId (shownLayout, b)))
             prm->endChangeGesture();
@@ -244,6 +246,10 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
 
 ZygoteEqEditor::~ZygoteEqEditor()
 {
+    processor.setEditorOpen (false);
+    processor.setSidechainSpectrum (false);
+    if (maskingTarget != 0)
+        MaskingRegistry::instance().removeViewer();
     stopTimer();
     processor.setAudition (false, 1000.0, 4.0);
     processor.setAdaptiveListen (-1, false);
@@ -277,6 +283,7 @@ void ZygoteEqEditor::configureAnalyzers()
     analyzerRate = processor.getCurrentSampleRate();
     analyzerPre.configure (analyzerRate, fftOrder, overlap, averagingSeconds, peakFallDbPerSecond);
     analyzerPost.configure (analyzerRate, fftOrder, overlap, averagingSeconds, peakFallDbPerSecond);
+    analyzerSc.configure (analyzerRate, fftOrder, overlap, averagingSeconds, peakFallDbPerSecond);
 }
 
 void ZygoteEqEditor::showAnalyzerMenu()
@@ -301,13 +308,37 @@ void ZygoteEqEditor::showAnalyzerMenu()
     m.addSubMenu ("Smoothing", smooth);
     m.addSubMenu ("Display tilt", tilt);
     m.addItem (500, "Peak hold", true, display.getOptions().peakHold);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&analyzerButton), [this, averages, smooths, tilts] (int r) {
+    m.addSeparator();
+    m.addItem (600, "Freeze the analyser", true, analyzerFrozen);
+    m.addItem (601, "Take a snapshot of the output spectrum");
+    m.addItem (602, "Clear the snapshot");
+    m.addItem (603, "Show the sidechain spectrum", true, showSidechain);
+    juce::PopupMenu masking;
+    masking.addItem (699, "None", true, maskingTarget == 0);
+    const auto others = MaskingRegistry::instance().others (processor.getMaskingId(), 0.0, false);
+    for (size_t i = 0; i < others.size() && i < 64; ++i)
+        masking.addItem (700 + (int) i, others[i].name, true, others[i].id == maskingTarget);
+    if (others.empty())
+        masking.addItem (698, "(no other ZYGOTE EQ in this host process)", false);
+    m.addSubMenu ("Masking: compare with", masking);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&analyzerButton), [this, averages, smooths, tilts, others] (int r) {
         auto o = display.getOptions();
         if (r >= 111 && r <= 115) { fftOrder = r - 100; configureAnalyzers(); }
         else if (r >= 200 && r < 206) { averagingSeconds = averages[r - 200]; configureAnalyzers(); }
         else if (r >= 300 && r < 305) { o.smoothingOctaves = smooths[r - 300]; display.setOptions (o); }
         else if (r >= 400 && r < 403) { o.tiltDbPerOctave = tilts[r - 400]; display.setOptions (o); }
         else if (r == 500) { o.peakHold = ! o.peakHold; display.setOptions (o); }
+        else if (r == 600) analyzerFrozen = ! analyzerFrozen;
+        else if (r == 601) takeSnapshot();
+        else if (r == 602) display.setSnapshot ({}, {}, {});
+        else if (r == 603)
+        {
+            showSidechain = ! showSidechain;
+            processor.setSidechainSpectrum (showSidechain);
+            display.setSidechainSpectrum (showSidechain ? &analyzerSc : nullptr);
+        }
+        else if (r == 699) setMaskingTarget (0);
+        else if (r >= 700 && r < 700 + (int) others.size()) setMaskingTarget (others[(size_t) (r - 700)].id);
     });
 }
 
@@ -772,11 +803,30 @@ void ZygoteEqEditor::refreshFromProcessor()
     if (std::abs (processor.getCurrentSampleRate() - analyzerRate) > 0.5)
         configureAnalyzers();
     for (auto [ring, analyzer] : { std::pair { &processor.getAnalyzerInput(), &analyzerPre },
-                                   std::pair { &processor.getAnalyzerOutput(), &analyzerPost } })
+                                   std::pair { &processor.getAnalyzerOutput(), &analyzerPost },
+                                   std::pair { &processor.getAnalyzerSidechain(), &analyzerSc } })
     {
         int got;
         while ((got = ring->pop (fifoScratch.data(), (int) fifoScratch.size())) > 0)
-            analyzer->push (fifoScratch.data(), got);
+            if (! analyzerFrozen)
+                analyzer->push (fifoScratch.data(), got); // frozen: the rings are drained, the picture stays
+    }
+    if (maskingTarget != 0 && ++maskTick >= 8)
+    {
+        maskTick = 0;
+        MaskingRegistry::Entry other;
+        if (! MaskingRegistry::instance().find (maskingTarget, other))
+            setMaskingTarget (0); // the other instance is gone
+        else if (other.hasSpectrum)
+        {
+            std::vector<float> hz ((size_t) MaskingRegistry::kBands), db ((size_t) MaskingRegistry::kBands);
+            for (int k = 0; k < MaskingRegistry::kBands; ++k)
+            {
+                hz[(size_t) k] = (float) MaskingRegistry::bandHz (k);
+                db[(size_t) k] = other.db[(size_t) k];
+            }
+            display.setMasking (std::move (hz), std::move (db), other.name);
+        }
     }
 
     auto& m = processor.getMeters();
@@ -1065,6 +1115,113 @@ void ZygoteEqEditor::resized()
     matchPanel.setBounds (bottom);
     r.removeFromBottom (8);
     display.setBounds (r);
+}
+
+//==================================================================================================
+void ZygoteEqEditor::takeSnapshot()
+{
+    if (analyzerPost.numBins() == 0)
+        return;
+    std::vector<float> hz (256), db (256);
+    const double top = juce::jmin (20000.0, 0.49 * (analyzerRate > 0.0 ? analyzerRate : 48000.0));
+    for (int i = 0; i < 256; ++i)
+    {
+        const double f = 20.0 * std::pow (top / 20.0, i / 255.0);
+        hz[(size_t) i] = (float) f;
+        db[(size_t) i] = (float) analyzerPost.smoothedDb (f, juce::jmax (1.0 / 24.0, (double) display.getOptions().smoothingOctaves), false);
+    }
+    display.setSnapshot (std::move (hz), std::move (db), juce::Time::getCurrentTime().toString (false, true, true, true));
+}
+
+void ZygoteEqEditor::setMaskingTarget (std::uint64_t id)
+{
+    if ((maskingTarget != 0) != (id != 0))
+    {
+        if (id != 0)
+            MaskingRegistry::instance().addViewer(); // every instance starts publishing its spectrum
+        else
+            MaskingRegistry::instance().removeViewer();
+    }
+    maskingTarget = id;
+    maskTick = 8;
+    if (id == 0)
+        display.setMasking ({}, {}, {});
+}
+
+void ZygoteEqEditor::showSpectrumMenu (float hz)
+{
+    // The spectral peak near the click (+-1/6 octave) and how far it stands above its octave.
+    const auto& a = analyzerPost.numBins() > 0 ? analyzerPost : analyzerPre;
+    if (a.numBins() == 0)
+        return;
+    double peakF = hz, peakDb = -1000.0;
+    for (int i = -8; i <= 8; ++i)
+    {
+        const double f = hz * std::exp2 (i / 48.0);
+        const double v = a.smoothedDb (f, 1.0 / 24.0, false);
+        if (v > peakDb)
+        {
+            peakDb = v;
+            peakF = f;
+        }
+    }
+    const double prominence = peakDb - a.smoothedDb (peakF, 1.0, false);
+    const auto p = params::ParameterReader (processor.getValueTreeState()).read();
+    const auto& bl = dsp::bandLayout (p.layout);
+    int band = 0;
+    for (int b = 1; b < bl.numBands; ++b)
+        if (std::abs (std::log2 (bl.centreHz[(size_t) b] / peakF)) < std::abs (std::log2 (bl.centreHz[(size_t) band] / peakF)))
+            band = b;
+    const float cut = (float) juce::jlimit (1.0, 12.0, std::round (prominence * 2.0) / 2.0);
+    int freeAdaptive = -1;
+    for (int k = 0; k < dsp::kNumAdaptiveBands && freeAdaptive < 0; ++k)
+        if (! p.adaptive[(size_t) k].enabled)
+            freeAdaptive = k;
+    auto hzText = [] (double f) { return f >= 1000.0 ? juce::String (f / 1000.0, 2) + " kHz" : juce::String (juce::roundToInt (f)) + " Hz"; };
+    const juce::String label = juce::String (bl.label[(size_t) band]);
+    juce::PopupMenu m;
+    m.addSectionHeader ("Peak at " + hzText (peakF) + " (" + juce::String (prominence, 1) + " dB above its octave)");
+    m.addItem (1, "Cut it with the " + label + " fader (-" + juce::String (cut, 1) + " dB)");
+    m.addItem (2, freeAdaptive >= 0 ? "Adaptive band at " + hzText (peakF) + ": cut it only while it stands out"
+                                    : juce::String ("Adaptive band (all four are in use)"),
+               freeAdaptive >= 0);
+    m.addItem (3, "Dynamic fader " + label + ": cut up to 6 dB while the band surges");
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, band, cut, freeAdaptive, peakF, prominence, layout = p.layout] (int r) {
+        auto& s = processor.getValueTreeState();
+        auto set = [&s] (const juce::String& id, float value) {
+            if (auto* param = s.getParameter (id))
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost (param->convertTo0to1 (value));
+                param->endChangeGesture();
+            }
+        };
+        processor.getUndoManager().beginNewTransaction();
+        if (r == 1)
+        {
+            const float now = s.getRawParameterValue (params::bandId (layout, band))->load();
+            set (params::bandId (layout, band), juce::jlimit ((float) -dsp::kMaxSliderDb, (float) dsp::kMaxSliderDb, now - cut));
+        }
+        else if (r == 2 && freeAdaptive >= 0)
+        {
+            namespace a = params::adaptive;
+            set (params::adaptiveId (freeAdaptive, a::freq), (float) peakF);
+            set (params::adaptiveId (freeAdaptive, a::q), 6.0f);
+            set (params::adaptiveId (freeAdaptive, a::detect), 0.0f); // relative
+            set (params::adaptiveId (freeAdaptive, a::focus), 1.0f);  // focused
+            set (params::adaptiveId (freeAdaptive, a::dir), 0.0f);    // cut
+            set (params::adaptiveId (freeAdaptive, a::thresh), 3.0f);
+            set (params::adaptiveId (freeAdaptive, a::range), (float) juce::jlimit (3.0, 12.0, prominence + 3.0));
+            set (params::adaptiveId (freeAdaptive, a::on), 1.0f);
+            showPage (1);
+        }
+        else if (r == 3)
+        {
+            set (params::id::dynOn, 1.0f);
+            set (params::dynamicRangeId (layout, band), -6.0f);
+            showPage (4);
+        }
+    });
 }
 
 } // namespace zygote::eq

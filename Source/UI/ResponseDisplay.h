@@ -81,6 +81,23 @@ public:
     std::function<void (int band)> onBandGestureBegin;
     std::function<void (int band, float gainDb)> onBandValue;
     std::function<void (int band)> onBandGestureEnd;
+    /** Right-click away from the band markers: the frequency under the mouse (spectrum actions). */
+    std::function<void (float frequencyHz)> onSpectrumMenu;
+
+    /** A stored analyser curve (dB at hz, as the analyser reads them), drawn dashed; empty: none. */
+    void setSnapshot (std::vector<float> hz, std::vector<float> db, const juce::String& label);
+    /** The sidechain's spectrum (null: hidden). */
+    void setSidechainSpectrum (const dsp::SpectrumAnalyzer* sc) { sidechain = sc; repaint(); }
+    /** Another instance's output spectrum (1/6-octave bands) and its name; where it reaches this
+        instance's output (within 3 dB or above), the region is shaded as masked. Empty: none. */
+    void setMasking (std::vector<float> hz, std::vector<float> db, const juce::String& name);
+    /** Masked regions found at the last paint: low and high edge (Hz) and how far the other is above. */
+    struct MaskedRegion
+    {
+        float lowHz = 0.0f, highHz = 0.0f, excessDb = 0.0f;
+    };
+    [[nodiscard]] std::vector<MaskedRegion> maskedRegions() const;
+
     /** Alt + drag: audition the input around the frequency under the mouse (on = false stops). */
     std::function<void (bool on, float frequencyHz)> onAudition;
 
@@ -109,6 +126,9 @@ private:
     std::vector<int> drawnBands;
     const dsp::SpectrumAnalyzer* pre = nullptr;
     const dsp::SpectrumAnalyzer* post = nullptr;
+    const dsp::SpectrumAnalyzer* sidechain = nullptr;
+    std::vector<float> snapHz, snapDb, maskHz, maskDb;
+    juce::String snapLabel, maskName;
     int dragBand = -1, hoverBand = -1;
     float dragStartDb = 0.0f, dragStartY = 0.0f;
     juce::Point<float> hover { -1.0f, -1.0f };
