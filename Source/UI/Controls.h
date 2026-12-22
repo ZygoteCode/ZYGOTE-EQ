@@ -8,6 +8,15 @@
 
 namespace zygote::eq::ui
 {
+/** Implemented by the editor: the menu of a parameter control (MIDI learn, reset). Controls find it among
+    their parents, so several editors in one process never mix. */
+class ParameterMenuHost
+{
+public:
+    virtual ~ParameterMenuHost() = default;
+    virtual void showParameterMenu (const juce::String& parameterId, juce::Component& target) = 0;
+};
+
 /** Rotary control bound to a parameter: name label, value read-out, tooltip, keyboard focus,
     double-click to reset to the parameter's default (same control as ZYGOTE COMP). */
 class Knob final : public juce::Component
@@ -19,6 +28,7 @@ public:
     void resized() override;
     /** Re-reads the colour role (after applyPalette). */
     void refreshColours() { slider.setColour (juce::Slider::rotarySliderFillColourId, *accentRole); repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override;
 
     juce::Slider slider;
 
@@ -26,6 +36,7 @@ private:
     juce::Label label;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     const juce::Colour* accentRole = nullptr;
+    juce::String parameterId;
 };
 
 /** Text button whose right-click runs onRightClick instead of a click (e.g. the undo history). */
@@ -56,7 +67,28 @@ public:
             const juce::String& tooltip);
     void resized() override { button.setBounds (getLocalBounds()); }
 
-    juce::ToggleButton button;
+    /** A toggle whose right-click opens the parameter menu instead of toggling. */
+    class Button final : public juce::ToggleButton
+    {
+    public:
+        std::function<void()> onRightClick;
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu())
+            {
+                if (onRightClick)
+                    onRightClick();
+                return;
+            }
+            juce::ToggleButton::mouseDown (e);
+        }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (! e.mods.isPopupMenu())
+                juce::ToggleButton::mouseUp (e);
+        }
+    };
+    Button button;
 
 private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> attachment;

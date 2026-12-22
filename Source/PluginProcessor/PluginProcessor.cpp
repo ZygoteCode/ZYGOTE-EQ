@@ -122,7 +122,7 @@ ZygoteEqProcessor::ZygoteEqProcessor()
     loudnessOut.prepare (48000.0, 2);
     service = std::make_unique<ServiceThread> (*this);
     service->startThread (juce::Thread::Priority::low);
-    startTimerHz (10);
+    startTimerHz (30); // latency reports and MIDI-learned controller moves
 }
 
 ZygoteEqProcessor::~ZygoteEqProcessor()
@@ -202,15 +202,21 @@ void ZygoteEqProcessor::prepareToPlay (double sampleRate, int maximumExpectedSam
 
 void ZygoteEqProcessor::timerCallback()
 {
+    applyMidiChanges();
     // Latency changes (phase mode, linear quality) are reported from the message thread.
     const int latency = latencyForCurrentParameters();
     if (latency != getLatencySamples())
         setLatencySamples (latency);
 }
 
-void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    if (! midi.isEmpty())
+    {
+        handleMidi (midi);
+        midi.clear(); // an effect: nothing goes out
+    }
     const int numIn = getMainBusNumInputChannels();
     const int numSamples = buffer.getNumSamples();
     for (int c = numIn; c < getMainBusNumOutputChannels(); ++c)
@@ -313,6 +319,112 @@ void ZygoteEqProcessor::collectLearning (int numSamples) noexcept
     auto& slot = learnHistogram[(std::size_t) bin];
     slot.store (slot.load (relaxed) + 1u, relaxed);
     learnCollected.store (collected + numSamples, relaxed);
+}
+
+int ZygoteEqProcessor::parameterIndex (const juce::String& parameterId) const
+{
+    const auto& ps = getParameters();
+    for (int i = 0; i < ps.size(); ++i)
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (ps[i]); r != nullptr && r->getParameterID() == parameterId)
+            return i;
+    return -1;
+}
+
+void ZygoteEqProcessor::startMidiLearn (const juce::String& parameterId)
+{
+    midiLearnParam.store (parameterIndex (parameterId));
+}
+
+juce::String ZygoteEqProcessor::midiLearnTarget() const
+{
+    const int i = midiLearnParam.load();
+    if (i < 0 || i >= getParameters().size())
+        return {};
+    auto* r = dynamic_cast<juce::RangedAudioParameter*> (getParameters()[i]);
+    return r != nullptr ? r->getParameterID() : juce::String();
+}
+
+int ZygoteEqProcessor::midiKeyFor (const juce::String& parameterId) const
+{
+    const int index = parameterIndex (parameterId);
+    if (index < 0)
+        return -1;
+    for (int k = 0; k < kMidiKeys; ++k)
+        if (midiMap[(std::size_t) k].load() == index + 1)
+            return k;
+    return -1;
+}
+
+void ZygoteEqProcessor::forgetMidi (const juce::String& parameterId)
+{
+    const int index = parameterIndex (parameterId);
+    for (auto& m : midiMap)
+        if (index >= 0 && m.load() == index + 1)
+            m.store (0);
+}
+
+void ZygoteEqProcessor::handleMidi (const juce::MidiBuffer& midi) noexcept
+{
+    constexpr auto relaxed = std::memory_order_relaxed;
+    for (const auto metadata : midi)
+    {
+        const auto msg = metadata.getMessage();
+        if (! msg.isController())
+            continue;
+        const int key = (msg.getChannel() - 1) * 128 + msg.getControllerNumber();
+        if (key < 0 || key >= kMidiKeys)
+            continue;
+        const int learning = midiLearnParam.load (relaxed);
+        if (learning >= 0)
+        {
+            // Learn: this controller now drives the parameter (and nothing else drives it).
+            for (auto& m : midiMap)
+                if (m.load (relaxed) == learning + 1)
+                    m.store (0, relaxed);
+            midiMap[(std::size_t) key].store (learning + 1, relaxed);
+            midiLearnParam.store (-1, relaxed);
+            continue;
+        }
+        const int mapped = midiMap[(std::size_t) key].load (relaxed);
+        if (mapped <= 0)
+            continue;
+        int start1, size1, start2, size2;
+        midiFifo.prepareToWrite (1, start1, size1, start2, size2);
+        if (size1 + size2 < 1)
+            continue; // full: the message thread is behind, drop the move
+        midiFifoData[(std::size_t) (size1 > 0 ? start1 : start2)] = { mapped - 1, (float) msg.getControllerValue() / 127.0f };
+        midiFifo.finishedWrite (1);
+    }
+}
+
+void ZygoteEqProcessor::applyMidiChanges()
+{
+    // Only the last value of each parameter in this batch, applied as a gesture (hosts record it).
+    std::vector<std::pair<int, float>> latest;
+    int start1, size1, start2, size2;
+    midiFifo.prepareToRead (midiFifo.getNumReady(), start1, size1, start2, size2);
+    auto take = [&] (int start, int size) {
+        for (int i = 0; i < size; ++i)
+        {
+            const auto& [index, value] = midiFifoData[(std::size_t) (start + i)];
+            auto it = std::find_if (latest.begin(), latest.end(), [index = index] (const auto& e) { return e.first == index; });
+            if (it != latest.end())
+                it->second = value;
+            else
+                latest.emplace_back (index, value);
+        }
+    };
+    take (start1, size1);
+    take (start2, size2);
+    midiFifo.finishedRead (size1 + size2);
+    for (const auto& [index, value] : latest)
+        if (index >= 0 && index < getParameters().size())
+        {
+            auto* p = getParameters()[index];
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (value);
+            p->endChangeGesture();
+        }
 }
 
 void ZygoteEqProcessor::processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&)
@@ -864,6 +976,24 @@ void ZygoteEqProcessor::getStateInformation (juce::MemoryBlock& destData)
             match.setProperty ("src", encode (m.source), nullptr);
         tree.appendChild (match, nullptr);
     }
+    {
+        // MIDI learn: controller -> parameter, by parameter ID.
+        juce::ValueTree midiTree ("MIDI");
+        for (int k = 0; k < kMidiKeys; ++k)
+        {
+            const int mapped = midiMap[(std::size_t) k].load();
+            if (mapped > 0 && mapped - 1 < getParameters().size())
+                if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (getParameters()[mapped - 1]))
+                {
+                    juce::ValueTree m ("map");
+                    m.setProperty ("id", r->getParameterID(), nullptr);
+                    m.setProperty ("channel", k / 128 + 1, nullptr);
+                    m.setProperty ("cc", k % 128, nullptr);
+                    midiTree.appendChild (m, nullptr);
+                }
+        }
+        tree.appendChild (midiTree, nullptr);
+    }
     if (auto xml = tree.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -881,6 +1011,31 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
     auto match = tree.getChildWithName ("MATCH");
     if (match.isValid())
         tree.removeChild (match, nullptr);
+    auto midiTree = tree.getChildWithName ("MIDI");
+    if (midiTree.isValid())
+        tree.removeChild (midiTree, nullptr);
+    for (auto& m : midiMap)
+        m.store (0);
+    for (const auto& m : midiTree)
+    {
+        const int index = parameterIndex (m.getProperty ("id").toString());
+        const int key = ((int) m.getProperty ("channel", 1) - 1) * 128 + (int) m.getProperty ("cc", 0);
+        if (index >= 0 && key >= 0 && key < kMidiKeys)
+            midiMap[(std::size_t) key].store (index + 1);
+    }
+    // A damaged or hostile file: a value that is not a finite number takes the parameter's default, every
+    // other value is held inside its range, before anything reads them (valid files are unchanged).
+    for (auto child : tree)
+        if (child.hasProperty ("id") && child.hasProperty ("value"))
+            if (auto* param = state.getParameter (child.getProperty ("id").toString()))
+            {
+                const auto range = param->getNormalisableRange();
+                const double value = (double) child.getProperty ("value");
+                if (! std::isfinite (value))
+                    child.setProperty ("value", (double) range.convertFrom0to1 (param->getDefaultValue()), nullptr);
+                else if (value < range.start || value > range.end)
+                    child.setProperty ("value", juce::jlimit ((double) range.start, (double) range.end, value), nullptr);
+            }
     suppressBlendTracking.store (true);
     const auto saved = tree.createCopy(); // replaceState() writes the re-normalised values back into 	ree.
     state.replaceState (tree);
@@ -889,8 +1044,17 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
     // The raw values the DSP reads are set exactly to the saved ones (before the migrations below).
     for (const auto& child : saved)
         if (child.hasProperty ("id") && child.hasProperty ("value"))
-            if (auto* raw = state.getRawParameterValue (child.getProperty ("id").toString()))
-                raw->store ((float) (double) child.getProperty ("value"));
+        {
+            const auto id = child.getProperty ("id").toString();
+            auto* raw = state.getRawParameterValue (id);
+            auto* param = state.getParameter (id);
+            const double value = (double) child.getProperty ("value");
+            if (raw != nullptr && param != nullptr && std::isfinite (value)) // a damaged file never reaches the DSP
+            {
+                const auto range = param->getNormalisableRange();
+                raw->store ((float) juce::jlimit ((double) range.start, (double) range.end, value));
+            }
+        }
 
     if (version < 2)
     {

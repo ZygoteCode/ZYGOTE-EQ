@@ -8,6 +8,7 @@
 #include "Parameters/ParameterLayout.h"
 #include "UI/AdaptivePanel.h"
 #include "UI/DynamicsPanel.h"
+#include "UI/PresetBrowser.h"
 #include "UI/AnalysisPanel.h"
 #include "UI/BandSliders.h"
 #include "UI/Controls.h"
@@ -28,7 +29,7 @@ class ZygoteEqProcessor;
     regions; a bottom area with three pages (graphic faders, adaptive bands, analysis); side panel
     (meters with BS.1770 loudness, gains, scale, width, pass filters) and a status bar with the
     stability report and the latency. Visual identity shared with ZYGOTE COMP. */
-class ZygoteEqEditor final : public juce::AudioProcessorEditor, private juce::Timer
+class ZygoteEqEditor final : public juce::AudioProcessorEditor, public ui::ParameterMenuHost, private juce::Timer
 {
 public:
     explicit ZygoteEqEditor (ZygoteEqProcessor&);
@@ -45,6 +46,8 @@ public:
     void showPage (int page);
     void showHistory (bool undo);
     void setPalette (ui::Palette palette);
+    void showParameterMenu (const juce::String& parameterId, juce::Component& target) override;
+    void openPresetBrowser();
     /** Draw mode of the response display (the DRAW switch). */
     void setDrawMode (bool on);
 
@@ -97,6 +100,7 @@ private:
     ui::BandSliders bands;
     ui::AdaptivePanel adaptivePanel;
     ui::DynamicsPanel dynamicsPanel;
+    std::unique_ptr<ui::PresetBrowser> presetBrowser;
     ui::AnalysisPanel analysisPanel;
     ui::MatchPanel matchPanel;
     std::unique_ptr<juce::FileChooser> fileChooser;

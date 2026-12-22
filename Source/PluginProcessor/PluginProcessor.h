@@ -74,7 +74,7 @@ public:
 
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return "ZYGOTE EQ"; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; } // MIDI learn
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -106,6 +106,16 @@ public:
     /** This instance in the process-wide masking registry. */
     [[nodiscard]] std::uint64_t getMaskingId() const noexcept { return maskingId; }
     void updateTrackProperties (const TrackProperties& properties) override;
+
+    // MIDI learn: a controller (CC on a channel) drives one parameter; the mappings belong to the session.
+    void startMidiLearn (const juce::String& parameterId);
+    void cancelMidiLearn() noexcept { midiLearnParam.store (-1); }
+    [[nodiscard]] juce::String midiLearnTarget() const;
+    /** Channel * 128 + CC mapped to a parameter, or -1. */
+    [[nodiscard]] int midiKeyFor (const juce::String& parameterId) const;
+    void forgetMidi (const juce::String& parameterId);
+    /** Applies the controller moves received by the audio thread (message thread; the timer calls it). */
+    void applyMidiChanges();
     double getCurrentSampleRate() const noexcept { return currentSampleRate.load(); }
 
     /** Created on first use, on the message thread (reads preset files). */
@@ -267,6 +277,13 @@ private:
     std::atomic<bool> liveIsBlend { false }, suppressBlendTracking { false };
 
     std::atomic<int> adaptiveListenBand { -1 };
+    static constexpr int kMidiKeys = 16 * 128;
+    std::array<std::atomic<int>, kMidiKeys> midiMap {}; // parameter index + 1 (0: none)
+    std::atomic<int> midiLearnParam { -1 };
+    juce::AbstractFifo midiFifo { 512 };
+    std::array<std::pair<int, float>, 512> midiFifoData {};
+    void handleMidi (const juce::MidiBuffer& midi) noexcept;
+    int parameterIndex (const juce::String& parameterId) const;
     std::array<std::atomic<std::uint32_t>, kLearnBins> learnHistogram {};
     std::atomic<int> learnBand { -1 }, learnCollected { 0 }, learnNeeded { 1 };
     std::array<std::atomic<float>*, dsp::kNumAdaptiveBands> adaptiveOnRaw {};

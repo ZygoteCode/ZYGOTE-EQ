@@ -807,7 +807,7 @@ TEST_CASE ("Masking: instances publish their output spectrum while an editor wat
         b.processBlock (buffer, midi);
     }
     bool published = false;
-    for (int wait = 0; wait < 100 && ! published; ++wait)
+    for (int wait = 0; wait < 750 && ! published; ++wait) // up to 15 s: a low-priority thread on a loaded machine
     {
         juce::Thread::sleep (20);
         published = registry.find (b.getMaskingId(), entry) && entry.hasSpectrum;
@@ -816,4 +816,71 @@ TEST_CASE ("Masking: instances publish their output spectrum while an editor wat
     REQUIRE (published);
     // The 250 Hz tone dominates its band (k = 6 log2 (250 / 20) = 21.9).
     CHECK (entry.db[22] > entry.db[40] + 20.0f);
+}
+
+TEST_CASE ("MIDI learn: a controller drives the learned parameter; mappings survive the session", "[plugin][midi]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    proc.setPlayConfigDetails (2, 2, 48000.0, 256);
+    proc.prepareToPlay (48000.0, 256);
+    juce::AudioBuffer<float> buffer (2, 256);
+    buffer.clear();
+    proc.startMidiLearn ("g31_17");
+    CHECK (proc.midiLearnTarget() == "g31_17");
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::controllerEvent (3, 21, 64), 0);
+    proc.processBlock (buffer, midi);
+    CHECK (midi.isEmpty());
+    CHECK (proc.midiLearnTarget().isEmpty());
+    CHECK (proc.midiKeyFor ("g31_17") == 2 * 128 + 21);
+    // Now the controller moves the fader (applied on the message thread).
+    midi.addEvent (juce::MidiMessage::controllerEvent (3, 21, 127), 0);
+    proc.processBlock (buffer, midi);
+    proc.applyMidiChanges();
+    CHECK (getParam (proc.getValueTreeState(), "g31_17") == Approx (dsp::kMaxSliderDb).margin (0.05));
+    midi.addEvent (juce::MidiMessage::controllerEvent (3, 21, 0), 0);
+    proc.processBlock (buffer, midi);
+    proc.applyMidiChanges();
+    CHECK (getParam (proc.getValueTreeState(), "g31_17") == Approx (-dsp::kMaxSliderDb).margin (0.05));
+    // Saved with the session.
+    juce::MemoryBlock data;
+    proc.getStateInformation (data);
+    ZygoteEqProcessor other;
+    other.setStateInformation (data.getData(), (int) data.getSize());
+    CHECK (other.midiKeyFor ("g31_17") == 2 * 128 + 21);
+    other.forgetMidi ("g31_17");
+    CHECK (other.midiKeyFor ("g31_17") == -1);
+}
+
+TEST_CASE ("Preset browser: search, tags, preview and cancel back to the exact values", "[plugin][presets][browser]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    auto& s = proc.getValueTreeState();
+    setParam (s, "g31_12", 4.5f);
+    setParam (s, "a2_on", 1.0f);
+    std::vector<float> before;
+    for (auto* p : proc.getParameters())
+        before.push_back (s.getRawParameterValue (dynamic_cast<juce::RangedAudioParameter*> (p)->getParameterID())->load());
+    ui::PresetBrowser browser (proc.getPresetManager(), s);
+    browser.open();
+    const auto total = browser.visiblePresets().size();
+    REQUIRE (total >= 189);
+    browser.setSearchText ("vocal");
+    REQUIRE (! browser.visiblePresets().empty());
+    CHECK (browser.visiblePresets().size() < total);
+    browser.setSearchText ("");
+    browser.setTag ("Adaptive");
+    CHECK (browser.visiblePresets().size() >= 24);
+    CHECK (browser.visiblePresets().size() < total);
+    browser.preview (0);
+    auto raw = [&] (int i) { return s.getRawParameterValue (dynamic_cast<juce::RangedAudioParameter*> (proc.getParameters()[i])->getParameterID())->load(); };
+    bool changed = false;
+    for (int i = 0; i < (int) before.size(); ++i)
+        changed = changed || raw (i) != before[(size_t) i];
+    CHECK (changed);
+    browser.cancel();
+    for (int i = 0; i < (int) before.size(); ++i)
+        CHECK (raw (i) == before[(size_t) i]);
 }

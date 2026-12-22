@@ -44,6 +44,7 @@ if (ZYGOTE_EQ_HAS_PLUGIN)
         Integration/PluginProcessorTests.cpp
         Integration/PresetTests.cpp
         Integration/BaselinePluginTests.cpp
+        Integration/FuzzTests.cpp
         Support/Baseline.cpp
     )
     target_compile_definitions(zygote_eq_plugin_tests PRIVATE ZYGOTE_EQ_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

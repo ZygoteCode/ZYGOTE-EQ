@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DSP/ZPBA/BandLayout.h"
+#include "UI/Controls.h"
 #include "UI/Theme.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>

@@ -16,6 +16,9 @@ public:
     void resized() override;
     void paint (juce::Graphics&) override;
 
+    /** Opens the browser (search, tags, preview): the editor shows it. */
+    std::function<void()> onBrowse;
+
     /** Called periodically by the editor: refreshes the name and the "modified" marker. */
     void update();
 

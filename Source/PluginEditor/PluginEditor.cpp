@@ -237,6 +237,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     }
     setLookAndFeel (&lookAndFeel);
     display.setTitle ("Frequency response");
+    presetBar.onBrowse = [this] { openPresetBrowser(); };
     inputMeter.setTitle ("Input level");
     outputMeter.setTitle ("Output level");
     // The status line is painted; this transparent label carries the same text for screen readers.
@@ -1001,6 +1002,9 @@ void ZygoteEqEditor::paint (juce::Graphics& g)
     right << "   " << juce::String (fs / 1000.0, 1) << " kHz";
     if (processor.isAuditioning())
         right = "LISTENING " + juce::String (processor.getAuditionFrequency(), 0) + " Hz   " + right;
+    if (const auto learn = processor.midiLearnTarget(); learn.isNotEmpty())
+        if (auto* lp = processor.getValueTreeState().getParameter (learn))
+            right = "MIDI LEARN: move a controller for " + lp->getName (40) + "   " + right;
     if (m.sidechainPresent.load())
         right = "SC   " + right;
     // Headroom: an estimate from the input peak and the curve's level change on the programme (or on
@@ -1294,6 +1298,59 @@ void ZygoteEqEditor::setPalette (ui::Palette palette)
     const auto dir = presets::PresetManager::getRootDirectory();
     dir.createDirectory();
     dir.getChildFile ("ui-settings.json").replaceWithText (juce::JSON::toString (juce::var (settings)));
+}
+
+void ZygoteEqEditor::showParameterMenu (const juce::String& parameterId, juce::Component& target)
+{
+    auto* p = processor.getValueTreeState().getParameter (parameterId);
+    if (p == nullptr)
+        return;
+    const int key = processor.midiKeyFor (parameterId);
+    const bool learning = processor.midiLearnTarget() == parameterId;
+    juce::PopupMenu m;
+    m.addSectionHeader (p->getName (64));
+    m.addItem (1, learning ? "Cancel MIDI learn" : "MIDI learn: move a controller");
+    if (key >= 0)
+        m.addItem (2, "Forget MIDI CC " + juce::String (key % 128) + " (channel " + juce::String (key / 128 + 1) + ")");
+    m.addSeparator();
+    m.addItem (3, "Reset to default (" + p->getText (p->getDefaultValue(), 32) + ")");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&target), [this, parameterId, learning] (int r) {
+        if (r == 1)
+        {
+            if (learning)
+                processor.cancelMidiLearn();
+            else
+                processor.startMidiLearn (parameterId);
+        }
+        else if (r == 2)
+            processor.forgetMidi (parameterId);
+        else if (r == 3)
+            if (auto* param = processor.getValueTreeState().getParameter (parameterId))
+            {
+                processor.getUndoManager().beginNewTransaction();
+                param->beginChangeGesture();
+                param->setValueNotifyingHost (param->getDefaultValue());
+                param->endChangeGesture();
+            }
+    });
+}
+
+void ZygoteEqEditor::openPresetBrowser()
+{
+    if (presetBrowser == nullptr)
+    {
+        presetBrowser = std::make_unique<ui::PresetBrowser> (processor.getPresetManager(), processor.getValueTreeState());
+        presetBrowser->onClose = [this] {
+            presetBrowser->setVisible (false);
+            presetBar.update();
+        };
+        addChildComponent (*presetBrowser);
+    }
+    // Over the display and the pages, under the header.
+    presetBrowser->setBounds (display.getBounds().getUnion (bands.getBounds()).getUnion (pageButtons[0].getBounds()));
+    presetBrowser->setVisible (true);
+    presetBrowser->toFront (true);
+    presetBrowser->open();
 }
 
 } // namespace zygote::eq

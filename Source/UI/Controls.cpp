@@ -4,8 +4,9 @@ namespace zygote::eq::ui
 {
 Knob::Knob (juce::AudioProcessorValueTreeState& state, const juce::String& parameterId, const juce::String& name,
             const juce::Colour& accent, const juce::String& tooltip)
-    : accentRole (&accent)
+    : accentRole (&accent), parameterId (parameterId)
 {
+    slider.addMouseListener (this, false);
     label.setText (name.toUpperCase(), juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centred);
     label.setInterceptsMouseClicks (false, false);
@@ -45,6 +46,17 @@ Toggle::Toggle (juce::AudioProcessorValueTreeState& state, const juce::String& p
     button.setDescription (tooltip);
     addAndMakeVisible (button);
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, parameterId, button);
+    button.onRightClick = [this, parameterId] {
+        if (auto* host = findParentComponentOfClass<ParameterMenuHost>())
+            host->showParameterMenu (parameterId, *this);
+    };
+}
+
+void Knob::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+        if (auto* host = findParentComponentOfClass<ParameterMenuHost>())
+            host->showParameterMenu (parameterId, *this);
 }
 
 //==================================================================================================

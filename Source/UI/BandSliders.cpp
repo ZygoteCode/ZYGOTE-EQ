@@ -239,6 +239,7 @@ void BandSliders::showMenu (int band)
     m.addItem (6, "Invert curve (selection, or all bands)");
     m.addItem (7, "Flatten selection to its average", count > 1);
     m.addItem (8, "Halve curve (selection, or all bands)");
+    m.addItem (9, "MIDI learn and other parameter actions...");
     if (! ranges)
     {
         // Stereo placement of this band (or of the selection): where its boost or cut acts.
@@ -267,6 +268,10 @@ void BandSliders::showMenu (int band)
                 break;
             }
             case 8: applyToSelection ([inScope] (int b, float v) { return inScope (b) ? std::round (v * 5.0f) / 10.0f : v; }); break;
+            case 9:
+                if (auto* host = findParentComponentOfClass<ParameterMenuHost>())
+                    host->showParameterMenu (idFor (band), *faders[band]);
+                break;
             default:
                 if (r >= 100 && r < 106)
                     for (int b = 0; b < faders.size(); ++b)

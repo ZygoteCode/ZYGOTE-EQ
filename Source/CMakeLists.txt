@@ -30,6 +30,7 @@ target_sources(zygote_eq_plugin_shared INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/BandSliders.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/AdaptivePanel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/DynamicsPanel.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/PresetBrowser.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/AnalysisPanel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/MatchPanel.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/MorphStrip.cpp"
@@ -68,7 +69,7 @@ juce_add_plugin(ZygoteEQ
     FORMATS                     VST3 Standalone
     VST3_CATEGORIES             Fx EQ
     IS_SYNTH                    FALSE
-    NEEDS_MIDI_INPUT            FALSE
+    NEEDS_MIDI_INPUT            TRUE   # MIDI learn (controllers only; the audio path ignores notes)
     NEEDS_MIDI_OUTPUT           FALSE
     IS_MIDI_EFFECT              FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE

@@ -109,6 +109,11 @@ void PresetBar::showPresetMenu()
         if (manager.isFavourite (i))
             favourites.addItem (juce::PopupMenu::Item (p.name).setID (i + 1).setTicked (i == current));
     }
+    if (onBrowse)
+    {
+        menu.addItem (-2, "Browse, search and preview...");
+        menu.addSeparator();
+    }
     if (favourites.getNumItems() > 0)
     {
         menu.addSubMenu (juce::String (juce::CharPointer_UTF8 ("\xe2\x98\x85 Favourites")), favourites);
@@ -122,6 +127,8 @@ void PresetBar::showPresetMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&nameButton), [this] (int result) {
         if (result > 0)
             loadIndex (result - 1);
+        else if (result == -2 && onBrowse)
+            onBrowse();
     });
 }
 
