@@ -1,0 +1,14 @@
+{
+ "id": "ozone12_vintage",
+ "label": "iZotope Ozone 12 Vintage EQ",
+ "path": "C:/Program Files/Common Files/VST3/iZotope/Ozone 12 Vintage EQ.vst3",
+ "type": "",
+ "family": "other",
+ "setup": {},
+ "modes": [
+  {
+   "id": "default",
+   "label": "default"
+  }
+ ]
+}

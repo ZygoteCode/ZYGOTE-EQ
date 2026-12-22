@@ -15,4 +15,12 @@ if (ZYGOTE_EQ_HAS_PLUGIN)
     add_executable(zygote_eq_ui_snapshot UISnapshot/Main.cpp)
     target_link_libraries(zygote_eq_ui_snapshot PRIVATE zygote_eq_plugin_shared)
     set_target_properties(zygote_eq_ui_snapshot PROPERTIES FOLDER "ZYGOTE EQ")
+
+    # zygote_eq_bench: comparative measurement of VST3 equalizers through one JUCE host (docs/COMPARISON.md).
+    add_executable(zygote_eq_bench CompareBench/Main.cpp CompareBench/Bench.cpp)
+    target_compile_definitions(zygote_eq_bench PRIVATE
+        JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(zygote_eq_bench PRIVATE
+        zygote_eq_dsp juce::juce_audio_processors juce::juce_audio_formats juce::juce_recommended_config_flags)
+    set_target_properties(zygote_eq_bench PROPERTIES FOLDER "ZYGOTE EQ")
 endif()

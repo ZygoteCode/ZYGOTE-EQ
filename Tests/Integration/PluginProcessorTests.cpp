@@ -6,6 +6,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <functional>
 #include <set>
 
@@ -595,4 +596,36 @@ TEST_CASE ("Editor: a drawn stroke sets the faders it crosses; the morph strip b
         CHECK (proc.isLiveBlend());
     }
     base.reset();
+}
+
+TEST_CASE ("Plug-in processBlock cost with a flat curve (measurement)", "[.perf]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    for (int variant = 0; variant < 2; ++variant)
+    {
+        ZygoteEqProcessor proc;
+        proc.setPlayConfigDetails (2, 2, 48000.0, 256);
+        proc.prepareToPlay (48000.0, 256);
+        juce::AudioBuffer<float> buffer (2, 256);
+        juce::MidiBuffer midi;
+        juce::Random rng (1);
+        double best = 1.0e9;
+        for (int run = 0; run < 3; ++run)
+        {
+            double seconds = 0.0;
+            for (int b = 0; b < 48000 * 10 / 256; ++b)
+            {
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < 256; ++i)
+                        buffer.setSample (c, i, rng.nextFloat() - 0.5f);
+                const auto t0 = std::chrono::steady_clock::now();
+                proc.processBlock (buffer, midi);
+                seconds += std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+                if (variant == 1)
+                    (void) proc.getMeters().inputRmsDb.load();
+            }
+            best = std::min (best, seconds);
+        }
+        WARN ("processBlock flat, " << (variant == 0 ? "first instance" : "second instance") << ": " << 100.0 * best / 10.0 << " % of a core");
+    }
 }

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ZYGOTE EQ - Listening test (ABX / MUSHRA)</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">ZYGOTE EQ</span>
+      <span class="subtitle">LISTENING TEST - ABX / MUSHRA</span>
+    </div>
+    <div class="topinfo" id="topinfo"></div>
+  </header>
+
+  <main id="main">
+    <noscript>
+      <div class="panel msg msg-error">This page needs JavaScript.</div>
+    </noscript>
+
+    <!-- Setup -->
+    <section id="screen-setup" class="screen" aria-labelledby="setup-title">
+      <div class="panel">
+        <h1 id="setup-title">Blind listening test</h1>
+        <p class="lead">
+          ABX discrimination and MUSHRA ratings (ITU-R BS.1534-3 style) on loudness-matched stimuli.
+          Everything runs inside this page: no file is uploaded anywhere.
+        </p>
+
+        <div class="field">
+          <label for="listener">Listener name or code</label>
+          <input id="listener" type="text" autocomplete="off" spellcheck="false" maxlength="80" placeholder="e.g. L01">
+        </div>
+
+        <div class="field">
+          <span class="label" id="set-label">Test set</span>
+          <div class="row" role="group" aria-labelledby="set-label">
+            <button type="button" id="btn-folder" class="btn btn-primary">Choose test folder...</button>
+            <button type="button" id="btn-files" class="btn">Choose files...</button>
+          </div>
+          <input type="file" id="pick-folder" webkitdirectory multiple hidden>
+          <input type="file" id="pick-files" multiple accept=".json,.wav,application/json,audio/wav,audio/x-wav" hidden>
+          <p class="hint">
+            Choose the folder that holds <span class="mono">manifest.json</span> (sub-folders are searched too; if
+            there are several tests you can pick one). If the browser cannot open folders, choose
+            <span class="mono">manifest.json</span> together with all its WAV files.
+          </p>
+        </div>
+
+        <div id="manifest-choice" hidden></div>
+        <div id="load-report" aria-live="polite"></div>
+
+        <div class="field">
+          <label class="check"><input type="checkbox" id="opt-random-order" checked> Present the trials in random order</label>
+        </div>
+
+        <div class="row row-end">
+          <span class="hint" id="start-hint" aria-live="polite"></span>
+          <button type="button" id="btn-start" class="btn btn-primary btn-big" disabled>Start session</button>
+        </div>
+      </div>
+
+      <div class="panel help">
+        <h2>How it works</h2>
+        <div class="help-grid">
+          <div>
+            <h3>ABX</h3>
+            <p>
+              Each trial compares two versions, A and B. In every round X is secretly A or B, chosen at random.
+              Listen to A, B and X as often as you like and answer <em>X is A</em> or <em>X is B</em>. The score and
+              the binomial p-value appear only when the trial is over.
+            </p>
+          </div>
+          <div>
+            <h3>MUSHRA</h3>
+            <p>
+              Each trial has an open Reference and numbered stimuli in random order: one of them is the hidden
+              reference, others may be anchors. Rate each one against the Reference from 0 to 100. Moving a slider
+              switches playback to its stimulus; every slider must be moved before the next trial.
+            </p>
+          </div>
+          <div>
+            <h3>Playback</h3>
+            <p>
+              All versions play in sync: switching keeps the position, with a 5 ms crossfade. Drag on the waveform to
+              set a loop region, click it to move the playback position, double-click it to select the whole file.
+            </p>
+          </div>
+        </div>
+        <h3>Keyboard</h3>
+        <table class="keys">
+          <tbody>
+            <tr><td><kbd>Space</kbd></td><td>play / stop</td></tr>
+            <tr><td><kbd>A</kbd> <kbd>B</kbd> <kbd>X</kbd></td><td>ABX: play A, B or X</td></tr>
+            <tr><td><kbd>1</kbd> ... <kbd>9</kbd></td><td>MUSHRA: play stimulus 1-9</td></tr>
+            <tr><td><kbd>R</kbd></td><td>MUSHRA: play the reference</td></tr>
+            <tr><td><kbd>L</kbd></td><td>loop on / off</td></tr>
+            <tr><td><kbd>Arrow keys</kbd> <kbd>Page Up/Down</kbd></td><td>MUSHRA: move the focused slider by 1 or 10</td></tr>
+          </tbody>
+        </table>
+        <p class="hint">
+          Calibrate headphones or monitors before the session and keep the volume fixed during it. The page stores
+          nothing: download the results file at the end.
+        </p>
+      </div>
+    </section>
+
+    <!-- Test (built by app.js) -->
+    <section id="screen-test" class="screen" hidden aria-label="Listening test"></section>
+
+    <!-- Results (built by app.js) -->
+    <section id="screen-results" class="screen" hidden aria-label="Results"></section>
+  </main>
+
+  <footer class="footer">
+    ZYGOTE EQ listening test <span id="app-version"></span> - runs locally, no data leaves this page
+  </footer>
+
+  <div id="busy" class="busy" hidden role="status" aria-live="assertive">
+    <div class="busy-box"><div class="spinner" aria-hidden="true"></div><span id="busy-text">Loading...</span></div>
+  </div>
+  <div id="sr-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

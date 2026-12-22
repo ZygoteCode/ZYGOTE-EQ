@@ -56,7 +56,7 @@ void LoudnessMeter::reset() noexcept
     subEnergy = 0.0;
     ring.fill (0.0);
     ringPos = ringCount = 0;
-    momentary = shortTerm = maxMomentary = maxShortTerm = -120.0;
+    momentary = shortTerm = maxMomentary = maxShortTerm = integrated = -120.0;
     std::fill (histEnergy.begin(), histEnergy.end(), 0.0);
     std::fill (histCount.begin(), histCount.end(), 0);
 }
@@ -103,6 +103,7 @@ void LoudnessMeter::endOfSubBlock() noexcept
             const auto bin = (std::size_t) std::clamp ((int) std::floor ((momentary - kHistLow) / kHistStep), 0, (int) histCount.size() - 1);
             histEnergy[bin] += blockEnergy;
             ++histCount[bin];
+            integrated = computeIntegrated(); // the only place the histogram changes
         }
     }
     if (ringCount >= 30)
@@ -112,7 +113,7 @@ void LoudnessMeter::endOfSubBlock() noexcept
     }
 }
 
-double LoudnessMeter::integratedLufs() const noexcept
+double LoudnessMeter::computeIntegrated() const noexcept
 {
     double energy = 0.0;
     long count = 0;

@@ -1,0 +1,44 @@
+{
+ "id": "proq1",
+ "label": "FabFilter Pro-Q",
+ "path": "C:/Program Files/Common Files/VST3/FabFilter/FabFilter Pro-Q.vst3",
+ "type": "",
+ "family": "parametric",
+ "setup": {
+  "Band 1 Frequency": 1000.0,
+  "Band 1 Gain": 0.0,
+  "Band 1 Q": 2.0,
+  "Band 1 Shape": "Bell",
+  "Band 1 Enabled": "Enabled",
+  "Output Gain": 0.0
+ },
+ "modes": [
+  {
+   "id": "zero",
+   "label": "Zero Latency",
+   "set": {
+    "Process Mode": "Zero Latency"
+   }
+  },
+  {
+   "id": "linear-medium",
+   "label": "Linear Phase, Medium latency",
+   "set": {
+    "Process Mode": "Linear Phase - Medium Latency"
+   },
+   "linear": true
+  },
+  {
+   "id": "linear-max",
+   "label": "Linear Phase, Maximum latency",
+   "set": {
+    "Process Mode": "Linear Phase - Maximum Latency"
+   },
+   "linear": true
+  }
+ ],
+ "bell": {
+  "freq": "Band 1 Frequency",
+  "gain": "Band 1 Gain"
+ }
+}

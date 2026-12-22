@@ -1,0 +1,14 @@
+{
+ "id": "volcano3",
+ "label": "FabFilter Volcano 3",
+ "path": "C:/Program Files/Common Files/VST3/FabFilter/FabFilter Volcano 3.vst3",
+ "type": "",
+ "family": "other",
+ "setup": {},
+ "modes": [
+  {
+   "id": "default",
+   "label": "default"
+  }
+ ]
+}

@@ -55,6 +55,29 @@ int main()
         for (auto& g : set)
             g = u (rng);
 
+    // Calibration: a fixed scalar biquad workload, so a monitor can tell a slower machine (load, clock)
+    // from slower code (scripts/perf_check.ps1 divides by the ratio to the baseline's calibration).
+    {
+        double best = 1.0e9, sink = 0.0;
+        for (int run = 0; run < 5; ++run)
+        {
+            const auto start = std::chrono::steady_clock::now();
+            double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0, acc = 0.0;
+            for (int i = 0; i < (1 << 23); ++i)
+            {
+                const double x = (double) ((i * 2654435761u) >> 16) * 1.0e-5;
+                const double y = 0.2 * x + 0.1 * x1 - 0.05 * x2 + 1.6 * y1 - 0.7 * y2;
+                x2 = x1;
+                x1 = x;
+                y2 = y1;
+                y1 = y;
+                acc += y;
+            }
+            sink += acc;
+            best = std::min (best, std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - start).count());
+        }
+        std::printf ("calibration: %.2f ms (checksum %.3g)\n", best, sink);
+    }
     std::printf ("ZYGOTE EQ CPU cost (fraction of one core), 10 s of audio per row, blocks of 256, best of 3 runs\n");
     std::printf ("%-56s %10s %10s\n", "configuration", "48 kHz", "96 kHz");
     struct Row
@@ -68,8 +91,11 @@ int main()
         LinearQuality quality = LinearQuality::High;
         int adaptiveBands = 0;
         GainCompMode gainComp = GainCompMode::Off;
+        bool flat = false;
     };
     const Row rows[] = {
+        { "31 bands flat (every slider 0 dB), stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Minimum,
+          LinearQuality::High, 0, GainCompMode::Off, true },
         { "31 bands Precision, stereo", LayoutId::Third31, BandMode::Precision, false, false },
         { "31 bands Precision + HP/LP 48 dB/oct, stereo", LayoutId::Third31, BandMode::Precision, true, false },
         { "31 bands Classic, stereo", LayoutId::Third31, BandMode::Classic, false, false },
@@ -85,8 +111,13 @@ int main()
         { "everything: linear High + 4 adaptive + programme GC", LayoutId::Third31, BandMode::Precision, true, false, PhaseMode::Linear,
           LinearQuality::High, 4, GainCompMode::Program },
     };
+    const auto curve = p.gains;
     for (const auto& r : rows)
     {
+        p.gains = curve;
+        if (r.flat)
+            for (auto& set : p.gains)
+                set.fill (0.0);
         p.layout = r.layout;
         p.mode = r.mode;
         p.hpOn = p.lpOn = r.pass;

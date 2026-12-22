@@ -1,6 +1,7 @@
 #include "DSP/EqProcessor.h"
 
 #include "DSP/Core/Denormals.h"
+#include "DSP/Core/SimdDot.h"
 #include "DSP/Filters/BiquadDesign.h"
 
 #include <algorithm>
@@ -97,6 +98,93 @@ void EqProcessor::Chain::design (double fs) noexcept
             state[(std::size_t) i] = {}; // identity sections keep zero state, so skipping them is exact
         live[(std::size_t) i] = ! identity;
         svf[(std::size_t) i] = SvfCoefficients::fromBiquad (c);
+    }
+    pack();
+}
+
+void EqProcessor::Chain::pack() noexcept
+{
+    numLive = 0;
+    for (int i = 0; i < numSections; ++i)
+        if (live[(std::size_t) i])
+            liveSlot[(std::size_t) numLive++] = i;
+    packed.fill (0.0);
+    for (int j = 0; j < numLive; ++j)
+    {
+        const auto& k = svf[(std::size_t) liveSlot[(std::size_t) j]];
+        double* g = packed.data() + (j / 4) * 24 + (j % 4);
+        g[0] = k.c1;
+        g[4] = k.c2;
+        g[8] = k.c3;
+        g[12] = k.m0;
+        g[16] = k.m1;
+        g[20] = k.m2;
+    }
+}
+
+void EqProcessor::Chain::runBlock (const double* const* in, double* const* out, int n) noexcept
+{
+    if (kernel == nullptr)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            double l = in[0][i], r = in[1][i];
+            frame (l, r);
+            out[0][i] = l;
+            out[1][i] = r;
+        }
+        return;
+    }
+    static_assert (sizeof (LaneState) == 4 * sizeof (double), "the kernel addresses the states as four doubles per section");
+    const simd::SvfCascade cascade { packed.data(), reinterpret_cast<double*> (state.data()), liveSlot.data(), numLive };
+    auto copy = [n] (const double* from, double* to) {
+        if (from != to)
+            std::copy (from, from + n, to);
+    };
+    if (numChannels < 2)
+    {
+        kernel (cascade, 1, 0, in, out, n);
+        copy (in[1], out[1]);
+        return;
+    }
+    switch (key.stereo)
+    {
+        case StereoMode::Stereo:
+            kernel (cascade, 2, 0, in, out, n);
+            break;
+        case StereoMode::Left:
+            kernel (cascade, 1, 0, in, out, n);
+            copy (in[1], out[1]);
+            break;
+        case StereoMode::Right:
+        {
+            const double* src[1] = { in[1] };
+            double* dst[1] = { out[1] };
+            kernel (cascade, 1, 1, src, dst, n);
+            copy (in[0], out[0]);
+            break;
+        }
+        case StereoMode::Mid:
+        case StereoMode::Side:
+        case StereoMode::Count:
+        {
+            std::array<double, kControlInterval> mid {}, side {};
+            for (int i = 0; i < n; ++i)
+            {
+                mid[(std::size_t) i] = 0.5 * (in[0][i] + in[1][i]);
+                side[(std::size_t) i] = 0.5 * (in[0][i] - in[1][i]);
+            }
+            double* m = key.stereo == StereoMode::Side ? side.data() : mid.data();
+            const double* src[1] = { m };
+            double* dst[1] = { m };
+            kernel (cascade, 1, 0, src, dst, n);
+            for (int i = 0; i < n; ++i)
+            {
+                out[0][i] = mid[(std::size_t) i] + side[(std::size_t) i];
+                out[1][i] = mid[(std::size_t) i] - side[(std::size_t) i];
+            }
+            break;
+        }
     }
 }
 
@@ -246,6 +334,10 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
     for (auto& d : scDelay)
         d.assign ((std::size_t) size, 0.0);
     rawMask = size - 1;
+
+    // Wavefront block kernel where AVX2 is available (identical results to the per-sample path).
+    for (auto& c : chains)
+        c.kernel = simd::hasAvx2() ? &simd::svfBlockAvx2 : nullptr;
 
     prepared = true;
     target = sanitised (target);
@@ -435,13 +527,7 @@ void EqProcessor::startCrossfade (const StructureKey& key) noexcept
     next.resetState();
 
     // Warm-up on the recent input so the new chain starts with settled filter states.
-    for (int i = 0; i < kPreRollSamples; ++i)
-    {
-        const int idx = (historyWrite + i) % kPreRollSamples;
-        double l = history[0][(std::size_t) idx];
-        double r = preparedChannels > 1 ? history[1][(std::size_t) idx] : 0.0;
-        next.frame (l, r);
-    }
+    warmUp (next);
     fading = true;
     fade = 0.0;
 }
@@ -457,12 +543,25 @@ void EqProcessor::warmUpActiveChain() noexcept
     }
     auto& chain = chains[(std::size_t) activeChain];
     chain.resetState();
-    for (int i = 0; i < kPreRollSamples; ++i)
+    warmUp (chain);
+}
+
+void EqProcessor::warmUp (Chain& chain) noexcept
+{
+    // The input history, oldest first, through the chain in blocks (chainOut is free between blocks).
+    auto& scratch = chainOut[0];
+    for (int done = 0; done < kPreRollSamples; done += kControlInterval)
     {
-        const int idx = (historyWrite + i) % kPreRollSamples;
-        double l = history[0][(std::size_t) idx];
-        double r = preparedChannels > 1 ? history[1][(std::size_t) idx] : 0.0;
-        chain.frame (l, r);
+        const int n = std::min (kControlInterval, kPreRollSamples - done);
+        for (int i = 0; i < n; ++i)
+        {
+            const int idx = (historyWrite + done + i) % kPreRollSamples;
+            scratch[0][(std::size_t) i] = history[0][(std::size_t) idx];
+            scratch[1][(std::size_t) i] = preparedChannels > 1 ? history[1][(std::size_t) idx] : 0.0;
+        }
+        const double* in[kMaxChannels] = { scratch[0].data(), scratch[1].data() };
+        double* out[kMaxChannels] = { scratch[0].data(), scratch[1].data() };
+        chain.runBlock (in, out, n);
     }
 }
 
@@ -470,7 +569,10 @@ void EqProcessor::updateAdaptive (bool snapValues) noexcept
 {
     for (int k = 0; k < kNumAdaptiveBands; ++k)
     {
-        AdaptiveSettings s = target.adaptive[(std::size_t) k];
+        const auto& want = target.adaptive[(std::size_t) k];
+        if (! snapValues && adSettled[(std::size_t) k] && want == adApplied[(std::size_t) k])
+            continue; // identical result: same settings, same coefficients
+        AdaptiveSettings s = want;
         const double lf = std::log (s.frequency), lq = std::log (s.q);
         auto& cf = adLogF[(std::size_t) k];
         auto& cq = adLogQ[(std::size_t) k];
@@ -491,6 +593,8 @@ void EqProcessor::updateAdaptive (bool snapValues) noexcept
         s.frequency = std::exp (cf);
         s.q = std::exp (cq);
         adaptive[(std::size_t) k].setSettings (s);
+        adApplied[(std::size_t) k] = want;
+        adSettled[(std::size_t) k] = cf == lf && cq == lq;
     }
 }
 
@@ -624,6 +728,56 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
         linear.process (xin, wet, dry, C, len);
         const int latencyNow = phaseLinear ? linear.latencySamples() : 0;
 
+        // Minimum-phase chains, run over the block ahead of the per-sample loop (each section sees the same
+        // samples in the same order). They run while minimumNeeded holds, which can end inside a block only
+        // when a phase fade-in completes with linear phase playing; during a cross-fade both chains run until
+        // the ramp reaches 1, then only the incoming one.
+        int nMin = len;
+        if (phaseLinear)
+        {
+            if (phaseFade == PhaseFade::None)
+                nMin = 0;
+            else if (phaseFade == PhaseFade::In)
+            {
+                double g = phaseGain;
+                for (int i = 0; i < len; ++i)
+                {
+                    g = std::min (1.0, g + phaseStep);
+                    if (g >= 1.0)
+                    {
+                        nMin = i + 1;
+                        break;
+                    }
+                }
+            }
+        }
+        const int startChain = activeChain;
+        int nStart = nMin, nOther = 0;
+        if (fading && nMin > 0)
+        {
+            nOther = nMin;
+            double f = fade;
+            for (int i = 0; i < nMin; ++i)
+            {
+                f = std::min (1.0, f + fadeStep);
+                if (f >= 1.0)
+                {
+                    nStart = i + 1;
+                    break;
+                }
+            }
+        }
+        if (nStart > 0)
+        {
+            double* out[kMaxChannels] = { chainOut[0][0].data(), chainOut[0][1].data() };
+            chains[(std::size_t) startChain].runBlock (xin, out, nStart);
+        }
+        if (nOther > 0)
+        {
+            double* out[kMaxChannels] = { chainOut[1][0].data(), chainOut[1][1].data() };
+            chains[(std::size_t) (1 - startChain)].runBlock (xin, out, nOther);
+        }
+
         for (int i = 0; i < len; ++i)
         {
             const double x0 = xBuf[0][(std::size_t) i], x1 = xBuf[1][(std::size_t) i];
@@ -633,7 +787,11 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
             double l = x0, r = x1;
             const bool minimumNeeded = ! phaseLinear || phaseFade != PhaseFade::None;
             if (minimumNeeded)
-                chains[(std::size_t) activeChain].frame (l, r);
+            {
+                const auto& o = chainOut[activeChain == startChain ? 0u : 1u];
+                l = o[0][(std::size_t) i];
+                r = o[1][(std::size_t) i];
+            }
             else if (fading)
             {
                 activeChain = 1 - activeChain; // nobody hears it: the new structure takes over at once
@@ -641,8 +799,7 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
             }
             if (minimumNeeded && fading)
             {
-                double l2 = x0, r2 = x1;
-                chains[(std::size_t) (1 - activeChain)].frame (l2, r2);
+                const double l2 = chainOut[1][0][(std::size_t) i], r2 = chainOut[1][1][(std::size_t) i];
                 fade = std::min (1.0, fade + fadeStep);
                 // Equal-gain cross-fade: both chains carry the same signal through similar filters.
                 l = l + fade * (l2 - l);

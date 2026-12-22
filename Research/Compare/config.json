@@ -1,0 +1,22 @@
+{
+ "timeoutSeconds": 900,
+ "recipes": [
+  "recipes/zygote_eq.json",
+  "recipes/proq4.json",
+  "recipes/proq3.json",
+  "recipes/proq2.json",
+  "recipes/proq1.json",
+  "recipes/ozone12_eq.json",
+  "recipes/neutron5_eq.json",
+  "recipes/nectar4_eq.json",
+  "recipes/simplon.json",
+  "recipes/volcano3.json",
+  "recipes/ozone12_match.json",
+  "recipes/ozone12_dyneq.json",
+  "recipes/ozone12_vintage.json",
+  "recipes/ozone12_stabilizer.json",
+  "recipes/neutron5_sculptor.json",
+  "recipes/neutron5_unmask.json",
+  "recipes/fxeq.json"
+ ]
+}

@@ -19,3 +19,11 @@ __pycache__/
 .vs/
 .vscode/
 *.user
+
+# Comparative bench: measurements of third-party plug-ins stay local until publication is decided
+Research/Compare/results/
+Research/Compare/inventory/
+Research/Compare/test_*.json
+
+# Patent notes are not published: whether to share them is the owner's decision
+Research/notes/patents_*.md

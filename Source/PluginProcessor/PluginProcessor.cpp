@@ -735,7 +735,15 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (match.isValid())
         tree.removeChild (match, nullptr);
     suppressBlendTracking.store (true);
+    const auto saved = tree.createCopy(); // replaceState() writes the re-normalised values back into 	ree.
     state.replaceState (tree);
+    // Exact values: restoring through the normalised value of a parameter with a skewed range (frequency,
+    // Q, times) can move it by one ulp, and a reloaded session would render differently in the last bits.
+    // The raw values the DSP reads are set exactly to the saved ones (before the migrations below).
+    for (const auto& child : saved)
+        if (child.hasProperty ("id") && child.hasProperty ("value"))
+            if (auto* raw = state.getRawParameterValue (child.getProperty ("id").toString()))
+                raw->store ((float) (double) child.getProperty ("value"));
 
     if (version < 2)
     {

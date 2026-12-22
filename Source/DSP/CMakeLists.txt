@@ -4,6 +4,10 @@
 add_library(zygote_eq_dsp STATIC
     Core/DspInfo.cpp
     Core/Fft.cpp
+    Core/SimdDot.cpp
+    Core/SimdDotAvx2.cpp
+    Core/SvfBlock.cpp
+    Core/SvfBlockAvx2.cpp
     Analysis/SpectrumAnalyzer.cpp
     Analysis/ResonanceDetector.cpp
     Analysis/ProblemFinder.cpp
@@ -26,5 +30,15 @@ add_library(zygote_eq_dsp STATIC
 target_include_directories(zygote_eq_dsp PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_features(zygote_eq_dsp PUBLIC cxx_std_20)
 zygote_apply_compiler_options(zygote_eq_dsp)
+
+# The AVX2 kernel is compiled for AVX2 and called only where the CPU and the OS support it (runtime check);
+# every other file targets the baseline instruction set.
+if (CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64|X86_64|amd64")
+    if (MSVC)
+        set_source_files_properties(Core/SimdDotAvx2.cpp Core/SvfBlockAvx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    else()
+        set_source_files_properties(Core/SimdDotAvx2.cpp Core/SvfBlockAvx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
+    endif()
+endif()
 set_target_properties(zygote_eq_dsp PROPERTIES FOLDER "ZYGOTE EQ")
 

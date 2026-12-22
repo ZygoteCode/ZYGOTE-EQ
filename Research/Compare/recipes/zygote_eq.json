@@ -1,0 +1,185 @@
+{
+ "id": "zygote_eq",
+ "label": "ZYGOTE EQ 0.4.0",
+ "path": "C:/Users/nmjuk/Desktop/Developing/ZYGOTE-EQ/build/release/Source/ZygoteEQ_artefacts/Release/VST3/ZYGOTE EQ.vst3",
+ "type": "",
+ "family": "graphic",
+ "setup": {
+  "Layout": "31 Bands",
+  "Gain Compensation": "Off",
+  "Stereo Mode": "Stereo",
+  "Output Gain": 0.0
+ },
+ "modes": [
+  {
+   "id": "classic-min",
+   "label": "Classic, minimum phase",
+   "set": {
+    "Band Mode": "Classic",
+    "Phase Mode": "Minimum Phase"
+   }
+  },
+  {
+   "id": "precision-min",
+   "label": "Precision, minimum phase",
+   "set": {
+    "Band Mode": "Precision",
+    "Phase Mode": "Minimum Phase"
+   }
+  },
+  {
+   "id": "perceptual-min",
+   "label": "Perceptual, minimum phase",
+   "set": {
+    "Band Mode": "Perceptual",
+    "Phase Mode": "Minimum Phase"
+   }
+  },
+  {
+   "id": "precision-lin-high",
+   "label": "Precision, linear phase High",
+   "set": {
+    "Band Mode": "Precision",
+    "Phase Mode": "Linear Phase",
+    "Linear Phase Quality": "High"
+   },
+   "linear": true
+  },
+  {
+   "id": "precision-lin-ultra",
+   "label": "Precision, linear phase Ultra",
+   "set": {
+    "Band Mode": "Precision",
+    "Phase Mode": "Linear Phase",
+    "Linear Phase Quality": "Ultra"
+   },
+   "linear": true
+  }
+ ],
+ "faders": [
+  {
+   "param": "31-band 20 Hz",
+   "hz": 19.952623149688797
+  },
+  {
+   "param": "31-band 25 Hz",
+   "hz": 25.118864315095795
+  },
+  {
+   "param": "31-band 31.5 Hz",
+   "hz": 31.622776601683793
+  },
+  {
+   "param": "31-band 40 Hz",
+   "hz": 39.810717055349734
+  },
+  {
+   "param": "31-band 50 Hz",
+   "hz": 50.11872336272722
+  },
+  {
+   "param": "31-band 63 Hz",
+   "hz": 63.09573444801933
+  },
+  {
+   "param": "31-band 80 Hz",
+   "hz": 79.43282347242814
+  },
+  {
+   "param": "31-band 100 Hz",
+   "hz": 100.0
+  },
+  {
+   "param": "31-band 125 Hz",
+   "hz": 125.89254117941672
+  },
+  {
+   "param": "31-band 160 Hz",
+   "hz": 158.48931924611134
+  },
+  {
+   "param": "31-band 200 Hz",
+   "hz": 199.526231496888
+  },
+  {
+   "param": "31-band 250 Hz",
+   "hz": 251.188643150958
+  },
+  {
+   "param": "31-band 315 Hz",
+   "hz": 316.22776601683796
+  },
+  {
+   "param": "31-band 400 Hz",
+   "hz": 398.1071705534972
+  },
+  {
+   "param": "31-band 500 Hz",
+   "hz": 501.18723362727224
+  },
+  {
+   "param": "31-band 630 Hz",
+   "hz": 630.9573444801932
+  },
+  {
+   "param": "31-band 800 Hz",
+   "hz": 794.3282347242815
+  },
+  {
+   "param": "31-band 1 kHz",
+   "hz": 1000.0
+  },
+  {
+   "param": "31-band 1.25 kHz",
+   "hz": 1258.9254117941673
+  },
+  {
+   "param": "31-band 1.6 kHz",
+   "hz": 1584.8931924611136
+  },
+  {
+   "param": "31-band 2 kHz",
+   "hz": 1995.2623149688795
+  },
+  {
+   "param": "31-band 2.5 kHz",
+   "hz": 2511.8864315095802
+  },
+  {
+   "param": "31-band 3.15 kHz",
+   "hz": 3162.2776601683795
+  },
+  {
+   "param": "31-band 4 kHz",
+   "hz": 3981.0717055349724
+  },
+  {
+   "param": "31-band 5 kHz",
+   "hz": 5011.872336272722
+  },
+  {
+   "param": "31-band 6.3 kHz",
+   "hz": 6309.573444801933
+  },
+  {
+   "param": "31-band 8 kHz",
+   "hz": 7943.282347242815
+  },
+  {
+   "param": "31-band 10 kHz",
+   "hz": 10000.0
+  },
+  {
+   "param": "31-band 12.5 kHz",
+   "hz": 12589.254117941675
+  },
+  {
+   "param": "31-band 16 kHz",
+   "hz": 15848.931924611134
+  },
+  {
+   "param": "31-band 20 kHz",
+   "hz": 19952.623149688796
+  }
+ ]
+}

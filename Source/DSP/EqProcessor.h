@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DSP/AdaptiveEQ/AdaptiveBand.h"
+#include "DSP/Core/SvfBlock.h"
 #include "DSP/Filters/Svf.h"
 #include "DSP/GainCompensation/GainCompensator.h"
 #include "DSP/PhaseEngine/LinearPhaseEngine.h"
@@ -149,6 +150,15 @@ private:
         double section (int lane, double x) noexcept;
         void sectionStereo (double& left, double& right) noexcept;
         void frame (double& left, double& right) noexcept;
+
+        // Block processing: the live sections packed for the wavefront kernel (rebuilt by design()).
+        // runBlock gives exactly what frame() gives sample by sample; without AVX2 it is that loop.
+        std::array<double, 24 * ((kMaxSections + 3) / 4)> packed {};
+        std::array<int, kMaxSections> liveSlot {};
+        int numLive = 0;
+        simd::SvfBlockFunction kernel = nullptr;
+        void pack() noexcept;
+        void runBlock (const double* const* in, double* const* out, int n) noexcept;
     };
 
     /** Linear-phase stereo routing: out = A wet + D dry (wet = FIR of each channel, dry = delayed input). */
@@ -168,6 +178,7 @@ private:
     void controlTick() noexcept;
     void startCrossfade (const StructureKey& key) noexcept;
     void warmUpActiveChain() noexcept;
+    void warmUp (Chain& chain) noexcept;
     void updateAdaptive (bool snapValues) noexcept;
     void updateAudition (bool snapValues) noexcept;
     void updateListenWanted() noexcept;
@@ -208,6 +219,10 @@ private:
     // Adaptive bands (control-rate smoothing of frequency and Q in the log domain).
     std::array<AdaptiveBand, kNumAdaptiveBands> adaptive;
     std::array<double, kNumAdaptiveBands> adLogF {}, adLogQ {};
+    // Settled bands (same target, smoothed frequency and Q landed) would receive exactly the settings
+    // they already have: the control tick skips them.
+    std::array<AdaptiveSettings, kNumAdaptiveBands> adApplied {};
+    std::array<bool, kNumAdaptiveBands> adSettled {};
     std::array<bool, kNumAdaptiveBands> adAsleep {};
     // Stereo route of each band: a change cross-fades from the active slot to the other (30 ms).
     struct AdaptiveRouting
@@ -247,6 +262,9 @@ private:
 
     // Sub-block scratch (one control interval).
     std::array<std::array<double, kControlInterval>, kMaxChannels> xBuf {}, uBuf {}, wetBuf {}, dryBuf {};
+    // Outputs of the minimum-phase chains for the current block: [0] the chain active at the start of the
+    // block, [1] the other one (incoming during a cross-fade).
+    std::array<std::array<std::array<double, kControlInterval>, kMaxChannels>, 2> chainOut {};
 
     EqBlockTelemetry telemetry;
 };

@@ -1,0 +1,38 @@
+{
+ "id": "neutron5_eq",
+ "label": "iZotope Neutron 5 Equalizer",
+ "path": "C:/Program Files/Common Files/VST3/iZotope/Neutron 5 Equalizer.vst3",
+ "type": "",
+ "family": "parametric",
+ "setup": {
+  "EQ Stereo/Main B1 Enable": "On",
+  "EQ Stereo/Main B1 Shape": "Bell",
+  "EQ Stereo/Main B1 is Static": "On",
+  "EQ Stereo/Main B1 Q": 2.0,
+  "EQ Stereo/Main B1 Gain": 0.0,
+  "EQ Stereo/Main B1 Frequency": 1000.0
+ },
+ "modes": [
+  {
+   "id": "default",
+   "label": "default"
+  }
+ ],
+ "bell": {
+  "freq": "EQ Stereo/Main B1 Frequency",
+  "gain": "EQ Stereo/Main B1 Gain"
+ },
+ "manyBells": {
+  "count": 12,
+  "freq": "EQ Stereo/Main B{n} Frequency",
+  "gain": "EQ Stereo/Main B{n} Gain",
+  "set": {
+   "EQ Stereo/Main B{n} Enable": "On",
+   "EQ Stereo/Main B{n} Shape": "Bell",
+   "EQ Stereo/Main B{n} Q": 2.0
+  },
+  "reset": {
+   "EQ Stereo/Main B{n} Enable": "Off"
+  }
+ }
+}

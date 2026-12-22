@@ -1,0 +1,19 @@
+metric,48k,96k
+31 bands Precision stereo,1.04,1.97
+31 bands Precision + HP/LP 48 dB/oct stereo,1.19,2.38
+31 bands Classic stereo,0.96,1.98
+10 bands Musical stereo,0.48,0.99
+31 bands Precision stereo automated,3.03,5.02
+31 bands + 4 adaptive bands stereo,2.29,4.57
+31 bands + programme gain compensation stereo,1.43,2.91
+31 bands linear phase Standard stereo,1.32,3.74
+31 bands linear phase High stereo,1.42,4.03
+31 bands linear phase Max stereo,1.83,5.52
+31 bands linear phase Ultra stereo,2.76,9.24
+everything: linear High + 4 adaptive + programme GC,2.92,7.04
+solve Precision us,75.8,
+solve Perceptual us,234.6,
+design Standard ms,2.00,
+design High ms,2.89,
+design Max ms,4.73,
+design Ultra ms,7.31,

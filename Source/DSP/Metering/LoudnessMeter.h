@@ -32,7 +32,9 @@ public:
 
     [[nodiscard]] double momentaryLufs() const noexcept { return momentary; }
     [[nodiscard]] double shortTermLufs() const noexcept { return shortTerm; }
-    [[nodiscard]] double integratedLufs() const noexcept;
+    /** Integrated loudness. The histogram changes only every 100 ms sub-block, so the gated value is
+        computed there and this call costs nothing (identical value). */
+    [[nodiscard]] double integratedLufs() const noexcept { return integrated; }
     [[nodiscard]] double maxMomentaryLufs() const noexcept { return maxMomentary; }
     [[nodiscard]] double maxShortTermLufs() const noexcept { return maxShortTerm; }
 
@@ -41,6 +43,7 @@ public:
 
 private:
     void endOfSubBlock() noexcept;
+    [[nodiscard]] double computeIntegrated() const noexcept;
     static double toLufs (double energy) noexcept;
 
     double fs = 48000.0;
@@ -50,7 +53,7 @@ private:
     double subEnergy = 0.0;
     std::array<double, 30> ring {};
     int ringPos = 0, ringCount = 0;
-    double momentary = -120.0, shortTerm = -120.0, maxMomentary = -120.0, maxShortTerm = -120.0;
+    double momentary = -120.0, shortTerm = -120.0, maxMomentary = -120.0, maxShortTerm = -120.0, integrated = -120.0;
 
     // Integrated loudness: histogram of 400 ms block energies above the absolute gate.
     static constexpr double kHistLow = -70.0, kHistHigh = 10.0, kHistStep = 0.01;

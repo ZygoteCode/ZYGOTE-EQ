@@ -1,0 +1,14 @@
+{
+ "id": "fxeq",
+ "label": "iZotope FXEQ (multi-effect)",
+ "path": "C:/Program Files/Common Files/VST3/iZotope/FXEQ.vst3",
+ "type": "",
+ "family": "other",
+ "setup": {},
+ "modes": [
+  {
+   "id": "default",
+   "label": "default"
+  }
+ ]
+}

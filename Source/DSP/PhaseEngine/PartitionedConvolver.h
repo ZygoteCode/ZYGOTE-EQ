@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DSP/Core/Fft.h"
+#include "DSP/Core/SimdDot.h"
 
 #include <array>
 #include <memory>
@@ -76,6 +77,8 @@ private:
     std::vector<double> inFifo, scratch, loaderScratch, history;                 // history: 2B, doubled
     std::array<std::vector<double>, kSlots> outFifo;
     int fifoPos = 0, historyPos = 0;
+    simd::DotFunction dot = &simd::dotSse2;
+    simd::CmacFunction cmac = &simd::cmacSse2;
 };
 
 } // namespace zygote::eq::dsp

@@ -1,0 +1,14 @@
+{
+ "id": "simplon",
+ "label": "FabFilter Simplon",
+ "path": "C:/Program Files/Common Files/VST3/FabFilter/FabFilter Simplon.vst3",
+ "type": "",
+ "family": "other",
+ "setup": {},
+ "modes": [
+  {
+   "id": "default",
+   "label": "default"
+  }
+ ]
+}

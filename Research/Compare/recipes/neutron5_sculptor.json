@@ -1,0 +1,14 @@
+{
+ "id": "neutron5_sculptor",
+ "label": "iZotope Neutron 5 Sculptor",
+ "path": "C:/Program Files/Common Files/VST3/iZotope/Neutron 5 Sculptor.vst3",
+ "type": "",
+ "family": "other",
+ "setup": {},
+ "modes": [
+  {
+   "id": "default",
+   "label": "default"
+  }
+ ]
+}

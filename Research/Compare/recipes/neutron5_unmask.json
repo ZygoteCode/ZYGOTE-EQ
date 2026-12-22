@@ -1,0 +1,14 @@
+{
+ "id": "neutron5_unmask",
+ "label": "iZotope Neutron 5 Unmask",
+ "path": "C:/Program Files/Common Files/VST3/iZotope/Neutron 5 Unmask.vst3",
+ "type": "",
+ "family": "other",
+ "setup": {},
+ "modes": [
+  {
+   "id": "default",
+   "label": "default"
+  }
+ ]
+}

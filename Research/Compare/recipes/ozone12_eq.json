@@ -1,0 +1,37 @@
+{
+ "id": "ozone12_eq",
+ "label": "iZotope Ozone 12 Equalizer",
+ "path": "C:/Program Files/Common Files/VST3/iZotope/Ozone 12 Equalizer.vst3",
+ "type": "",
+ "family": "parametric",
+ "setup": {
+  "EQ: Stereo/Main Enable 1": "On",
+  "EQ: Stereo/Main Shape 1": "Bell",
+  "EQ: Stereo/Main Q 1": 2.0,
+  "EQ: Stereo/Main Gain 1": 0.0,
+  "EQ: Stereo/Main Frequency 1": 1000.0
+ },
+ "modes": [
+  {
+   "id": "default",
+   "label": "default"
+  }
+ ],
+ "bell": {
+  "freq": "EQ: Stereo/Main Frequency 1",
+  "gain": "EQ: Stereo/Main Gain 1"
+ },
+ "manyBells": {
+  "count": 8,
+  "freq": "EQ: Stereo/Main Frequency {n}",
+  "gain": "EQ: Stereo/Main Gain {n}",
+  "set": {
+   "EQ: Stereo/Main Enable {n}": "On",
+   "EQ: Stereo/Main Shape {n}": "Bell",
+   "EQ: Stereo/Main Q {n}": 2.0
+  },
+  "reset": {
+   "EQ: Stereo/Main Enable {n}": "Off"
+  }
+ }
+}

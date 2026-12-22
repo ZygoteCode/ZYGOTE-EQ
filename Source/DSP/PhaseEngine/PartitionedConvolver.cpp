@@ -1,33 +1,11 @@
 #include "DSP/PhaseEngine/PartitionedConvolver.h"
 
+#include "DSP/Core/SimdDot.h"
+
 #include <algorithm>
-#include <emmintrin.h>
 
 namespace zygote::eq::dsp
 {
-namespace
-{
-    /** Dot product with SSE2: two lanes, four independent accumulators (the adds do not wait on each
-        other); n is a multiple of 8 here (B >= 16). */
-    double dot (const double* a, const double* x, int n) noexcept
-    {
-        __m128d s0 = _mm_setzero_pd(), s1 = _mm_setzero_pd(), s2 = _mm_setzero_pd(), s3 = _mm_setzero_pd();
-        int i = 0;
-        for (; i + 8 <= n; i += 8)
-        {
-            s0 = _mm_add_pd (s0, _mm_mul_pd (_mm_load_pd (a + i), _mm_loadu_pd (x + i)));
-            s1 = _mm_add_pd (s1, _mm_mul_pd (_mm_load_pd (a + i + 2), _mm_loadu_pd (x + i + 2)));
-            s2 = _mm_add_pd (s2, _mm_mul_pd (_mm_load_pd (a + i + 4), _mm_loadu_pd (x + i + 4)));
-            s3 = _mm_add_pd (s3, _mm_mul_pd (_mm_load_pd (a + i + 6), _mm_loadu_pd (x + i + 6)));
-        }
-        double lanes[2];
-        _mm_storeu_pd (lanes, _mm_add_pd (_mm_add_pd (s0, s1), _mm_add_pd (s2, s3)));
-        double s = lanes[0] + lanes[1];
-        for (; i < n; ++i)
-            s += a[i] * x[i];
-        return s;
-    }
-} // namespace
 
 void PartitionedConvolver::prepare (int blockSize, int maxImpulseLength, bool directHead)
 {
@@ -36,6 +14,8 @@ void PartitionedConvolver::prepare (int blockSize, int maxImpulseLength, bool di
         ++order;
     b = 1 << order;
     direct = directHead;
+    dot = simd::bestDot(); // AVX2 where available, identical bits to SSE2
+    cmac = simd::bestCmac();
     const int tailLength = direct ? std::max (0, maxImpulseLength - b) : maxImpulseLength;
     partitions = std::max (1, (tailLength + b - 1) / b);
     fft = std::make_unique<RealFft> (order + 1); // size 2B
@@ -165,8 +145,7 @@ void PartitionedConvolver::processBlock() noexcept
         {
             const auto& xs = delayLine[(std::size_t) ((delayHead + p) % partitions)];
             const auto& h = spectra[(std::size_t) p];
-            for (int k = 0; k <= b; ++k)
-                accumulator[(std::size_t) k] += xs[(std::size_t) k] * h[(std::size_t) k];
+            cmac (accumulator.data(), xs.data(), h.data(), b + 1);
         }
         fft->inverse (accumulator.data(), scratch.data());
         std::copy (scratch.begin() + b, scratch.end(), outFifo[(std::size_t) s].begin()); // keep the last B samples

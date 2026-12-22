@@ -1,0 +1,61 @@
+{
+ "id": "nectar4_eq",
+ "label": "iZotope Nectar 4 Equalizer",
+ "path": "C:/Program Files/Common Files/VST3/iZotope/Nectar 4 Equalizer.vst3",
+ "type": "",
+ "family": "parametric",
+ "setup": {
+  "EQ Component: B1 Enable": "On",
+  "EQ Component: B2 Enable": "Off",
+  "EQ Component: B3 Enable": "Off",
+  "EQ Component: B4 Enable": "Off",
+  "EQ Component: B5 Enable": "Off",
+  "EQ Component: B6 Enable": "Off",
+  "EQ Component: B7 Enable": "Off",
+  "EQ Component: B8 Enable": "Off",
+  "EQ Component: B9 Enable": "Off",
+  "EQ Component: B10 Enable": "Off",
+  "EQ Component: B11 Enable": "Off",
+  "EQ Component: B12 Enable": "Off",
+  "EQ Component: B13 Enable": "Off",
+  "EQ Component: B14 Enable": "Off",
+  "EQ Component: B15 Enable": "Off",
+  "EQ Component: B16 Enable": "Off",
+  "EQ Component: B17 Enable": "Off",
+  "EQ Component: B18 Enable": "Off",
+  "EQ Component: B19 Enable": "Off",
+  "EQ Component: B20 Enable": "Off",
+  "EQ Component: B21 Enable": "Off",
+  "EQ Component: B22 Enable": "Off",
+  "EQ Component: B23 Enable": "Off",
+  "EQ Component: B24 Enable": "Off",
+  "EQ Component: B1 Shape": "Bell",
+  "EQ Component: B1 is Static": "On",
+  "EQ Component: B1 Q": 2.0,
+  "EQ Component: B1 Gain": 0.0,
+  "EQ Component: B1 Frequency": 1000.0
+ },
+ "modes": [
+  {
+   "id": "default",
+   "label": "default"
+  }
+ ],
+ "bell": {
+  "freq": "EQ Component: B1 Frequency",
+  "gain": "EQ Component: B1 Gain"
+ },
+ "manyBells": {
+  "count": 24,
+  "freq": "EQ Component: B{n} Frequency",
+  "gain": "EQ Component: B{n} Gain",
+  "set": {
+   "EQ Component: B{n} Enable": "On",
+   "EQ Component: B{n} Shape": "Bell",
+   "EQ Component: B{n} Q": 2.0
+  },
+  "reset": {
+   "EQ Component: B{n} Enable": "Off"
+  }
+ }
+}

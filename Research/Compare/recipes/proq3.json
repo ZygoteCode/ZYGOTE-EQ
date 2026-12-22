@@ -1,0 +1,69 @@
+{
+ "id": "proq3",
+ "label": "FabFilter Pro-Q 3",
+ "path": "C:/Program Files/Common Files/VST3/FabFilter/FabFilter Pro-Q 3.vst3",
+ "type": "",
+ "family": "parametric",
+ "setup": {
+  "Band 1 Frequency": 1000.0,
+  "Band 1 Gain": 0.0,
+  "Band 1 Q": 2.0,
+  "Band 1 Shape": "Bell",
+  "Band 1 Used": "Used",
+  "Band 1 Enabled": "Enabled",
+  "Auto Gain": "Off",
+  "Output Level": 0.0
+ },
+ "modes": [
+  {
+   "id": "zero",
+   "label": "Zero Latency",
+   "set": {
+    "Processing Mode": "Zero Latency"
+   }
+  },
+  {
+   "id": "natural",
+   "label": "Natural Phase",
+   "set": {
+    "Processing Mode": "Natural Phase"
+   }
+  },
+  {
+   "id": "linear-medium",
+   "label": "Linear Phase, Medium",
+   "set": {
+    "Processing Mode": "Linear Phase",
+    "Processing Resolution": "Medium"
+   },
+   "linear": true
+  },
+  {
+   "id": "linear-max",
+   "label": "Linear Phase, Maximum",
+   "set": {
+    "Processing Mode": "Linear Phase",
+    "Processing Resolution": "Maximum"
+   },
+   "linear": true
+  }
+ ],
+ "bell": {
+  "freq": "Band 1 Frequency",
+  "gain": "Band 1 Gain"
+ },
+ "manyBells": {
+  "count": 24,
+  "freq": "Band {n} Frequency",
+  "gain": "Band {n} Gain",
+  "set": {
+   "Band {n} Used": "Used",
+   "Band {n} Enabled": "Enabled",
+   "Band {n} Shape": "Bell",
+   "Band {n} Q": 2.0
+  },
+  "reset": {
+   "Band {n} Used": "Unused"
+  }
+ }
+}

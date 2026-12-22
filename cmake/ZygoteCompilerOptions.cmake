@@ -12,6 +12,7 @@ function(zygote_apply_compiler_options target)
             /bigobj)
         target_compile_definitions(${target} PRIVATE _USE_MATH_DEFINES NOMINMAX)
     else()
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
+        # -ffp-contract=off: no fused multiply-add contractions, so results do not depend on the compiler's choice.
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -ffp-contract=off)
     endif()
 endfunction()
