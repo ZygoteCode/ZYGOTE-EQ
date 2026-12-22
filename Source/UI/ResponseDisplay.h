@@ -27,6 +27,8 @@ public:
         std::vector<float> centres, sliderDb;
         std::vector<bool> selected;
         bool passFilters = false;
+        // 0.6.0: phase (the latency removed) and group delay (the latency included) of what plays.
+        std::vector<float> phaseDeg, groupDelayMs;
     };
 
     /** Live layers: adaptive bands (their current curves, from the measured gains), resonance
@@ -56,6 +58,7 @@ public:
     struct Options
     {
         bool showPre = true, showPost = true, showBands = true, showDifference = false, peakHold = false;
+        bool showPhase = false, showGroupDelay = false; // 0.6.0
         float rangeDb = 12.0f;
         float tiltDbPerOctave = 4.5f;
         float smoothingOctaves = 1.0f / 6.0f;

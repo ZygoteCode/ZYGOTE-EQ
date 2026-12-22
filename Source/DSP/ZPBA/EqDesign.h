@@ -40,6 +40,8 @@ struct EqDesign
         as analog Butterworth filters of the same order and cutoff (s = j 2 pi f). Magnitude and phase, with no
         cramping near Nyquist: the response the digital sections approximate. */
     [[nodiscard]] std::complex<double> analogResponse (double f) const noexcept;
+    /** The digital (minimum-phase) cascade at f: magnitude and phase of what the IIR path plays. */
+    [[nodiscard]] std::complex<double> digitalResponse (double f, double fs) const noexcept;
     /** The analog high- and low-pass filters alone (1 when off). */
     [[nodiscard]] std::complex<double> analogPassResponse (double f) const noexcept;
     /** The magnitude natural phase aims for: the graphic bands as designed (the slider curve at the centres)

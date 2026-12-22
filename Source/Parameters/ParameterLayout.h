@@ -38,6 +38,9 @@ namespace id
     inline constexpr const char* dynRelease = "dynRelease";
     inline constexpr const char* dynSens    = "dynSens";
     inline constexpr const char* dynSource  = "dynSource";
+    // v5 (0.6.0): character (analog-style saturation after the curve)
+    inline constexpr const char* character  = "character";
+    inline constexpr const char* drive      = "drive";
 } // namespace id
 
 /** Adaptive band parameters: "a1_on", "a1_freq", ... "a4_sens". */
@@ -75,10 +78,11 @@ juce::String dynamicRangeId (dsp::LayoutId layout, int band);
 /** Stereo placement of one fader (0.5.0): "r10_01" .. "r31_31", Global / Stereo / Mid / Side / Left / Right. */
 juce::String routeId (dsp::LayoutId layout, int band);
 const juce::StringArray& routeChoices();
+const juce::StringArray& characterChoices();
 /** The ids of every dynamic-fader parameter (settings and ranges). */
 bool isDynamicParameter (const juce::String& parameterId);
 
-inline constexpr int kStateVersion = 4;
+inline constexpr int kStateVersion = 5;
 inline constexpr std::array<double, dsp::kNumAdaptiveBands> kAdaptiveDefaultHz { 200.0, 800.0, 3000.0, 7000.0 };
 inline constexpr std::array<int, 8> kSlopes { 6, 12, 18, 24, 30, 36, 42, 48 };
 
@@ -168,6 +172,8 @@ private:
     std::atomic<float>* dynRelease = nullptr;
     std::atomic<float>* dynSens = nullptr;
     std::atomic<float>* dynSource = nullptr;
+    std::atomic<float>* character = nullptr;
+    std::atomic<float>* drive = nullptr;
     std::array<std::array<std::atomic<float>*, dsp::kMaxBands>, dsp::kNumLayouts> dynRanges {};
     std::array<std::array<std::atomic<float>*, dsp::kMaxBands>, dsp::kNumLayouts> routes {};
 };

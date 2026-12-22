@@ -1215,6 +1215,13 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
                     r->setValueNotifyingHost (r->getDefaultValue());
             }
     }
+    if (version < 5)
+    {
+        // No character before 0.6.0: Clean, 0 dB of drive.
+        for (const char* pid : { params::id::character, params::id::drive })
+            if (auto* r = state.getParameter (pid))
+                r->setValueNotifyingHost (r->getDefaultValue());
+    }
     suppressBlendTracking.store (false);
 
     for (auto& s : slots)

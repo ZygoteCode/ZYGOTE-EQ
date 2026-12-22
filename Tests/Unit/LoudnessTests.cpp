@@ -174,3 +174,33 @@ TEST_CASE ("True-peak meter: inter-sample peaks within BS.1770 accuracy", "[loud
     CHECK (tp20k > -0.8);
     CHECK (tp20k < 0.3);
 }
+
+TEST_CASE ("Loudness: the SSE2 stereo path reads exactly what the scalar path reads", "[loudness]")
+{
+    // A third, silent channel sends the meter through the scalar loop with the same sums.
+    zygote::eq::dsp::LoudnessMeter stereo, scalar;
+    stereo.prepare (48000.0, 2);
+    scalar.prepare (48000.0, 3);
+    std::vector<float> l (480), r (480), z (480, 0.0f);
+    unsigned seed = 7;
+    auto noise = [&seed] {
+        seed = seed * 1664525u + 1013904223u;
+        return (float) ((double) (seed >> 8) / 16777216.0 - 0.5);
+    };
+    for (int block = 0; block < 400; ++block)
+    {
+        for (int i = 0; i < 480; ++i)
+        {
+            l[(size_t) i] = 0.3f * noise();
+            r[(size_t) i] = 0.2f * noise();
+        }
+        const float* two[2] = { l.data(), r.data() };
+        const float* three[3] = { l.data(), r.data(), z.data() };
+        stereo.process (two, 2, 480);
+        scalar.process (three, 3, 480);
+        REQUIRE (stereo.momentaryLufs() == scalar.momentaryLufs());
+    }
+    CHECK (stereo.shortTermLufs() == scalar.shortTermLufs());
+    CHECK (stereo.integratedLufs() == scalar.integratedLufs());
+    CHECK (stereo.integratedLufs() > -40.0);
+}

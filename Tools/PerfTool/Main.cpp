@@ -93,6 +93,7 @@ int main()
         GainCompMode gainComp = GainCompMode::Off;
         bool flat = false;
         bool dynamics = false;
+        CharacterMode character = CharacterMode::Clean;
     };
     const Row rows[] = {
         { "31 bands flat (every slider 0 dB), stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Minimum,
@@ -112,6 +113,10 @@ int main()
         { "31 bands linear phase Lowest (512 taps), stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Linear, LinearQuality::Lowest },
         { "31 bands natural phase Standard, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Natural, LinearQuality::Standard },
         { "31 bands natural phase High, stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Natural, LinearQuality::High },
+        { "31 bands + character Subtle (8x oversampled), stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Minimum,
+          LinearQuality::High, 0, GainCompMode::Off, false, false, CharacterMode::Subtle },
+        { "31 bands + character Tape (8x oversampled), stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Minimum,
+          LinearQuality::High, 0, GainCompMode::Off, false, false, CharacterMode::Tape },
         { "31 bands + dynamic faders on all 31 (temporal), stereo", LayoutId::Third31, BandMode::Precision, false, false, PhaseMode::Minimum,
           LinearQuality::High, 0, GainCompMode::Off, false, true },
         { "everything: linear High + 4 adaptive + programme GC", LayoutId::Third31, BandMode::Precision, true, false, PhaseMode::Linear,
@@ -126,6 +131,8 @@ int main()
                 set.fill (0.0);
         p.layout = r.layout;
         p.dynamics.enabled = r.dynamics;
+        p.character = r.character;
+        p.driveDb = r.character != CharacterMode::Clean ? 6.0 : 0.0;
         for (auto& v : p.dynamicRange[(std::size_t) static_cast<int> (LayoutId::Third31)])
             v = r.dynamics ? -6.0 : 0.0;
         p.dynamics.thresholdDb = -3.0; // temporal: the bands move most of the time

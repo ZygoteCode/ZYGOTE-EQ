@@ -327,6 +327,7 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
         a.prepare (fs);
     dynamics.prepare (fs);
     gainComp.prepare (fs);
+    character.prepare (fs);
     int size = 1;
     while (size < LinearPhaseEngine::maxFirLength (fs) / 2 + kControlInterval + 1)
         size <<= 1;
@@ -358,6 +359,8 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
 void EqProcessor::reset() noexcept
 {
     sampleCounter = 0;
+    character.set (target.character, target.driveDb);
+    character.reset();
     lastSolveSample = 0;
     historyWrite = 0;
     for (auto& h : history)
@@ -447,6 +450,8 @@ EqParameters EqProcessor::sanitised (const EqParameters& p) const noexcept
     q.lpSlope = std::clamp (p.lpSlope, 6, 48);
     q.inputGainDb = std::clamp (sanitise (p.inputGainDb), -36.0, 36.0);
     q.outputGainDb = std::clamp (sanitise (p.outputGainDb), -36.0, 36.0);
+    q.character = (static_cast<int> (p.character) >= 0 && static_cast<int> (p.character) < kNumCharacterModes) ? p.character : CharacterMode::Clean;
+    q.driveDb = std::clamp (sanitise (p.driveDb), 0.0, 24.0);
     for (auto& set : q.gains)
         for (auto& g : set)
             g = std::clamp (sanitise (g), -kMaxSliderDb, kMaxSliderDb);
@@ -803,6 +808,7 @@ void EqProcessor::controlTick() noexcept
     updateAudition (false);
     dynamics.configure (target.layout, target.dynamics, target.dynamicRange[(std::size_t) static_cast<int> (target.layout)]);
     dynamics.tick();
+    character.set (target.character, target.driveDb);
 
     gainComp.setMode (static_cast<GainCompensator::Mode> (static_cast<int> (target.gainComp)), target.gainCompLoudness);
     if (gcDirty && sampleCounter - lastGcUpdate >= gcInterval)
@@ -918,6 +924,7 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
         // Per-fader placement layers (minimum phase): on the block when one chain plays it whole, otherwise
         // sample by sample after the cross-fade (same arithmetic either way).
         const bool layersOn = ! phaseLinear && anyLayerUsed();
+        const bool characterOn = character.active();
         const bool layersInBlock = layersOn && ! fading && nStart == len;
         if (layersInBlock)
             runLayersBlock (len);
@@ -927,7 +934,7 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
         bool steady = ! phaseLinear && phaseFade == PhaseFade::None && phaseGain >= 1.0 && ! fading && dynamics.idle()
                       && auditionMix <= 0.0 && listenCur.mode == ListenMode::Off && listenWanted.mode == ListenMode::Off
                       && bypassMix == bypassTarget && bypassMix <= 0.0 && gcLin == gcTargetLin && gOut == gOutTarget
-                      && ! gainComp.analysing() && (! layersOn || layersInBlock);
+                      && ! gainComp.analysing() && (! layersOn || layersInBlock) && ! characterOn;
         for (int k = 0; k < kNumAdaptiveBands && steady; ++k)
             steady = adaptive[(std::size_t) k].isIdle() && listenCur.band != k && ! adRouting[(std::size_t) k].fading;
         if (steady)
@@ -1185,6 +1192,8 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
             gOut = gOutTarget + aGain * (gOut - gOutTarget);
             const double g = gcLin * gOut;
             double o0 = l * g, o1 = r * g;
+            if (characterOn)
+                character.process (o0, o1, C); // Character (0.6.0): saturation after the curve and the gains
 
             // Bypass: the raw input, delayed by the playing latency.
             rawDelay[0][(std::size_t) rawWrite] = u0;

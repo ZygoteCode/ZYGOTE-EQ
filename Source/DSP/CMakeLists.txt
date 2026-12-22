@@ -19,6 +19,7 @@ add_library(zygote_eq_dsp STATIC
     GainCompensation/GainCompensator.cpp
     Metering/LoudnessMeter.cpp
     Metering/TruePeakMeter.cpp
+    Character/Saturator.cpp
     PhaseEngine/PartitionedConvolver.cpp
     PhaseEngine/FirDesigner.cpp
     PhaseEngine/LinearPhaseEngine.cpp

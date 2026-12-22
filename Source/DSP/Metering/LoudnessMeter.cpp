@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
+#if defined(_M_X64) || defined(_M_AMD64) || defined(__SSE2__)
+ #include <emmintrin.h>
+#endif
+
 namespace zygote::eq::dsp
 {
 std::array<BiquadCoefficients, 2> LoudnessMeter::kWeighting (double sampleRate) noexcept
@@ -73,6 +77,52 @@ void LoudnessMeter::setChannelWeights (const double* weights, int count) noexcep
 void LoudnessMeter::process (const float* const* in, int numChannels, int numSamples) noexcept
 {
     const int C = std::min ({ numChannels, channels, kMaxChannels });
+#if defined(_M_X64) || defined(_M_AMD64) || defined(__SSE2__)
+    if (C == 2 && weight[0] == 1.0 && weight[1] == 1.0)
+    {
+        // Stereo (0.6.0): both channels' K-weighting in one SSE2 register; the same operations in the same
+        // order as the scalar loop below, so the readings are identical to the bit.
+        const auto& k0 = filters[0][0].coefficients();
+        const auto& k1 = filters[0][1].coefficients();
+        const __m128d b00 = _mm_set1_pd (k0.b0), b10 = _mm_set1_pd (k0.b1), b20 = _mm_set1_pd (k0.b2);
+        const __m128d a10 = _mm_set1_pd (k0.a1), a20 = _mm_set1_pd (k0.a2);
+        const __m128d b01 = _mm_set1_pd (k1.b0), b11 = _mm_set1_pd (k1.b1), b21 = _mm_set1_pd (k1.b2);
+        const __m128d a11 = _mm_set1_pd (k1.a1), a21 = _mm_set1_pd (k1.a2);
+        double l1 = 0.0, l2 = 0.0, r1 = 0.0, r2 = 0.0, m1 = 0.0, m2 = 0.0, n1 = 0.0, n2 = 0.0;
+        filters[0][0].getState (l1, l2);
+        filters[1][0].getState (r1, r2);
+        filters[0][1].getState (m1, m2);
+        filters[1][1].getState (n1, n2);
+        __m128d s10 = _mm_set_pd (r1, l1), s20 = _mm_set_pd (r2, l2); // lane 0: left
+        __m128d s11 = _mm_set_pd (n1, m1), s21 = _mm_set_pd (n2, m2);
+        for (int n = 0; n < numSamples; ++n)
+        {
+            const __m128d x = _mm_set_pd (sanitise ((double) in[1][n]), sanitise ((double) in[0][n]));
+            const __m128d y = _mm_add_pd (_mm_mul_pd (b00, x), s10);
+            s10 = _mm_add_pd (_mm_sub_pd (_mm_mul_pd (b10, x), _mm_mul_pd (a10, y)), s20);
+            s20 = _mm_sub_pd (_mm_mul_pd (b20, x), _mm_mul_pd (a20, y));
+            const __m128d z = _mm_add_pd (_mm_mul_pd (b01, y), s11);
+            s11 = _mm_add_pd (_mm_sub_pd (_mm_mul_pd (b11, y), _mm_mul_pd (a11, z)), s21);
+            s21 = _mm_sub_pd (_mm_mul_pd (b21, y), _mm_mul_pd (a21, z));
+            const __m128d e2 = _mm_mul_pd (z, z);
+            double lanes[2];
+            _mm_storeu_pd (lanes, e2);
+            subEnergy += lanes[0] + lanes[1];
+            if (++subPos >= subLength)
+                endOfSubBlock();
+        }
+        double st[2];
+        _mm_storeu_pd (st, s10); l1 = st[0]; r1 = st[1];
+        _mm_storeu_pd (st, s20); l2 = st[0]; r2 = st[1];
+        _mm_storeu_pd (st, s11); m1 = st[0]; n1 = st[1];
+        _mm_storeu_pd (st, s21); m2 = st[0]; n2 = st[1];
+        filters[0][0].setState (l1, l2);
+        filters[1][0].setState (r1, r2);
+        filters[0][1].setState (m1, m2);
+        filters[1][1].setState (n1, n2);
+        return;
+    }
+#endif
     for (int n = 0; n < numSamples; ++n)
     {
         double e = 0.0;

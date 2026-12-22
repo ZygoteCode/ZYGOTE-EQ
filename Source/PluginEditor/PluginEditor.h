@@ -46,6 +46,11 @@ public:
     void showPage (int page);
     void showHistory (bool undo);
     void setPalette (ui::Palette palette);
+    /** UI size (0.6.0): the whole interface scaled by 75 to 200 %, on top of the host's own display scale;
+        a preference shared by every instance (ui-settings.json). */
+    void setUserZoom (float zoom);
+    [[nodiscard]] float getUserZoom() const noexcept { return userZoom; }
+    void setScaleFactor (float newScale) override;
     void showParameterMenu (const juce::String& parameterId, juce::Component& target) override;
     void openPresetBrowser();
     /** Draw mode of the response display (the DRAW switch). */
@@ -109,6 +114,8 @@ private:
     ui::Knob inputGain, outputGain, scale, width, hpFreq, lpFreq;
     ui::Toggle hpOn, lpOn;
     ui::ChoiceBox hpSlope, lpSlope;
+    ui::ChoiceBox characterBox; // 0.6.0
+    ui::Knob drive;
     juce::TooltipWindow tooltips { this, 600 };
 
     dsp::SpectrumAnalyzer analyzerPre, analyzerPost, analyzerSc;
@@ -138,6 +145,9 @@ private:
     int page = 0, analysisTick = 0;
 
     std::vector<std::pair<float, float>> resonanceMarks, problemRegions;
+    float hostScale = 1.0f, userZoom = 1.0f; // UI size (0.6.0)
+    static juce::var loadUiSettings();
+    static void saveUiSetting (const juce::Identifier& key, const juce::var& value);
 };
 
 } // namespace zygote::eq

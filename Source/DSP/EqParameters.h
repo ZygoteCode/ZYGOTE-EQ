@@ -32,6 +32,19 @@ enum class PhaseMode : int
     Count
 };
 
+/** Character modes (0.6.0): analog-style saturation after the curve (DSP/Character/Saturator.h). Clean leaves
+    the signal untouched (bit-exact: the stage does not run). */
+enum class CharacterMode : int
+{
+    Clean = 0,
+    Subtle, // tanh, symmetric: odd harmonics, very soft
+    Warm,   // biased tanh, asymmetric: second harmonic first (tube-like)
+    Tape,   // arctangent with high-frequency pre-emphasis: highs saturate first
+    Count
+};
+
+inline constexpr int kNumCharacterModes = static_cast<int> (CharacterMode::Count);
+
 /** The modes the FIR engine plays (linear and natural phase). */
 [[nodiscard]] constexpr bool isFirPhase (PhaseMode m) noexcept { return m == PhaseMode::Linear || m == PhaseMode::Natural; }
 
@@ -161,6 +174,8 @@ struct EqParameters
     /** Some fader of the active layout acts somewhere else than the stereo mode (per-fader placement in use). */
     [[nodiscard]] bool hasRoutedFaders() const noexcept;
     bool bypass = false;
+    CharacterMode character = CharacterMode::Clean; // 0.6.0
+    double driveDb = 0.0;                           // 0 to 24 dB
 
     [[nodiscard]] const std::array<double, kMaxBands>& activeGains() const noexcept
     {

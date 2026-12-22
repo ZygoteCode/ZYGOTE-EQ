@@ -31,12 +31,16 @@ float getParam (juce::AudioProcessorValueTreeState& s, const juce::String& id)
 }
 } // namespace
 
-TEST_CASE ("Parameter set: 245 parameters with unique stable IDs", "[plugin]")
+TEST_CASE ("Parameter set: 247 parameters with unique stable IDs", "[plugin]")
 {
     juce::ScopedJuceInitialiser_GUI juce;
     ZygoteEqProcessor proc;
     const auto& params = proc.getParameters();
-    CHECK (params.size() == 245); // 70 of v1 + 4 + 4 x 10 adaptive (v2) + 4 x 2 (v3) + 4 focus + 7 dynamics + 56 ranges + 56 placements (v4)
+    CHECK (params.size() == 247); // 70 of v1 + 4 + 4 x 10 adaptive (v2) + 4 x 2 (v3) + 4 focus + 7 dynamics + 56 ranges + 56 placements (v4) + 2 character (v5)
+    REQUIRE (params.size() >= 247);
+    CHECK (dynamic_cast<juce::RangedAudioParameter*> (params[244])->getParameterID() == "r31_31"); // 0.5.0 ended here
+    CHECK (dynamic_cast<juce::RangedAudioParameter*> (params[245])->getParameterID() == "character");
+    CHECK (dynamic_cast<juce::RangedAudioParameter*> (params[246])->getParameterID() == "drive");
     // New parameters are appended: every earlier index is the one 0.4.0 had.
     REQUIRE (params.size() >= 123);
     CHECK (dynamic_cast<juce::RangedAudioParameter*> (params[121])->getParameterID() == "a4_source");
@@ -49,7 +53,8 @@ TEST_CASE ("Parameter set: 245 parameters with unique stable IDs", "[plugin]")
     for (const char* id : { "layout", "mode", "scale", "width", "hpOn", "hpFreq", "hpSlope", "lpOn", "lpFreq", "lpSlope",
                             "inputGain", "outputGain", "stereo", "bypass", "g10_01", "g10_10", "g15_15", "g31_01", "g31_31",
                             "phase", "linQuality", "gainComp", "gainCompWeight", "a1_on", "a1_freq", "a4_sens", "a1_stereo",
-                            "a4_source", "a1_focus", "a4_focus", "dynOn", "dynDetect", "dynSource", "d10_01", "d15_15", "d31_31", "r10_01", "r31_31" })
+                            "a4_source", "a1_focus", "a4_focus", "dynOn", "dynDetect", "dynSource", "d10_01", "d15_15", "d31_31", "r10_01", "r31_31",
+                            "character", "drive" })
         CHECK (ids.count (id) == 1);
     CHECK (proc.getBypassParameter() != nullptr);
 }
@@ -779,6 +784,27 @@ TEST_CASE ("Editor snapshots of every page (manual look, PNG in the build folder
         juce::PNGImageFormat png;
         CHECK (png.writeImageToStream (image, out));
     }
+    // Phase and group delay views (0.6.0), with a high-pass in the curve.
+    setParam (s, "hpOn", 1.0f);
+    setParam (s, "hpFreq", 60.0f);
+    editor->showPage (0);
+    editor->refreshFromProcessor();
+    auto* display = dynamic_cast<ui::ResponseDisplay*> (editor->findChildWithID ("display"));
+    REQUIRE (display != nullptr);
+    for (int view = 0; view < 2; ++view)
+    {
+        auto o = display->getOptions();
+        o.showPhase = view == 0;
+        o.showGroupDelay = view == 1;
+        display->setOptions (o);
+        const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+        juce::FileOutputStream out (dir.getChildFile (view == 0 ? "phase.png" : "groupdelay.png"));
+        REQUIRE (out.openedOk());
+        out.setPosition (0);
+        out.truncate();
+        juce::PNGImageFormat png;
+        CHECK (png.writeImageToStream (image, out));
+    }
 }
 
 TEST_CASE ("Masking: instances publish their output spectrum while an editor watches", "[plugin][masking]")
@@ -1092,4 +1118,98 @@ TEST_CASE ("Surround loudness: LFE does not count, side surrounds weigh 1.41", "
     INFO ("left " << left << " LUFS, left surround " << surround << ", LFE " << lfe);
     CHECK (surround - left == Approx (10.0 * std::log10 (1.41)).margin (0.05));
     CHECK (lfe < -60.0);
+}
+
+TEST_CASE ("Character: sessions and presets from before 0.6.0 load Clean; the current format keeps it", "[plugin][character]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor a, b;
+    juce::MemoryBlock data;
+    a.getStateInformation (data);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (data.getData(), (int) data.getSize());
+    REQUIRE (xml != nullptr);
+    auto tree = juce::ValueTree::fromXml (*xml);
+    CHECK ((int) tree.getProperty ("stateVersion") == 5);
+    tree.setProperty ("stateVersion", 4, nullptr);
+    for (int i = tree.getNumChildren(); --i >= 0;)
+    {
+        const auto pid = tree.getChild (i).getProperty ("id").toString();
+        if (pid == "character" || pid == "drive")
+            tree.removeChild (i, nullptr);
+    }
+    juce::MemoryBlock v4;
+    juce::AudioProcessor::copyXmlToBinary (*tree.createXml(), v4);
+    auto& sb = b.getValueTreeState();
+    setParam (sb, "character", 2.0f);
+    setParam (sb, "drive", 9.0f);
+    b.setStateInformation (v4.getData(), (int) v4.getSize());
+    CHECK (getParam (sb, "character") == 0.0f);
+    CHECK (getParam (sb, "drive") == 0.0f);
+    // A preset without them: Clean as well.
+    setParam (sb, "character", 3.0f);
+    const juce::String preset = R"({ "schema": "zygote-eq-preset", "schemaVersion": 1, "name": "Old", "parameters": { "g31_17": 3.0 } })";
+    REQUIRE (b.getPresetManager().applyJson (preset, "Old").wasOk());
+    CHECK (getParam (sb, "character") == 0.0f);
+    // The current format keeps them.
+    setParam (sb, "character", 2.0f);
+    setParam (sb, "drive", 9.0f);
+    b.getStateInformation (data);
+    ZygoteEqProcessor c;
+    c.setStateInformation (data.getData(), (int) data.getSize());
+    CHECK (getParam (c.getValueTreeState(), "character") == 2.0f);
+    CHECK (getParam (c.getValueTreeState(), "drive") == Approx (9.0f));
+    // Warm at 9 dB changes a loud signal and reports no latency.
+    c.prepareToPlay (48000.0, 480);
+    CHECK (c.getLatencySamples() == 0);
+    juce::AudioBuffer<float> buffer (2, 480);
+    juce::MidiBuffer midi;
+    double diff = 0.0;
+    for (int blk = 0; blk < 50; ++blk)
+    {
+        for (int i = 0; i < 480; ++i)
+        {
+            const float x = 0.7f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * (blk * 480 + i) / 48000.0);
+            buffer.setSample (0, i, x);
+            buffer.setSample (1, i, x);
+        }
+        c.processBlock (buffer, midi);
+        if (blk > 20)
+            for (int i = 0; i < 480; ++i)
+                diff = std::max (diff, (double) std::abs (buffer.getSample (0, i)
+                                                         - 0.7f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * (blk * 480 + i) / 48000.0)));
+    }
+    CHECK (diff > 0.01);
+}
+
+TEST_CASE ("UI size: the zoom scales the editor on top of the host scale and is remembered", "[plugin][gui]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("zygote_eq_zoom_test");
+    dir.deleteRecursively();
+    presets::PresetManager::setRootDirectoryOverride (dir);
+    {
+        ZygoteEqProcessor proc;
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
+        auto* editor = dynamic_cast<ZygoteEqEditor*> (ed.get());
+        REQUIRE (editor != nullptr);
+        CHECK (editor->getUserZoom() == 1.0f);
+        editor->setUserZoom (1.5f);
+        CHECK (editor->getTransform().mat00 == Approx (1.5f));
+        editor->setScaleFactor (2.0f); // the host's display scale multiplies
+        CHECK (editor->getTransform().mat00 == Approx (3.0f));
+        editor->setUserZoom (5.0f); // limited to 200 %
+        CHECK (editor->getUserZoom() == 2.0f);
+        ed.reset();
+    }
+    {
+        ZygoteEqProcessor proc;
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
+        auto* editor = dynamic_cast<ZygoteEqEditor*> (ed.get());
+        REQUIRE (editor != nullptr);
+        CHECK (editor->getUserZoom() == 2.0f); // remembered (ui-settings.json)
+        CHECK (editor->getTransform().mat00 == Approx (2.0f));
+        ed.reset();
+    }
+    presets::PresetManager::setRootDirectoryOverride ({});
+    dir.deleteRecursively();
 }

@@ -69,6 +69,21 @@ std::complex<double> EqDesign::analogResponse (double f) const noexcept
     return h * analogPassResponse (f);
 }
 
+std::complex<double> EqDesign::digitalResponse (double f, double fs) const noexcept
+{
+    const double w = kTwoPi * f / fs;
+    std::complex<double> h (1.0, 0.0);
+    for (int b = 0; b < bands.numBands; ++b)
+        h *= bandSections[(std::size_t) b].response (w);
+    if (hpOn)
+        for (int s = 0; s < hp.count; ++s)
+            h *= hp.sections[(std::size_t) s].response (w);
+    if (lpOn)
+        for (int s = 0; s < lp.count; ++s)
+            h *= lp.sections[(std::size_t) s].response (w);
+    return h;
+}
+
 std::complex<double> EqDesign::analogPassResponse (double f) const noexcept
 {
     const std::complex<double> s (0.0, kTwoPi * f);

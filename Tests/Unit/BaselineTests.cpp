@@ -10,6 +10,7 @@
 #include <functional>
 #include <random>
 #include <sstream>
+#include <tuple>
 #include <vector>
 
 using namespace zygote::eq::dsp;
@@ -218,6 +219,25 @@ std::vector<Scenario> scenarios()
         EqParameters p;
         curve (p, LayoutId::Third31, 0);
         p.phase = PhaseMode::Natural;
+        return render (p, 96000.0, 0.6, 256);
+    });
+    // Character (0.6.0): every mode, a linear-phase case and a high sample rate.
+    for (auto [name, mode, drive] : { std::tuple<const char*, CharacterMode, double> { "subtle/drive6", CharacterMode::Subtle, 6.0 },
+                                      { "warm/drive9", CharacterMode::Warm, 9.0 }, { "tape/drive12", CharacterMode::Tape, 12.0 } })
+        add (std::string ("character/") + name, [mode, drive] {
+            EqParameters p;
+            curve (p, LayoutId::Third31, 0);
+            p.character = mode;
+            p.driveDb = drive;
+            p.inputGainDb = 6.0;
+            return render (p, 48000.0, 1.0, 256);
+        });
+    add ("character/warm/linear/96000", [] {
+        EqParameters p;
+        curve (p, LayoutId::Third31, 1);
+        p.phase = PhaseMode::Linear;
+        p.character = CharacterMode::Warm;
+        p.driveDb = 12.0;
         return render (p, 96000.0, 0.6, 256);
     });
     // Sample rates.

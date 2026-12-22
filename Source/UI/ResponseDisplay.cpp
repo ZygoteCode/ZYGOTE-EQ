@@ -269,7 +269,6 @@ void ResponseDisplay::paint (juce::Graphics& g)
     }
     if (! maskHz.empty())
     {
-        const auto r = plot();
         for (const auto& m : maskedRegions())
         {
             const float x0 = xFor (m.lowHz * std::exp2 (-1.0f / 12.0f)), x1 = xFor (m.highHz * std::exp2 (1.0f / 12.0f));
@@ -321,6 +320,61 @@ void ResponseDisplay::paint (juce::Graphics& g)
         g.strokePath (p, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.setColour (colours::response);
         g.strokePath (p, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    // Phase or group delay (0.6.0), on their own scale at the right edge of the plot.
+    const bool phaseShown = options.showPhase && curves.phaseDeg.size() == curves.freqs.size();
+    const bool delayShown = ! phaseShown && options.showGroupDelay && curves.groupDelayMs.size() == curves.freqs.size();
+    if (phaseShown || delayShown)
+    {
+        const auto& v = phaseShown ? curves.phaseDeg : curves.groupDelayMs;
+        float lo = -180.0f, hi = 180.0f;
+        if (delayShown)
+        {
+            float top = 0.0f, bottom = 0.0f;
+            for (float d : v)
+            {
+                top = std::max (top, d);
+                bottom = std::min (bottom, d);
+            }
+            const float span = std::max (1.0f, top - bottom);
+            const float msStep = span <= 2.0f ? 0.5f : (span <= 10.0f ? 2.0f : (span <= 50.0f ? 10.0f : (span <= 200.0f ? 50.0f : 250.0f)));
+            const float fine = msStep / 4.0f;
+            lo = bottom < 0.0f ? std::floor (bottom / fine) * fine : 0.0f;
+            hi = std::ceil (top * 1.1f / msStep) * msStep;
+            if (hi <= lo)
+                hi = lo + msStep;
+        }
+        auto yOf = [&] (float value) { return r.getBottom() - (juce::jlimit (lo, hi, value) - lo) / (hi - lo) * r.getHeight(); };
+        juce::Path path;
+        for (size_t i = 0; i < v.size(); ++i)
+        {
+            const float x = xFor (curves.freqs[i]), y = yOf (v[i]);
+            // Phase wraps at +-180 degrees: the line breaks there instead of crossing the plot.
+            if (i == 0 || (phaseShown && std::abs (v[i] - v[i - 1]) > 180.0f))
+                path.startNewSubPath (x, y);
+            else
+                path.lineTo (x, y);
+        }
+        g.setColour (colours::passFilter.withAlpha (0.9f));
+        g.strokePath (path, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setFont (font (10.0f));
+        auto label = [&] (float value, const juce::String& text) {
+            g.drawText (text, juce::Rectangle<float> (r.getRight() - 60.0f, yOf (value) - 6.0f, 56.0f, 12.0f), juce::Justification::centredRight);
+        };
+        if (phaseShown)
+        {
+            label (170.0f, "+180" + juce::String (juce::CharPointer_UTF8 ("\xc2\xb0")));
+            label (0.0f, "0" + juce::String (juce::CharPointer_UTF8 ("\xc2\xb0")));
+            label (-170.0f, "-180" + juce::String (juce::CharPointer_UTF8 ("\xc2\xb0")));
+        }
+        else
+        {
+            label (hi - 0.04f * (hi - lo), juce::String (hi, hi < 10.0f ? 1 : 0) + " ms");
+            label (lo + 0.04f * (hi - lo), juce::String (lo, std::abs (lo) < 10.0f ? 1 : 0) + " ms");
+            if (lo < 0.0f)
+                label (0.0f, "0 ms");
+        }
     }
 
     // Adaptive band markers at their current gain, resonance candidates along the top edge.
@@ -396,6 +450,10 @@ void ResponseDisplay::paint (juce::Graphics& g)
                             + juce::String (curves.actual[idx], 2) + " dB";
         if (! curves.target.empty())
             text << "   target " << juce::String (curves.target[idx], 2) << " dB";
+        if (options.showPhase && idx < curves.phaseDeg.size())
+            text << "   phase " << juce::String (curves.phaseDeg[idx], 1) << juce::String (juce::CharPointer_UTF8 ("\xc2\xb0"));
+        else if (options.showGroupDelay && idx < curves.groupDelayMs.size())
+            text << "   delay " << juce::String (curves.groupDelayMs[idx], 3) << " ms";
         g.setFont (font (11.5f));
         g.setColour (colours::textPrimary);
         g.drawText (text, r.withHeight (16.0f).translated (0.0f, 2.0f).reduced (8.0f, 0.0f), juce::Justification::topRight);

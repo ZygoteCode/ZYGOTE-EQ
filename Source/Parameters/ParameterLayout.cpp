@@ -41,6 +41,12 @@ juce::String routeId (dsp::LayoutId layout, int band)
     return "r" + juce::String (layoutPrefix (layout)) + "_" + juce::String (band + 1).paddedLeft ('0', 2);
 }
 
+const juce::StringArray& characterChoices()
+{
+    static const juce::StringArray c { "Clean", "Subtle", "Warm", "Tape" };
+    return c;
+}
+
 const juce::StringArray& routeChoices()
 {
     static const juce::StringArray c { "Global", "Stereo", "Mid", "Side", "Left", "Right" };
@@ -278,6 +284,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
             p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { routeId (layout, b), 4 },
                                                                        bandName (layout, b) + " Placement", routeChoices(), 0));
     }
+    // v5 (0.6.0): character, analog-style saturation after the curve (Clean: untouched).
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id::character, 5 }, "Character", characterChoices(), 0));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id::drive, 5 }, "Character Drive",
+                                                              juce::NormalisableRange<float> (0.0f, 24.0f, 0.1f), 0.0f, dbAttr));
     return { p.begin(), p.end() };
 }
 
@@ -343,6 +353,8 @@ ParameterReader::ParameterReader (juce::AudioProcessorValueTreeState& s)
     dynRelease = raw (s, id::dynRelease);
     dynSens = raw (s, id::dynSens);
     dynSource = raw (s, id::dynSource);
+    character = raw (s, id::character);
+    drive = raw (s, id::drive);
 }
 
 dsp::EqParameters ParameterReader::read() const noexcept
@@ -404,6 +416,8 @@ dsp::EqParameters ParameterReader::read() const noexcept
     d.releaseMs = dynRelease->load (relaxed);
     d.sensitivity = dynSens->load (relaxed);
     d.sidechain = juce::roundToInt (dynSource->load (relaxed)) == 1;
+    p.character = static_cast<dsp::CharacterMode> (std::clamp (juce::roundToInt (character->load (relaxed)), 0, dsp::kNumCharacterModes - 1));
+    p.driveDb = (double) drive->load (relaxed);
     return p;
 }
 

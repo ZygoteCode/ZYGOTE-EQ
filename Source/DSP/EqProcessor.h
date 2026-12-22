@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DSP/Character/Saturator.h"
 #include "DSP/AdaptiveEQ/AdaptiveBand.h"
 #include "DSP/Core/SvfBlock.h"
 #include "DSP/Dynamics/DynamicFaders.h"
@@ -238,6 +239,7 @@ private:
     LinearPhaseEngine linear;
     bool phaseLinear = false;
     bool gcFollow = false, switchGate = true;
+    Saturator character; // 0.6.0
     double gcFollowDb = 0.0;
     PhaseFade phaseFade = PhaseFade::None;
     double phaseGain = 1.0, phaseStep = 0.0;

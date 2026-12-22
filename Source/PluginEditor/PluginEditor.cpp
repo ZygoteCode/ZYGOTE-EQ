@@ -74,7 +74,14 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
       hpOn (p.getValueTreeState(), params::id::hpOn, "HIGH-PASS", "Enable the high-pass filter."),
       lpOn (p.getValueTreeState(), params::id::lpOn, "LOW-PASS", "Enable the low-pass filter."),
       hpSlope (p.getValueTreeState(), params::id::hpSlope, "HP Slope", "High-pass slope, 6 to 48 dB per octave."),
-      lpSlope (p.getValueTreeState(), params::id::lpSlope, "LP Slope", "Low-pass slope, 6 to 48 dB per octave.")
+      lpSlope (p.getValueTreeState(), params::id::lpSlope, "LP Slope", "Low-pass slope, 6 to 48 dB per octave."),
+      characterBox (p.getValueTreeState(), params::id::character, "Character",
+                    "Analog-style saturation after the curve, oversampled (no latency). Clean: untouched. Subtle: soft, odd "
+                    "harmonics. Warm: asymmetric, second harmonic first. Tape: the highs saturate first. Small signals pass "
+                    "unchanged; louder ones bend."),
+      drive (p.getValueTreeState(), params::id::drive, "Drive", c::metalLight,
+             "How hard the signal hits the character curve, 0 to 24 dB; the level is compensated (small signals keep "
+             "their gain).")
 {
     processor.setEditorOpen (true);
     layoutSelector.onSelect = [this] (int previous, int next) {
@@ -228,7 +235,8 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
              &gainCompWeightBox, &slotButtons[0], &slotButtons[1], &slotButtons[2], &morphStrip, &copyButton, &matchButton,
              &drawButton, &pageButtons[0], &pageButtons[1], &pageButtons[2], &pageButtons[3], &pageButtons[4], &display, &bands, &adaptivePanel, &dynamicsPanel,
              &analysisPanel, &matchPanel, &inputMeter, &outputMeter,
-             &loudnessReset, &inputGain, &outputGain, &scale, &width, &hpFreq, &lpFreq, &hpOn, &lpOn, &hpSlope, &lpSlope })
+             &loudnessReset, &inputGain, &outputGain, &scale, &width, &hpFreq, &lpFreq, &hpOn, &lpOn, &hpSlope, &lpSlope,
+             &characterBox, &drive })
         addAndMakeVisible (comp);
 
     // After the children exist, so that every child (e.g. slider text boxes) is rebuilt with it.
@@ -262,6 +270,12 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     setResizable (true, true);
     setResizeLimits (1100, 720, 2400, 1500);
     setSize (1280, 860);
+    // UI size: the preference of the last session (1 = 100 %).
+    if (const float zoom = juce::jlimit (0.75f, 2.0f, (float) (double) loadUiSettings().getProperty ("zoom", 1.0)); zoom != 1.0f)
+    {
+        userZoom = zoom;
+        AudioProcessorEditor::setScaleFactor (hostScale * userZoom);
+    }
     refreshFromProcessor();
     startTimerHz (30);
 }
@@ -335,6 +349,8 @@ void ZygoteEqEditor::showAnalyzerMenu()
     m.addItem (601, "Take a snapshot of the output spectrum");
     m.addItem (602, "Clear the snapshot");
     m.addItem (603, "Show the sidechain spectrum", true, showSidechain);
+    m.addItem (604, "Show the phase response", true, display.getOptions().showPhase);
+    m.addItem (605, "Show the group delay (latency included)", true, display.getOptions().showGroupDelay);
     juce::PopupMenu masking;
     masking.addItem (699, "None", true, maskingTarget == 0);
     const auto others = MaskingRegistry::instance().others (processor.getMaskingId(), 0.0, false);
@@ -345,6 +361,11 @@ void ZygoteEqEditor::showAnalyzerMenu()
     m.addSubMenu ("Masking: compare with", masking);
     m.addSeparator();
     m.addItem (800, "Colour-blind safe palette", true, ui::currentPalette() == ui::Palette::ColourBlindSafe);
+    juce::PopupMenu sizeMenu;
+    const float zooms[] = { 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f };
+    for (int i = 0; i < 6; ++i)
+        sizeMenu.addItem (810 + i, juce::String (juce::roundToInt (zooms[i] * 100.0f)) + " %", true, std::abs (userZoom - zooms[i]) < 1.0e-3f);
+    m.addSubMenu ("UI size", sizeMenu);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&analyzerButton), [this, averages, smooths, tilts, others] (int r) {
         auto o = display.getOptions();
         if (r >= 111 && r <= 115) { fftOrder = r - 100; configureAnalyzers(); }
@@ -361,8 +382,11 @@ void ZygoteEqEditor::showAnalyzerMenu()
             processor.setSidechainSpectrum (showSidechain);
             display.setSidechainSpectrum (showSidechain ? &analyzerSc : nullptr);
         }
+        else if (r == 604) { o.showPhase = ! o.showPhase; o.showGroupDelay = false; display.setOptions (o); }
+        else if (r == 605) { o.showGroupDelay = ! o.showGroupDelay; o.showPhase = false; display.setOptions (o); }
         else if (r == 699) setMaskingTarget (0);
         else if (r == 800) setPalette (ui::currentPalette() == ui::Palette::Standard ? ui::Palette::ColourBlindSafe : ui::Palette::Standard);
+        else if (r >= 810 && r < 816) setUserZoom (0.75f + 0.25f * (float) (r - 810));
         else if (r >= 700 && r < 700 + (int) others.size()) setMaskingTarget (others[(size_t) (r - 700)].id);
     });
 }
@@ -586,6 +610,25 @@ void ZygoteEqEditor::recomputeCurves (const dsp::EqParameters& p)
         cv.sliderDb.push_back ((float) p.activeGains()[(size_t) b]);
         if (fc < 0.49 * fs)
             maxDeviation = std::max (maxDeviation, std::abs (design.bandsMagnitudeDb (fc, fs) - dsp::targetCurveDb (p, fc)));
+    }
+    // Phase (the latency removed) and group delay (the latency included) of what plays (0.6.0): the IIR cascade,
+    // the analog prototype (natural phase) or no phase at all (linear phase: a pure delay).
+    {
+        const bool natural = p.phase == dsp::PhaseMode::Natural, linearMode = p.phase == dsp::PhaseMode::Linear;
+        const double delayMs = dsp::isFirPhase (p.phase) ? 1000.0 * dsp::LinearPhaseEngine::latencyFor (fs, p.linearQuality, natural) / fs : 0.0;
+        auto phaseAt = [&] (double f) {
+            return linearMode ? 0.0 : std::arg (natural ? design.analogResponse (f) : design.digitalResponse (f, fs));
+        };
+        constexpr double pi = juce::MathConstants<double>::pi;
+        cv.phaseDeg.resize (kDisplayPoints);
+        cv.groupDelayMs.resize (kDisplayPoints);
+        for (int i = 0; i < kDisplayPoints; ++i)
+        {
+            const double f = cv.freqs[(size_t) i], df = 1.0e-3 * f;
+            cv.phaseDeg[(size_t) i] = (float) (phaseAt (f) * 180.0 / pi);
+            const double dphi = std::remainder (phaseAt (f + df) - phaseAt (f - df), 2.0 * pi);
+            cv.groupDelayMs[(size_t) i] = (float) (delayMs - 1000.0 * dphi / (2.0 * pi * 2.0 * df));
+        }
     }
     cv.selected = bands.getSelection();
     cv.passFilters = p.hpOn || p.lpOn;
@@ -934,6 +977,7 @@ void ZygoteEqEditor::refreshFromProcessor()
     updateOverlays (p);
 
     width.setEnabled (p.mode == dsp::BandMode::Musical);
+    drive.setEnabled (p.character != dsp::CharacterMode::Clean);
     hpFreq.setEnabled (p.hpOn);
     hpSlope.setEnabled (p.hpOn);
     lpFreq.setEnabled (p.lpOn);
@@ -1119,13 +1163,17 @@ void ZygoteEqEditor::resized()
         loudnessReset.setBounds (loud.removeFromRight (52).reduced (0, 6));
         lufsArea = loud.withTrimmedLeft (2);
         s.removeFromTop (4);
-        const int knobH = juce::jlimit (74, 100, s.getHeight() / 4);
+        const int knobH = juce::jlimit (64, 92, s.getHeight() / 5);
         auto row1 = s.removeFromTop (knobH);
         inputGain.setBounds (row1.removeFromLeft (row1.getWidth() / 2));
         outputGain.setBounds (row1);
         auto row2 = s.removeFromTop (knobH);
         scale.setBounds (row2.removeFromLeft (row2.getWidth() / 2));
         width.setBounds (row2);
+        auto row3 = s.removeFromTop (knobH);
+        auto charArea = row3.removeFromLeft (row3.getWidth() / 2).reduced (4, 0);
+        characterBox.setBounds (charArea.withSizeKeepingCentre (charArea.getWidth(), 44));
+        drive.setBounds (row3);
         s.removeFromTop (6);
         auto passRows = s;
         auto hpCol = passRows.removeFromLeft (passRows.getWidth() / 2).reduced (2, 0);
@@ -1299,11 +1347,43 @@ void ZygoteEqEditor::setPalette (ui::Palette palette)
     if (haveParams)
         recomputeCurves (lastParams);
     repaint();
-    auto* settings = new juce::DynamicObject();
-    settings->setProperty ("palette", palette == ui::Palette::ColourBlindSafe ? "colourblind" : "standard");
+    saveUiSetting ("palette", palette == ui::Palette::ColourBlindSafe ? "colourblind" : "standard");
+}
+
+juce::var ZygoteEqEditor::loadUiSettings()
+{
+    return juce::JSON::parse (presets::PresetManager::getRootDirectory().getChildFile ("ui-settings.json").loadFileAsString());
+}
+
+void ZygoteEqEditor::saveUiSetting (const juce::Identifier& key, const juce::var& value)
+{
+    // Merge: the other preferences in the file stay.
+    auto settings = loadUiSettings();
+    auto* object = settings.getDynamicObject();
+    juce::DynamicObject::Ptr fresh;
+    if (object == nullptr)
+    {
+        fresh = new juce::DynamicObject();
+        object = fresh.get();
+        settings = juce::var (object);
+    }
+    object->setProperty (key, value);
     const auto dir = presets::PresetManager::getRootDirectory();
     dir.createDirectory();
-    dir.getChildFile ("ui-settings.json").replaceWithText (juce::JSON::toString (juce::var (settings)));
+    dir.getChildFile ("ui-settings.json").replaceWithText (juce::JSON::toString (settings));
+}
+
+void ZygoteEqEditor::setScaleFactor (float newScale)
+{
+    hostScale = newScale > 0.0f ? newScale : 1.0f;
+    AudioProcessorEditor::setScaleFactor (hostScale * userZoom);
+}
+
+void ZygoteEqEditor::setUserZoom (float zoom)
+{
+    userZoom = juce::jlimit (0.75f, 2.0f, zoom);
+    AudioProcessorEditor::setScaleFactor (hostScale * userZoom);
+    saveUiSetting ("zoom", userZoom);
 }
 
 void ZygoteEqEditor::showParameterMenu (const juce::String& parameterId, juce::Component& target)

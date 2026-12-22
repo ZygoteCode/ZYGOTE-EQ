@@ -74,6 +74,9 @@ public:
     void setCoefficients (const BiquadCoefficients& c) noexcept { k = c; }
     [[nodiscard]] const BiquadCoefficients& coefficients() const noexcept { return k; }
     void reset() noexcept { s1 = s2 = 0.0; }
+    /** State access for batched (SIMD) runs of several identical sections. */
+    void getState (double& a, double& b) const noexcept { a = s1; b = s2; }
+    void setState (double a, double b) noexcept { s1 = a; s2 = b; }
 
     double process (double x) noexcept
     {

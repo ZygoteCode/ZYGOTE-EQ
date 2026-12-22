@@ -700,3 +700,33 @@ TEST_CASE ("Natural phase in the processor: 64 samples of latency, switches to a
         CHECK (eq.getPlayingLatencySamples() == want);
     }
 }
+
+TEST_CASE ("Displayed phase: the digital response is the phase the processor plays", "[processor][display]")
+{
+    EqProcessor eq;
+    auto p = smoothCurve();
+    p.hpOn = true;
+    p.hpFreq = 40.0;
+    p.hpSlope = 24;
+    eq.setParameters (p);
+    eq.prepare (kFs, 512, 2);
+    std::vector<float> l (65536, 0.0f), r (65536, 0.0f);
+    l[0] = r[0] = 1.0f;
+    GraphicSolver service;
+    run (eq, l, r, 512, service);
+    GraphicSolver s2;
+    const auto d = makeDesign (eq.getParameters(), kFs, s2);
+    double worstDeg = 0.0, worstDb = 0.0;
+    for (double f = 60.0; f <= 18000.0; f *= 1.2)
+    {
+        std::complex<double> acc;
+        for (size_t i = 0; i < l.size(); ++i)
+            acc += (double) l[i] * std::polar (1.0, -kTwoPi * f * (double) i / kFs);
+        const auto want = d.digitalResponse (f, kFs);
+        worstDeg = std::max (worstDeg, std::abs (std::arg (acc / want)) * 180.0 / kPi);
+        worstDb = std::max (worstDb, std::abs (20.0 * std::log10 (std::abs (acc) / std::abs (want))));
+    }
+    INFO ("worst phase difference " << worstDeg << " degrees, magnitude " << worstDb << " dB");
+    CHECK (worstDeg < 0.05);
+    CHECK (worstDb < 0.01);
+}

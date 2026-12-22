@@ -28,6 +28,7 @@ add_executable(zygote_eq_tests
     Unit/ValidationTests.cpp
     Unit/MatchTests.cpp
     Unit/BaselineTests.cpp
+    Unit/CharacterTests.cpp
 )
 target_compile_definitions(zygote_eq_tests PRIVATE ZYGOTE_EQ_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_include_directories(zygote_eq_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
