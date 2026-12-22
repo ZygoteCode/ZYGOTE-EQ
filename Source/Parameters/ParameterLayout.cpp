@@ -180,6 +180,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { adaptiveId (b, adaptive::source), 3 }, n + "Detector Source",
                                                                    sourceChoices(), 0));
     }
+    // v4 (0.5.0), appended so the index of every earlier parameter stays the same for hosts that use it.
+    for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
+    {
+        const juce::String n = "Adaptive " + juce::String (b + 1) + " ";
+        // New instances detect focused; sessions and presets from before 0.5.0 load as Wide (migration).
+        p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { adaptiveId (b, adaptive::focus), 4 }, n + "Detector Focus",
+                                                                   juce::StringArray { "Wide", "Focused" }, 1));
+    }
     return { p.begin(), p.end() };
 }
 
@@ -226,6 +234,7 @@ ParameterReader::ParameterReader (juce::AudioProcessorValueTreeState& s)
         a.sens = raw (s, adaptiveId (b, adaptive::sens));
         a.stereo = raw (s, adaptiveId (b, adaptive::stereo));
         a.source = raw (s, adaptiveId (b, adaptive::source));
+        a.focus = raw (s, adaptiveId (b, adaptive::focus));
     }
     for (int l = 0; l < dsp::kNumLayouts; ++l)
     {
@@ -273,6 +282,7 @@ dsp::EqParameters ParameterReader::read() const noexcept
         s.sensitivity = a.sens->load (relaxed);
         s.stereo = static_cast<dsp::StereoMode> (std::clamp (juce::roundToInt (a.stereo->load (relaxed)), 0, dsp::kNumStereoModes - 1));
         s.sidechain = juce::roundToInt (a.source->load (relaxed)) == 1;
+        s.focused = juce::roundToInt (a.focus->load (relaxed)) == 1;
     }
     for (int l = 0; l < dsp::kNumLayouts; ++l)
         for (int b = 0; b < dsp::bandLayout (static_cast<dsp::LayoutId> (l)).numBands; ++b)

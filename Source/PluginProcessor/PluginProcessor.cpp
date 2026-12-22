@@ -98,6 +98,8 @@ ZygoteEqProcessor::ZygoteEqProcessor()
 {
     bypassParameter = dynamic_cast<juce::AudioParameterBool*> (state.getParameter (params::id::bypass));
     jassert (bypassParameter != nullptr);
+    for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
+        adaptiveOnRaw[(std::size_t) b] = state.getRawParameterValue (params::adaptiveId (b, params::adaptive::on));
     eq.setParameters (reader.read());
     analyzerPre.prepare (1 << 15);
     analyzerPost.prepare (1 << 15);
@@ -245,7 +247,66 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                     auditionQ.load (std::memory_order_relaxed));
     eq.setAdaptiveListen (adaptiveListenBand.load (std::memory_order_relaxed), adaptiveListenDelta.load (std::memory_order_relaxed));
     eq.process (buffer.getArrayOfWritePointers(), channels, numSamples, sidechainChannels > 0 ? sidechain : nullptr, sidechainChannels);
+    collectLearning (numSamples);
     publish (haveCopy ? inputCopy : buffer, buffer, channels, haveCopy ? numSamples : 0, sidechain, sidechainChannels);
+}
+
+void ZygoteEqProcessor::startLearning (int band, double seconds)
+{
+    learnBand.store (-1);
+    for (auto& bin : learnHistogram)
+        bin.store (0);
+    learnCollected.store (0);
+    learnNeeded.store (juce::jmax (1, (int) (seconds * (getSampleRate() > 0.0 ? getSampleRate() : 48000.0))));
+    learnBand.store (juce::jlimit (-1, dsp::kNumAdaptiveBands - 1, band));
+}
+
+ZygoteEqProcessor::LearnStatus ZygoteEqProcessor::getLearnStatus() const noexcept
+{
+    LearnStatus s;
+    s.band = learnBand.load();
+    s.progress = juce::jlimit (0.0f, 1.0f, (float) learnCollected.load() / (float) juce::jmax (1, learnNeeded.load()));
+    return s;
+}
+
+double ZygoteEqProcessor::learnedPercentileDb (double fraction) const noexcept
+{
+    std::uint64_t total = 0;
+    for (const auto& bin : learnHistogram)
+        total += bin.load();
+    if (total == 0)
+        return std::numeric_limits<double>::quiet_NaN();
+    const double wanted = juce::jlimit (0.0, 1.0, fraction) * (double) total;
+    std::uint64_t cumulative = 0;
+    for (int i = 0; i < kLearnBins; ++i)
+    {
+        cumulative += learnHistogram[(std::size_t) i].load();
+        if ((double) cumulative >= wanted)
+            return -120.0 + 0.25 * (i + 0.5);
+    }
+    return -120.0 + 0.25 * kLearnBins;
+}
+
+void ZygoteEqProcessor::collectLearning (int numSamples) noexcept
+{
+    // Audio thread: one reading per block (the detector already averages over 5 .. 500 ms), only while
+    // the band is on (an idle band does not detect) and the input is not silent.
+    constexpr auto relaxed = std::memory_order_relaxed;
+    const int band = learnBand.load (relaxed);
+    if (band < 0 || band >= dsp::kNumAdaptiveBands)
+        return;
+    const int collected = learnCollected.load (relaxed);
+    if (collected >= learnNeeded.load (relaxed) || adaptiveOnRaw[(std::size_t) band] == nullptr
+        || adaptiveOnRaw[(std::size_t) band]->load (relaxed) < 0.5f)
+        return;
+    const auto& t = eq.getBlockTelemetry();
+    if (t.inputRmsDb < -70.0f)
+        return;
+    const float level = t.adaptiveLevelDb[(std::size_t) band];
+    const int bin = juce::jlimit (0, kLearnBins - 1, (int) std::floor ((level + 120.0f) * 4.0f));
+    auto& slot = learnHistogram[(std::size_t) bin];
+    slot.store (slot.load (relaxed) + 1u, relaxed);
+    learnCollected.store (collected + numSamples, relaxed);
 }
 
 void ZygoteEqProcessor::processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&)
@@ -765,6 +826,13 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
             for (const char* field : { params::adaptive::stereo, params::adaptive::source })
                 if (auto* r = state.getParameter (params::adaptiveId (b, field)))
                     r->setValueNotifyingHost (r->getDefaultValue());
+    }
+    if (version < 4)
+    {
+        // Before 0.5.0 every adaptive band detected wide: a reloaded session sounds exactly as it did.
+        for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
+            if (auto* r = state.getParameter (params::adaptiveId (b, params::adaptive::focus)))
+                r->setValueNotifyingHost (0.0f);
     }
     suppressBlendTracking.store (false);
 

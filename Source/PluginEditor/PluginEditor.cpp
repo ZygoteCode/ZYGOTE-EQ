@@ -172,6 +172,15 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
         analysisPanel.setListening (-1, -1);
     };
     adaptivePanel.onListen = [this] (int b, bool delta, bool on) { listenAdaptive (b, delta, on); };
+    adaptivePanel.onLearn = [this] (int b, bool on) {
+        if (on)
+        {
+            learnRelative = params::ParameterReader (processor.getValueTreeState()).read().adaptive[(size_t) b].relative;
+            processor.startLearning (b, 8.0);
+        }
+        else
+            processor.cancelLearning();
+    };
 
     matchPanel.setSettings (processor.getMatchSettings());
     matchPanel.onCapture = [this] (bool ref, bool fromSidechain, bool src) { processor.setMatchCapture (ref, fromSidechain, src); };
@@ -587,6 +596,32 @@ void ZygoteEqEditor::updateOverlays (const dsp::EqParameters& p)
             sidechain[(size_t) k] = p.adaptive[(size_t) k].sidechain;
         adaptivePanel.setLive (gains, levels, enabled, relative, sidechain, m.sidechainPresent.load());
     }
+
+    // Threshold learning: cancelled if the band's detection changes; when complete, the threshold goes to
+    // the 90th percentile of the levels heard (cut) or the 10th (boost), as one undoable gesture.
+    const auto learning = processor.getLearnStatus();
+    if (learning.band >= 0)
+    {
+        const auto& s = p.adaptive[(size_t) learning.band];
+        if (s.relative != learnRelative)
+            processor.cancelLearning();
+        else if (learning.progress >= 1.0f)
+        {
+            const double value = processor.learnedPercentileDb (s.boost ? 0.10 : 0.90);
+            processor.cancelLearning();
+            if (std::isfinite (value))
+                if (auto* param = processor.getValueTreeState().getParameter (params::adaptiveId (learning.band, params::adaptive::thresh)))
+                {
+                    const auto range = param->getNormalisableRange();
+                    param->beginChangeGesture();
+                    param->setValueNotifyingHost (param->convertTo0to1 (juce::jlimit (range.start, range.end, (float) value)));
+                    param->endChangeGesture();
+                    adaptivePanel.showLearned (learning.band, value, s.relative);
+                }
+        }
+    }
+    const auto shown = processor.getLearnStatus();
+    adaptivePanel.setLearning (shown.band, shown.progress);
 }
 
 void ZygoteEqEditor::refreshAnalysis()

@@ -28,12 +28,16 @@ float getParam (juce::AudioProcessorValueTreeState& s, const juce::String& id)
 }
 } // namespace
 
-TEST_CASE ("Parameter set: 122 parameters with unique stable IDs", "[plugin]")
+TEST_CASE ("Parameter set: 126 parameters with unique stable IDs", "[plugin]")
 {
     juce::ScopedJuceInitialiser_GUI juce;
     ZygoteEqProcessor proc;
     const auto& params = proc.getParameters();
-    CHECK (params.size() == 122); // 70 of version 1 + phase, quality, 2 gain compensation + 4 x 10 adaptive + 4 x 2 (v3)
+    CHECK (params.size() == 126); // 70 of version 1 + phase, quality, 2 gain compensation + 4 x 10 adaptive + 4 x 2 (v3) + 4 (v4)
+    // New parameters are appended: every earlier index is the one 0.4.0 had.
+    REQUIRE (params.size() >= 123);
+    CHECK (dynamic_cast<juce::RangedAudioParameter*> (params[121])->getParameterID() == "a4_source");
+    CHECK (dynamic_cast<juce::RangedAudioParameter*> (params[122])->getParameterID() == "a1_focus");
     std::set<juce::String> ids;
     for (auto* p : params)
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
@@ -42,7 +46,7 @@ TEST_CASE ("Parameter set: 122 parameters with unique stable IDs", "[plugin]")
     for (const char* id : { "layout", "mode", "scale", "width", "hpOn", "hpFreq", "hpSlope", "lpOn", "lpFreq", "lpSlope",
                             "inputGain", "outputGain", "stereo", "bypass", "g10_01", "g10_10", "g15_15", "g31_01", "g31_31",
                             "phase", "linQuality", "gainComp", "gainCompWeight", "a1_on", "a1_freq", "a4_sens", "a1_stereo",
-                            "a4_source" })
+                            "a4_source", "a1_focus", "a4_focus" })
         CHECK (ids.count (id) == 1);
     CHECK (proc.getBypassParameter() != nullptr);
 }
@@ -628,4 +632,72 @@ TEST_CASE ("Plug-in processBlock cost with a flat curve (measurement)", "[.perf]
         }
         WARN ("processBlock flat, " << (variant == 0 ? "first instance" : "second instance") << ": " << 100.0 * best / 10.0 << " % of a core");
     }
+}
+
+TEST_CASE ("Detector focus: new instances focused; sessions and presets from before 0.5.0 load wide", "[plugin][adaptive]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor a, b;
+    CHECK (getParam (a.getValueTreeState(), "a1_focus") == 1.0f); // Focused
+    // A version 3 session (0.4.0): no focus parameter.
+    juce::MemoryBlock data;
+    a.getStateInformation (data);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (data.getData(), (int) data.getSize());
+    REQUIRE (xml != nullptr);
+    auto tree = juce::ValueTree::fromXml (*xml);
+    tree.setProperty ("stateVersion", 3, nullptr);
+    for (int i = tree.getNumChildren(); --i >= 0;)
+        if (tree.getChild (i).getProperty ("id").toString().endsWith ("_focus"))
+            tree.removeChild (i, nullptr);
+    juce::MemoryBlock v3;
+    juce::AudioProcessor::copyXmlToBinary (*tree.createXml(), v3);
+    b.setStateInformation (v3.getData(), (int) v3.getSize());
+    for (int k = 1; k <= 4; ++k)
+        CHECK (getParam (b.getValueTreeState(), "a" + juce::String (k) + "_focus") == 0.0f); // Wide
+    // A current session keeps its choice.
+    setParam (a.getValueTreeState(), "a2_focus", 0.0f);
+    a.getStateInformation (data);
+    ZygoteEqProcessor c;
+    c.setStateInformation (data.getData(), (int) data.getSize());
+    CHECK (getParam (c.getValueTreeState(), "a1_focus") == 1.0f);
+    CHECK (getParam (c.getValueTreeState(), "a2_focus") == 0.0f);
+    // A preset without the field (every preset written before 0.5.0) loads wide.
+    const juce::String preset = R"({ "schema": "zygote-eq-preset", "schemaVersion": 1, "name": "Old", "parameters": { "a1_on": true } })";
+    REQUIRE (c.getPresetManager().applyJson (preset, "Old").wasOk());
+    CHECK (getParam (c.getValueTreeState(), "a1_focus") == 0.0f);
+    CHECK (getParam (c.getValueTreeState(), "a1_on") == 1.0f);
+}
+
+TEST_CASE ("Threshold learning collects the band's detector level and gives its percentiles", "[plugin][adaptive]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor proc;
+    auto& s = proc.getValueTreeState();
+    setParam (s, "a1_on", 1.0f);
+    setParam (s, "a1_detect", 1.0f); // absolute: dBFS
+    setParam (s, "a1_range", 0.0f);  // learn without acting
+    proc.setPlayConfigDetails (2, 2, 48000.0, 512);
+    proc.prepareToPlay (48000.0, 512);
+    proc.startLearning (0, 2.0);
+    juce::AudioBuffer<float> buffer (2, 512);
+    juce::MidiBuffer midi;
+    juce::Random rng (3);
+    for (int blk = 0; blk < 48000 * 3 / 512; ++blk)
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 512; ++i)
+                buffer.setSample (c, i, 0.2f * (rng.nextFloat() - 0.5f));
+        proc.processBlock (buffer, midi);
+    }
+    const auto st = proc.getLearnStatus();
+    CHECK (st.band == 0);
+    CHECK (st.progress == 1.0f);
+    const double p10 = proc.learnedPercentileDb (0.10), p90 = proc.learnedPercentileDb (0.90);
+    INFO ("P10 " << p10 << " dBFS, P90 " << p90 << " dBFS");
+    CHECK (std::isfinite (p10));
+    CHECK (p90 >= p10);
+    CHECK (p90 < -10.0);  // white noise at -21 dBFS RMS, a 200 Hz band at Q 4 reads far below
+    CHECK (p10 > -80.0);
+    proc.cancelLearning();
+    CHECK (proc.getLearnStatus().band == -1);
 }

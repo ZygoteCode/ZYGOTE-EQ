@@ -21,8 +21,8 @@ AdaptivePanel::AdaptivePanel (juce::AudioProcessorValueTreeState& state)
         band.freq = std::make_unique<Knob> (state, id (a::freq), "Freq", kAdaptive, "Centre frequency of the band.");
         band.q = std::make_unique<Knob> (state, id (a::q), "Q", kAdaptive, "Bandwidth of the band (higher Q = narrower).");
         band.thresh = std::make_unique<Knob> (state, id (a::thresh), "Thresh", kAdaptive,
-                                              "Relative: dB above the spectral neighbourhood (half an octave either side). "
-                                              "Absolute: band level in dBFS.");
+                                              "Relative: dB above the spectral neighbourhood (pink noise reads about 0 dB). "
+                                              "Absolute: band level in dBFS. LEARN sets it from the material.");
         band.range = std::make_unique<Knob> (state, id (a::range), "Range", kAdaptive, "Largest cut or boost the band may apply.");
         band.attack = std::make_unique<Knob> (state, id (a::attack), "Attack", kAdaptive,
                                               "How fast the band acts (never faster than its own filter allows).");
@@ -36,6 +36,17 @@ AdaptivePanel::AdaptivePanel (juce::AudioProcessorValueTreeState& state)
         band.stereo = std::make_unique<ChoiceBox> (state, id (a::stereo), "",
                                                    "Channels the band detects from and acts on: both (linked), the mid or side signal, or "
                                                    "one channel only.");
+        band.focus = std::make_unique<ChoiceBox> (state, id (a::focus), "",
+                                                  "Relative detection. Focused: the detector listens at twice the band's Q and compares "
+                                                  "with neighbours at least an octave away, so a resonance stands out about twice as "
+                                                  "clearly. Wide: the detector of versions up to 0.4.0.");
+        band.learn.setTooltip ("Learn the threshold from the material: play a typical passage for 8 s with the band on; "
+                               "the threshold goes where the band acts on the loudest 10 % (cut) or the quietest 10 % (boost).");
+        band.learn.setClickingTogglesState (true);
+        band.learn.onClick = [this, b] {
+            if (onLearn)
+                onLearn (b, bands[(size_t) b].learn.getToggleState());
+        };
         band.source = std::make_unique<ChoiceBox> (state, id (a::source), "",
                                                    "Detector source: the band's own input, or the sidechain input (routed by the stereo "
                                                    "setting; with no sidechain connected the band does not act).");
@@ -54,7 +65,8 @@ AdaptivePanel::AdaptivePanel (juce::AudioProcessorValueTreeState& state)
         for (juce::Component* c : std::initializer_list<juce::Component*> { band.on.get(), band.freq.get(), band.q.get(), band.thresh.get(),
                                                                              band.range.get(), band.attack.get(), band.release.get(),
                                                                              band.sens.get(), band.dir.get(), band.detect.get(),
-                                                                             band.stereo.get(), band.source.get(), &band.listen, &band.delta })
+                                                                             band.focus.get(), band.stereo.get(), band.source.get(),
+                                                                             &band.listen, &band.delta, &band.learn })
             addAndMakeVisible (c);
     }
 }
@@ -69,8 +81,32 @@ void AdaptivePanel::setLive (const std::array<float, dsp::kNumAdaptiveBands>& ga
     relativeMode = relative;
     sidechainUse = usesSidechain;
     sidechainConnected = sidechainPresent;
-    for (const auto& b : bands)
-        repaint (b.meter);
+    for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
+    {
+        auto& band = bands[(size_t) b];
+        band.learn.setEnabled (enabled[(size_t) b] || band.learn.getToggleState());
+        band.focus->setEnabled (relativeMode[(size_t) b]);
+        repaint (band.meter);
+    }
+}
+
+void AdaptivePanel::setLearning (int band, float progress)
+{
+    for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
+    {
+        auto& button = bands[(size_t) b].learn;
+        const bool active = b == band;
+        button.setToggleState (active, juce::dontSendNotification);
+        button.setButtonText (active ? juce::String (juce::roundToInt (100.0f * progress)) + "%" : juce::String ("LEARN"));
+    }
+}
+
+void AdaptivePanel::showLearned (int band, double thresholdDb, bool relative)
+{
+    if (band < 0 || band >= dsp::kNumAdaptiveBands)
+        return;
+    bands[(size_t) band].learn.setTooltip ("Learned threshold: " + juce::String (thresholdDb, 1) + (relative ? " dB relative" : " dBFS")
+                                           + ". Click to learn again.");
 }
 
 void AdaptivePanel::setListening (int band, bool delta)
@@ -124,6 +160,7 @@ void AdaptivePanel::resized()
         auto header = a.removeFromTop (22);
         band.delta.setBounds (header.removeFromRight (28).reduced (1, 1));
         band.listen.setBounds (header.removeFromRight (56).reduced (1, 1));
+        band.learn.setBounds (header.removeFromRight (52).reduced (1, 1));
         band.on->setBounds (header);
         band.meter = a.removeFromTop (10).reduced (2, 0);
         a.removeFromTop (16); // read-out under the bar
@@ -131,8 +168,10 @@ void AdaptivePanel::resized()
         band.stereo->setBounds (routing.removeFromLeft (routing.getWidth() / 2).reduced (2, 1));
         band.source->setBounds (routing.reduced (2, 1));
         auto boxes = a.removeFromBottom (22);
-        band.dir->setBounds (boxes.removeFromLeft (boxes.getWidth() / 2).reduced (2, 1));
-        band.detect->setBounds (boxes.reduced (2, 1));
+        const int third = boxes.getWidth() / 3;
+        band.dir->setBounds (boxes.removeFromLeft (third).reduced (2, 1));
+        band.detect->setBounds (boxes.removeFromLeft (third).reduced (2, 1));
+        band.focus->setBounds (boxes.reduced (2, 1));
         a.removeFromBottom (2);
         const int rowH = a.getHeight() / 2;
         auto row1 = a.removeFromTop (rowH), row2 = a;

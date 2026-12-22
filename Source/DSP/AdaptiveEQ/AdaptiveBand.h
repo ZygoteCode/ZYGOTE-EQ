@@ -67,6 +67,11 @@ public:
     double delta (int lane, double x) noexcept;
 
     [[nodiscard]] double gainDb() const noexcept { return gain; }
+    /** Focused relative detection: the detector band-pass has twice the band's Q and the flanks sit at
+        f 2^(+-s), s = max(1, 2 BW) octaves, with the band's Q; the reading is corrected by
+        10 log10(I(Q) / I(2 Q)), I(Q) = 2 atan(sqrt(4 Q^2 - 1)) / sqrt(4 Q^2 - 1) the power of a
+        constant-Q band-pass on pink noise, so pink noise still reads about 0 dB (Q = 0.5: limit 2). */
+    static double pinkPower (double q) noexcept;
     /** Disabled and back at exactly 0 dB: the caller may skip the band (and reset() it on waking). */
     [[nodiscard]] bool isIdle() const noexcept { return ! settings.enabled && gain == 0.0; }
     [[nodiscard]] double detectorDb() const noexcept { return level; }
@@ -75,6 +80,7 @@ public:
 
 private:
     void design() noexcept;
+    double focusCorrectionDb = 0.0;
 
     double fs = 48000.0;
     Settings settings;

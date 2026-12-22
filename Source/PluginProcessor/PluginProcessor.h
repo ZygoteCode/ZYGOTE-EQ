@@ -11,6 +11,9 @@
 #include "Presets/PresetManager.h"
 #include "Utilities/SpscRing.h"
 
+#include <array>
+#include <cstdint>
+#include <limits>
 #include <mutex>
 
 namespace zygote::eq
@@ -107,6 +110,20 @@ public:
     void setAdaptiveListen (int band, bool delta) noexcept;
     [[nodiscard]] int getAdaptiveListenBand() const noexcept { return adaptiveListenBand.load(); }
     [[nodiscard]] bool isAdaptiveListenDelta() const noexcept { return adaptiveListenDelta.load(); }
+
+    // Threshold learning for one adaptive band (it must be on): its detector level is collected over a few
+    // seconds of non-silent input, then the editor sets the threshold to a percentile of what it heard.
+    static constexpr int kLearnBins = 720; // -120 .. +60 dB in 0.25 dB steps
+    void startLearning (int band, double seconds);
+    void cancelLearning() noexcept { learnBand.store (-1); }
+    struct LearnStatus
+    {
+        int band = -1;
+        float progress = 0.0f; // 0 .. 1
+    };
+    [[nodiscard]] LearnStatus getLearnStatus() const noexcept;
+    /** Level (dB) below which `fraction` of the collected readings lie; NaN when nothing was collected. */
+    [[nodiscard]] double learnedPercentileDb (double fraction) const noexcept;
 
     // ---- match EQ (message thread) -----------------------------------------------------------
     /** Captures: the reference from the input or the sidechain, the source (programme) from the input. */
@@ -225,6 +242,10 @@ private:
     std::atomic<bool> liveIsBlend { false }, suppressBlendTracking { false };
 
     std::atomic<int> adaptiveListenBand { -1 };
+    std::array<std::atomic<std::uint32_t>, kLearnBins> learnHistogram {};
+    std::atomic<int> learnBand { -1 }, learnCollected { 0 }, learnNeeded { 1 };
+    std::array<std::atomic<float>*, dsp::kNumAdaptiveBands> adaptiveOnRaw {};
+    void collectLearning (int numSamples) noexcept;
     std::atomic<bool> adaptiveListenDelta { false };
 
     // Match EQ: captures arrive through two rings (audio thread -> service thread).

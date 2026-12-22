@@ -39,7 +39,7 @@ void AdaptiveBand::setSettings (const Settings& s) noexcept
     n.releaseMs = std::clamp (sanitise (s.releaseMs), 10.0, 2000.0);
     n.sensitivity = std::clamp (sanitise (s.sensitivity), 0.25, 4.0);
     n.thresholdDb = std::clamp (sanitise (s.thresholdDb), -80.0, 40.0);
-    const bool redesign = n.frequency != settings.frequency || n.q != settings.q;
+    const bool redesign = n.frequency != settings.frequency || n.q != settings.q || n.focused != settings.focused || n.relative != settings.relative;
     settings = n;
     if (redesign)
         design(); // in place: the caller smooths frequency and Q, so the states stay meaningful
@@ -50,17 +50,30 @@ void AdaptiveBand::setSettings (const Settings& s) noexcept
     aRelease = onePoleCoefficient (std::max (settings.releaseMs * 1.0e-3, 4.0 * attack), fs);
 }
 
+double AdaptiveBand::pinkPower (double q) noexcept
+{
+    const double a2 = 4.0 * q * q - 1.0;
+    if (a2 <= 1.0e-12)
+        return 2.0;
+    const double a = std::sqrt (a2);
+    return 2.0 * std::atan (a) / a;
+}
+
 void AdaptiveBand::design() noexcept
 {
-    // Power averaging over about 8 cycles of the band's bandwidth B = f / Q: the level of band-limited
+    const bool focus = settings.focused && settings.relative;
+    const double detectorQ = focus ? 2.0 * settings.q : settings.q;
+    // Power averaging over about 8 cycles of the detector's bandwidth B = f / Q: the level of band-limited
     // noise measured over T seconds fluctuates with a relative spread of about 1/sqrt(B T), so a fixed
     // short window would trigger narrow low bands on plain noise. 5 ms ... 500 ms.
-    aEnv = onePoleCoefficient (std::clamp (8.0 * settings.q / settings.frequency, 0.005, 0.5), fs);
+    aEnv = onePoleCoefficient (std::clamp (8.0 * detectorQ / settings.frequency, 0.005, 0.5), fs);
     // Detector: magnitude-matched band-passes (band shape kept up to Nyquist, phase irrelevant for a level).
-    detBand.setCoefficients (design::bandPassMatched (settings.frequency, settings.q, fs));
-    // Flanks spaced by at least the band's own -3 dB bandwidth (2 asinh(1 / 2Q) / ln 2 octaves).
+    detBand.setCoefficients (design::bandPassMatched (settings.frequency, detectorQ, fs));
+    // Flanks spaced by at least the band's own -3 dB bandwidth (2 asinh(1 / 2Q) / ln 2 octaves); focused:
+    // twice that and at least an octave, so they stay clear of a resonance's skirts.
     const double bandwidthOctaves = 2.0 * std::asinh (1.0 / (2.0 * settings.q)) / std::log (2.0);
-    const double spacing = std::pow (2.0, std::max (0.5, bandwidthOctaves));
+    const double spacing = focus ? std::pow (2.0, std::max (1.0, 2.0 * bandwidthOctaves)) : std::pow (2.0, std::max (0.5, bandwidthOctaves));
+    focusCorrectionDb = focus ? 10.0 * std::log10 (pinkPower (settings.q) / pinkPower (detectorQ)) : 0.0;
     detLow.setCoefficients (design::bandPassMatched (std::max (5.0, settings.frequency / spacing), settings.q, fs));
     detHigh.setCoefficients (design::bandPassMatched (std::min (settings.frequency * spacing, 0.45 * fs), settings.q, fs));
     // Audio: exactly 1 at f0 (zero phase), so the parallel form reaches exactly the gain at f0.
@@ -83,6 +96,8 @@ void AdaptiveBand::detect (double x) noexcept
         envLow = lo * lo + aEnv * (envLow - lo * lo);
         envHigh = hi * hi + aEnv * (envHigh - hi * hi);
         l -= 10.0 * std::log10 (std::max (0.5 * (envLow + envHigh), 1.0e-20));
+        if (settings.focused)
+            l += focusCorrectionDb;
     }
     level = l;
 

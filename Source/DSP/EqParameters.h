@@ -73,6 +73,7 @@ struct AdaptiveSettings
     double sensitivity = 1.0;     // knee width W = 6 dB / sensitivity (0.25 .. 4)
     StereoMode stereo = StereoMode::Stereo; // channels the band detects from and acts on
     bool sidechain = false;       // detect from the sidechain input (routed by stereo) instead of the band input
+    bool focused = false;         // relative detection: detector at 2 Q, flanks at least an octave away (0.5.0); false = 0.4.0
 
     bool operator== (const AdaptiveSettings&) const = default;
 };

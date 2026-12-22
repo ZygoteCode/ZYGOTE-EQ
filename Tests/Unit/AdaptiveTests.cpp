@@ -4,6 +4,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <random>
 #include <vector>
 
@@ -183,4 +186,123 @@ TEST_CASE ("Adaptive band-pass variants against the analog prototype (measuremen
             CHECK (bpErr[1] <= bpErr[0]);
             CHECK (bellErr[2] <= bellErr[0]);
         }
+}
+
+namespace
+{
+/** Research model of the relative detector with free detector Q, flank spacing and flank Q. */
+struct DetectorModel
+{
+    Biquad band, low, high;
+    double aEnv = 0.0, eBand = 0.0, eLow = 0.0, eHigh = 0.0;
+    DetectorModel (double f, double qDetector, double spacing, double qFlank, double fs)
+    {
+        band.setCoefficients (design::bandPassMatched (f, qDetector, fs));
+        low.setCoefficients (design::bandPassMatched (std::max (5.0, f / spacing), qFlank, fs));
+        high.setCoefficients (design::bandPassMatched (std::min (f * spacing, 0.45 * fs), qFlank, fs));
+        aEnv = std::exp (-1.0 / (std::clamp (8.0 * qDetector / f, 0.005, 0.5) * fs));
+    }
+    double step (double x)
+    {
+        const double b = band.process (x), lo = low.process (x), hi = high.process (x);
+        eBand = b * b + aEnv * (eBand - b * b);
+        eLow = lo * lo + aEnv * (eLow - lo * lo);
+        eHigh = hi * hi + aEnv * (eHigh - hi * hi);
+        return 10.0 * std::log10 (std::max (eBand, 1.0e-20)) - 10.0 * std::log10 (std::max (0.5 * (eLow + eHigh), 1.0e-20));
+    }
+};
+} // namespace
+
+TEST_CASE ("Relative detector variants: contrast and noise spread (measurement)", "[.research]")
+{
+    const double fs = 48000.0;
+    const auto noise = pinkNoise ((int) (20 * fs), 77u, 0.05);
+    auto bw = [] (double q) { return 2.0 * std::asinh (1.0 / (2.0 * q)) / std::log (2.0); };
+    struct Variant
+    {
+        const char* name;
+        double qMul, minOct, octMul, flankQMul;
+    };
+    const Variant variants[] = { { "A wide (0.4.0)", 1.0, 0.5, 1.0, 1.0 },
+                                 { "B Qd 2Q, flanks >= 1 oct, 2 BW", 2.0, 1.0, 2.0, 1.0 },
+                                 { "C Qd 3Q, flanks >= 1 oct, 2 BW", 3.0, 1.0, 2.0, 1.0 },
+                                 { "D Qd 2Q, flanks >= 0.75 oct, 1.5 BW", 2.0, 0.75, 1.5, 1.0 },
+                                 { "E Qd 2Q, flanks >= 1 oct, 2 BW, flank Q/2", 2.0, 1.0, 2.0, 0.5 } };
+    for (double f : { 250.0, 1000.0, 5000.0 })
+        for (double q : { 1.0, 2.0, 4.0, 8.0 })
+            for (const auto& v : variants)
+            {
+                const double spacing = std::pow (2.0, std::max (v.minOct, v.octMul * bw (q)));
+                auto measure = [&] (double resonanceDb, double& mean, double& p5, double& p95) {
+                    DetectorModel d (f, v.qMul * q, spacing, v.flankQMul * q, fs);
+                    Biquad res;
+                    res.setCoefficients (design::peakingMatched (f, q, resonanceDb, fs));
+                    std::vector<double> readings;
+                    for (size_t n = 0; n < noise.size(); ++n)
+                    {
+                        const double l = d.step (resonanceDb != 0.0 ? res.process (noise[n]) : noise[n]);
+                        if (n > (size_t) (2 * fs) && n % 480 == 0)
+                            readings.push_back (l);
+                    }
+                    std::sort (readings.begin(), readings.end());
+                    double s = 0.0;
+                    for (double r : readings)
+                        s += r;
+                    mean = s / (double) readings.size();
+                    p5 = readings[readings.size() / 20];
+                    p95 = readings[readings.size() * 19 / 20];
+                };
+                double m0, a0, b0, m6, a6, b6, m12, a12, b12;
+                measure (0.0, m0, a0, b0);
+                measure (6.0, m6, a6, b6);
+                measure (12.0, m12, a12, b12);
+                std::printf ("%5.0f Hz Q%-2.0f %-44s noise %+5.2f [%+5.2f %+5.2f]  +6: %+5.2f (sep %+5.2f)  +12: %+5.2f (sep %+5.2f)\n", f, q, v.name,
+                             m0, a0, b0, m6 - m0, a6 - b0, m12 - m0, a12 - b0);
+                (void) b6;
+                (void) b12;
+            }
+}
+
+TEST_CASE ("Adaptive band: focused relative detection raises the contrast of a resonance (about doubles it up to Q 3)", "[adaptive]")
+{
+    const double fs = 48000.0;
+    const auto noise = pinkNoise ((int) (12 * fs), 21u, 0.05);
+    auto meanReading = [&] (bool focused, double resonanceDb, double f, double q) {
+        AdaptiveBand band;
+        band.prepare (fs);
+        AdaptiveBand::Settings s;
+        s.enabled = true;
+        s.relative = true;
+        s.focused = focused;
+        s.frequency = f;
+        s.q = q;
+        s.rangeDb = 0.0; // measure only
+        band.setSettings (s);
+        Biquad res;
+        res.setCoefficients (design::peakingMatched (f, q, resonanceDb, fs));
+        double sum = 0.0;
+        int count = 0;
+        for (size_t n = 0; n < noise.size(); ++n)
+        {
+            band.detect (resonanceDb != 0.0 ? res.process (noise[n]) : noise[n]);
+            if (n > (size_t) (2 * fs) && n % 64 == 0)
+            {
+                sum += band.detectorDb();
+                ++count;
+            }
+        }
+        return sum / count;
+    };
+    for (double f : { 300.0, 3000.0 })
+        for (double q : { 2.0, 6.0 })
+        {
+            const double wideNoise = meanReading (false, 0.0, f, q), wideRes = meanReading (false, 12.0, f, q);
+            const double focusNoise = meanReading (true, 0.0, f, q), focusRes = meanReading (true, 12.0, f, q);
+            INFO (f << " Hz Q " << q << ": wide " << wideNoise << " / " << wideRes << ", focused " << focusNoise << " / " << focusRes);
+            CHECK (std::abs (focusNoise) < 1.5);                                // pink noise still reads about 0 dB
+            CHECK (focusRes - focusNoise > (q <= 3.0 ? 1.6 : 1.3) * (wideRes - wideNoise)); // about doubled up to Q 3
+            CHECK (focusRes - focusNoise > 6.5);                                 // a +12 dB resonance reads over 6.5 dB
+        }
+    CHECK (AdaptiveBand::pinkPower (1.0) == Approx (2.0 * std::atan (std::sqrt (3.0)) / std::sqrt (3.0)));
+    CHECK (AdaptiveBand::pinkPower (0.5) == Approx (2.0));
 }

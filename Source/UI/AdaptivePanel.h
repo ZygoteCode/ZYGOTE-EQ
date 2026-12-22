@@ -30,13 +30,20 @@ public:
     /** A listening button was clicked: band, delta (or detector), on. */
     std::function<void (int band, bool delta, bool on)> onListen;
 
+    /** LEARN clicked: band, on (start) or off (cancel). */
+    std::function<void (int band, bool on)> onLearn;
+    /** Shows the band being learned (-1: none) and its progress (0 .. 1). */
+    void setLearning (int band, float progress);
+    /** The threshold learned for a band (shown in the button tooltip). */
+    void showLearned (int band, double thresholdDb, bool relative);
+
 private:
     struct Band
     {
         std::unique_ptr<Toggle> on;
         std::unique_ptr<Knob> freq, q, thresh, range, attack, release, sens;
-        std::unique_ptr<ChoiceBox> dir, detect, stereo, source;
-        juce::TextButton listen { "LISTEN" }, delta;
+        std::unique_ptr<ChoiceBox> dir, detect, focus, stereo, source;
+        juce::TextButton listen { "LISTEN" }, delta, learn { "LEARN" };
         juce::Rectangle<int> area, meter;
     };
 

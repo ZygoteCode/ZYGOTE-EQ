@@ -48,6 +48,8 @@ namespace adaptive
     // v3 (0.4.0)
     inline constexpr const char* stereo  = "stereo";
     inline constexpr const char* source  = "source";
+    // v4 (0.5.0)
+    inline constexpr const char* focus   = "focus";
 } // namespace adaptive
 juce::String adaptiveId (int band, const char* field);
 
@@ -61,7 +63,7 @@ bool isGlobalParameter (const juce::String& parameterId);
 juce::String bandId (dsp::LayoutId layout, int band);
 juce::String bandName (dsp::LayoutId layout, int band);
 
-inline constexpr int kStateVersion = 3;
+inline constexpr int kStateVersion = 4;
 inline constexpr std::array<double, dsp::kNumAdaptiveBands> kAdaptiveDefaultHz { 200.0, 800.0, 3000.0, 7000.0 };
 inline constexpr std::array<int, 8> kSlopes { 6, 12, 18, 24, 30, 36, 42, 48 };
 
@@ -117,6 +119,7 @@ private:
         std::atomic<float>* sens = nullptr;
         std::atomic<float>* stereo = nullptr;
         std::atomic<float>* source = nullptr;
+        std::atomic<float>* focus = nullptr;
     };
     std::array<AdaptiveRaw, dsp::kNumAdaptiveBands> adaptive {};
     std::array<std::array<std::atomic<float>*, dsp::kMaxBands>, dsp::kNumLayouts> gains {};

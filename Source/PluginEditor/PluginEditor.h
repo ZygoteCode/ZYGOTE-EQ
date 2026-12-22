@@ -46,6 +46,7 @@ public:
     void setDrawMode (bool on);
 
 private:
+    bool learnRelative = true; // detection mode of the band being learned
     void timerCallback() override { refreshFromProcessor(); }
     void recomputeCurves (const dsp::EqParameters& p);
     void updateOverlays (const dsp::EqParameters& p);

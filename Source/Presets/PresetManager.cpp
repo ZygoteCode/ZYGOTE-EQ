@@ -156,6 +156,8 @@ juce::Result PresetManager::applyJson (const juce::String& text, const juce::Str
         const auto pid = ranged->getParameterID();
         float normalised = ranged->getDefaultValue();
         const auto value = params[juce::Identifier (pid)];
+        if (value.isVoid() && pid.endsWith (juce::String ("_") + params::adaptive::focus))
+            normalised = 0.0f; // presets from before 0.5.0 were tuned with the wide detector
         if (! value.isVoid())
         {
             if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (ranged); choice != nullptr && value.isString())
