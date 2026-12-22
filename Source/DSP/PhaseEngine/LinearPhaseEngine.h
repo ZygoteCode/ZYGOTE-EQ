@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <vector>
 
 namespace zygote::eq::dsp
@@ -86,6 +87,20 @@ public:
     /** Designs and loads a response when one is wanted, a slot is offered and the curve, the quality
         or the request changed. p must be sanitised as by EqProcessor. Returns true if it loaded. */
     bool service (const EqParameters& p, GraphicSolver& solver) noexcept;
+    /** What the last designed response really does (window method, corrected at the fader centres), for
+        the display: amplitude on a log grid, and the largest deviation from the design at the centres. */
+    struct Realised
+    {
+        static constexpr int kPoints = 192;
+        std::array<float, kPoints> hz {}, db {};
+        float worstCentreDb = 0.0f;
+        int quality = -1;
+        std::uint32_t version = 0;
+        bool valid = false;
+    };
+    /** Any thread but the audio thread. */
+    void getRealised (Realised& out) const;
+
     /** Synchronous design into slot 0 and immediate playback (prepare time: no audio, no service). */
     void designNow (const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept;
 
@@ -108,6 +123,10 @@ private:
     bool crossFeeding = false;
     int crossFed = 0;
     std::vector<double> groupMagnitude, gridLL, gridLR, gridRL, gridRR; // service thread scratch
+    float lastWorstCentreDb = 0.0f;
+    void publishRealised (int n, LinearQuality q) noexcept;
+    mutable std::mutex realisedLock;
+    Realised realised;
     std::array<FirDesigner, kNumLinearQualities> designers;
     std::vector<double> ir;
     std::array<std::array<double, kMaxChunk>, kMaxChannels> out0 {}, out1 {};

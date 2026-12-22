@@ -327,9 +327,36 @@ void LinearPhaseEngine::load (int slot, const EqParameters& p, GraphicSolver& so
     auto& designer = designers[(std::size_t) qi];
     if (! designer.isPrepared() || designer.size() != n)
         designer.prepare (log2Of (n), kFirOversample); // first use of this quality (service thread or prepare time)
-    designer.designLinearWindowed (design, fs, kFirTaper, ir.data());
+    // Window method, pre-compensated so the FIR meets the design at the fader centres (never worse).
+    const auto& bl = bandLayout (p.layout);
+    lastWorstCentreDb = (float) designer.designLinearCorrected (design, fs, kFirTaper, bl.centreHz.data(), bl.numBands, ir.data());
     for (int c = 0; c < channels; ++c)
         conv[(std::size_t) c].setImpulseResponse (slot, ir.data(), n);
+}
+
+void LinearPhaseEngine::publishRealised (int n, LinearQuality q) noexcept
+{
+    Realised r;
+    const double top = 0.49 * fs;
+    for (int i = 0; i < Realised::kPoints; ++i)
+    {
+        const double f = 10.0 * std::pow (top / 10.0, (double) i / (Realised::kPoints - 1));
+        const double a = std::abs (FirDesigner::symmetricAmplitude (ir.data(), n, f, fs));
+        r.hz[(std::size_t) i] = (float) f;
+        r.db[(std::size_t) i] = (float) (20.0 * std::log10 (std::max (a, 1.0e-9)));
+    }
+    r.worstCentreDb = lastWorstCentreDb;
+    r.quality = static_cast<int> (q);
+    r.valid = true;
+    std::lock_guard<std::mutex> lock (realisedLock);
+    r.version = realised.version + 1;
+    realised = r;
+}
+
+void LinearPhaseEngine::getRealised (Realised& out) const
+{
+    std::lock_guard<std::mutex> lock (realisedLock);
+    out = realised;
 }
 
 void LinearPhaseEngine::loadMatrix (int slot, const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept
@@ -419,6 +446,9 @@ bool LinearPhaseEngine::service (const EqParameters& p, GraphicSolver& solver) n
     readyQuality.store (want, std::memory_order_relaxed);
     freeSlot.store (-1, std::memory_order_relaxed);
     readySlot.store (slot, std::memory_order_release);
+    // After the hand-over, so the audio never waits for it: what the new response really does.
+    if (! slotMatrix[(std::size_t) slot])
+        publishRealised (firLength (fs, static_cast<LinearQuality> (want)), static_cast<LinearQuality> (want));
     return true;
 }
 
@@ -450,6 +480,8 @@ void LinearPhaseEngine::designNow (const EqParameters& p, GraphicSolver& solver,
     lastDesignedQuality = static_cast<int> (q);
     lastRequestServed = requestCounter.load();
     haveDesigned = true;
+    if (! slotMatrix[0])
+        publishRealised (firLength (fs, q), q);
     offer (1);
     reset();
 }

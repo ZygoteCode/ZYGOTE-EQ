@@ -44,6 +44,20 @@ public:
     /** Window method on any real zero-phase response (signs allowed): grid[k] = H(k fs / gridSize()),
         k = 0 .. gridSize() / 2 (per-fader stereo placement builds its 2 x 2 responses this way). */
     void designLinearWindowedFromGrid (const double* grid, double taper, double* ir) noexcept;
+
+    /** Window method with the response at given frequencies (the fader centres) corrected to the design's:
+        the window smooths narrow details (resolution about fs / N), so the response sent to the window is
+        pre-compensated by a correction curve, piecewise linear in dB over log frequency through the
+        centres, refined while the realised FIR gets closer to the design at the centres (damped fixed-point
+        iteration that keeps the best pass, the plain design included, so the result is never worse than
+        the window method alone; at most kCorrectionIterations passes, corrections within
+        +-kMaxCorrectionDb). Returns the largest remaining deviation at the centres (dB). */
+    double designLinearCorrected (const EqDesign& design, double fs, double taper, const double* centresHz, int numCentres,
+                                  double* ir) noexcept;
+    static constexpr int kCorrectionIterations = 16;
+    static constexpr double kMaxCorrectionDb = 12.0;
+    /** Amplitude of a symmetric (linear-phase) FIR of n taps at frequency f, delay n / 2 removed (sign kept). */
+    static double symmetricAmplitude (const double* ir, int n, double f, double fs) noexcept;
     [[nodiscard]] int gridSize() const noexcept { return m; }
     /** |H| of a design at k fs / points, k = 0 .. points / 2 (DC and Nyquist just inside the band). */
     static void sampleMagnitude (const EqDesign& design, double fs, int points, double* out) noexcept;
@@ -54,6 +68,7 @@ private:
     std::unique_ptr<RealFft> fft, fftOver;
     std::vector<double> magnitude, buffer, magnitudeOver, bufferOver;
     std::vector<std::complex<double>> bins, binsOver;
+    std::vector<double> corrected, gridPosition, bestIr; // pre-compensated grid, bin positions, best FIR (designLinearCorrected)
 };
 
 } // namespace zygote::eq::dsp

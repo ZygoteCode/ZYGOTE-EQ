@@ -12,7 +12,7 @@ adaptive/three-bands 94ef6342070f0757 -18.898859 0.461101443
 audition/bandpass b90b3fffc5597e39 -30.573790 0.306572288
 automation/bypass dc535d82aeb622ad -17.963085 0.499378592
 automation/layout-and-stereo 7650f16588cf08a4 -18.391346 0.507411897
-automation/phase-switch 68ec2246517afcaa -17.421502 0.509857774
+automation/phase-switch 67135b97873a6b3e -17.421325 0.509870052
 automation/sliders-and-gains e57738daa5c473b0 -18.579319 0.531637669
 blocks/1000/vocal eb674f7cb58ecfe0 -17.382131 0.507411897
 blocks/64/vocal eb674f7cb58ecfe0 -17.382131 0.507411897
@@ -20,10 +20,10 @@ gaincomp/curve-k e56af8aca8f30c8f -16.951930 0.580877304
 gaincomp/curve-rms 245e6c868adaf8c2 -16.384368 0.620101154
 gaincomp/program-k 08287bd2d3922d82 -17.078053 0.615758717
 gaincomp/program-rms feb38cc9988ef200 -17.203850 0.613441169
-lin/31/precision/random/high/mid a4e36dfe6b871632 -16.392936 0.631825209
+lin/31/precision/random/high/mid 4fad14328f2e4783 -16.048614 0.666518629
 lin/31/precision/vocal/high 37c9993742d603aa -17.711674 0.509864569
 lin/31/precision/vocal/max cbacd6c5e9332369 -18.062800 0.509860575
-lin/31/precision/vocal/standard d07689647d92ed2a -17.531617 0.509857774
+lin/31/precision/vocal/standard 82a248cbedafade0 -17.531255 0.509870052
 lin/31/precision/vocal/ultra 8f123ce5d787a8fb -18.898020 0.509860039
 min/10/classic/alternating 165e2edf3c2ff9b0 -17.366377 0.510865569
 min/10/classic/random f51aa28ca067e468 -20.016472 0.43705076

@@ -4,6 +4,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <vector>
 
 using namespace zygote::eq::dsp;
@@ -111,4 +114,58 @@ TEST_CASE ("Mixed-phase FIR keeps the magnitude; alpha = 1 approaches the minimu
     }
     INFO ("relative error energy " << err / ref);
     CHECK (err / ref < 1.0e-4);
+}
+
+TEST_CASE ("Linear-phase FIR corrected at the fader centres (measurement)", "[.research]")
+{
+    using namespace zygote::eq::dsp;
+    const double fs = 48000.0;
+    const auto& bl = bandLayout (LayoutId::Third31);
+    struct Pattern { const char* name; double (*gain) (int b); };
+    const Pattern patterns[] = {
+        { "smooth 6", [] (int b) { return 6.0 * std::sin (b * 0.35); } },
+        { "alt +-6", [] (int b) { return (b % 2 == 0) ? 6.0 : -6.0; } },
+        { "alt +-12", [] (int b) { return (b % 2 == 0) ? 12.0 : -12.0; } },
+        { "random +-12", [] (int b) { return 12.0 * std::sin (b * 2.39996 + 1.0) * std::cos (b * 0.77); } },
+    };
+    for (int qi = 0; qi < kNumLinearQualities; ++qi)
+    {
+        const int n = LinearPhaseEngine::firLength (fs, static_cast<LinearQuality> (qi));
+        int order = 0;
+        while ((1 << order) < n)
+            ++order;
+        FirDesigner designer;
+        designer.prepare (order, LinearPhaseEngine::kFirOversample);
+        std::vector<double> ir ((size_t) n);
+        for (const auto& pat : patterns)
+        {
+            EqParameters p;
+            for (int b = 0; b < bl.numBands; ++b)
+                p.gains[(size_t) static_cast<int> (LayoutId::Third31)][(size_t) b] = pat.gain (b);
+            GraphicSolver solver;
+            const auto design = makeDesign (p, fs, solver);
+            auto worstAt = [&] (double& rms) {
+                double worst = 0.0, sum = 0.0;
+                for (int b = 0; b < bl.numBands; ++b)
+                {
+                    const double f = bl.centreHz[(size_t) b];
+                    const double want = design.magnitudeDb (f, fs);
+                    const double got = 20.0 * std::log10 (std::max (std::abs (FirDesigner::symmetricAmplitude (ir.data(), n, f, fs)), 1.0e-9));
+                    worst = std::max (worst, std::abs (want - got));
+                    sum += (want - got) * (want - got);
+                }
+                rms = std::sqrt (sum / bl.numBands);
+                return worst;
+            };
+            designer.designLinearWindowed (design, fs, LinearPhaseEngine::kFirTaper, ir.data());
+            double rmsBefore = 0.0, rmsAfter = 0.0;
+            const double before = worstAt (rmsBefore);
+            const auto t0 = std::chrono::steady_clock::now();
+            designer.designLinearCorrected (design, fs, LinearPhaseEngine::kFirTaper, bl.centreHz.data(), bl.numBands, ir.data());
+            const double ms = 1000.0 * std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+            const double after = worstAt (rmsAfter);
+            std::printf ("quality %d (%6d taps) %-12s centres: before %6.2f dB (rms %5.2f)   after %6.2f dB (rms %5.2f)   %.1f ms\n", qi, n, pat.name,
+                         before, rmsBefore, after, rmsAfter, ms);
+        }
+    }
 }

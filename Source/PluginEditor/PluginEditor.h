@@ -48,6 +48,8 @@ public:
 
 private:
     bool learnRelative = true; // detection mode of the band being learned
+    float linearWorstDb = 0.0f;       // linear phase: largest FIR deviation at a band centre
+    std::uint32_t realisedVersion = 0; // last FIR response shown
     void timerCallback() override { refreshFromProcessor(); }
     void recomputeCurves (const dsp::EqParameters& p);
     void updateOverlays (const dsp::EqParameters& p);

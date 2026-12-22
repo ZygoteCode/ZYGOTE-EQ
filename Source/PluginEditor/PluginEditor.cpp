@@ -496,6 +496,32 @@ void ZygoteEqEditor::recomputeCurves (const dsp::EqParameters& p)
         if (total > peakDb) { peakDb = total; peakHz = (float) f; }
         troughDb = std::min (troughDb, total);
     }
+    // Linear phase: the display shows what the FIR really does (the window limits the resolution at low
+    // frequencies; the design is corrected at the fader centres, the rest is shown as it is).
+    linearWorstDb = 0.0f;
+    if (p.phase == dsp::PhaseMode::Linear)
+    {
+        dsp::LinearPhaseEngine::Realised r;
+        processor.getLinearRealised (r);
+        realisedVersion = r.version;
+        if (r.valid && r.quality == static_cast<int> (p.linearQuality))
+        {
+            const double lo = std::log ((double) r.hz.front()), span = std::log ((double) r.hz.back()) - lo;
+            peakDb = -1000.0f;
+            troughDb = 1000.0f;
+            for (int i = 0; i < kDisplayPoints; ++i)
+            {
+                const double pos = juce::jlimit (0.0, (double) (r.kPoints - 1), (std::log ((double) cv.freqs[(size_t) i]) - lo) / span * (r.kPoints - 1));
+                const int j = juce::jmin ((int) pos, r.kPoints - 2);
+                const float t = (float) (pos - j);
+                const float v = r.db[(size_t) j] + t * (r.db[(size_t) j + 1] - r.db[(size_t) j]);
+                cv.actual[(size_t) i] = v;
+                if (v > peakDb) { peakDb = v; peakHz = cv.freqs[(size_t) i]; }
+                troughDb = std::min (troughDb, v);
+            }
+            linearWorstDb = r.worstCentreDb;
+        }
+    }
     double maxDeviation = 0.0;
     for (int b = 0; b < layout.numBands; ++b)
     {
@@ -537,6 +563,13 @@ void ZygoteEqEditor::recomputeCurves (const dsp::EqParameters& p)
     else
         s << "neighbouring bands add up: up to " << juce::String (maxDeviation, 1) << " dB away from the sliders at the centres";
     s << "   |   curve peak " << juce::String (peakDb, 1) << " dB at " << hz (peakHz) << ", lowest " << juce::String (troughDb, 1) << " dB";
+    if (linearWorstDb > 0.5f)
+    {
+        // The FIR of this quality cannot follow the curve at some band centre (too fine for its length).
+        s << "   |   LINEAR " << params::qualityChoices()[static_cast<int> (p.linearQuality)].toUpperCase() << ": up to "
+          << juce::String (linearWorstDb, 1) << " dB from the curve at a band centre (a longer quality resolves it)";
+        statusColour = c::meterMid;
+    }
     if (p.hasRoutedFaders())
     {
         // Per-fader placement: the display shows every fader together; say where they act.
@@ -782,6 +815,14 @@ void ZygoteEqEditor::refreshFromProcessor()
                          || p.hpFreq != lastParams.hpFreq || p.hpSlope != lastParams.hpSlope || p.lpOn != lastParams.lpOn
                          || p.lpFreq != lastParams.lpFreq || p.lpSlope != lastParams.lpSlope || p.routes != lastParams.routes
                          || p.stereo != lastParams.stereo;
+    if (! changed && haveParams && p.phase == dsp::PhaseMode::Linear)
+    {
+        // A new FIR arrived from the service thread: show what it does.
+        dsp::LinearPhaseEngine::Realised r;
+        processor.getLinearRealised (r);
+        if (r.version != realisedVersion)
+            recomputeCurves (lastParams);
+    }
     if (changed)
     {
         bands.repaint(); // placement tags

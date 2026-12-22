@@ -113,6 +113,8 @@ public:
     [[nodiscard]] bool isCrossfading() const noexcept { return fading; }
     [[nodiscard]] bool isLinearPlaying() const noexcept { return phaseLinear; }
     [[nodiscard]] bool isPhaseSwitching() const noexcept { return phaseFade != PhaseFade::None; }
+    /** Linear phase: what the last designed FIR really does (any thread but the audio thread). */
+    void getLinearRealised (LinearPhaseEngine::Realised& out) const { linear.getRealised (out); }
 
 private:
     struct StructureKey

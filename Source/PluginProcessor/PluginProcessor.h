@@ -112,6 +112,8 @@ public:
     void setAdaptiveListen (int band, bool delta) noexcept;
     [[nodiscard]] int getAdaptiveListenBand() const noexcept { return adaptiveListenBand.load(); }
     [[nodiscard]] bool isAdaptiveListenDelta() const noexcept { return adaptiveListenDelta.load(); }
+    /** Linear phase: what the designed FIR really does (message thread). */
+    void getLinearRealised (dsp::LinearPhaseEngine::Realised& out) const { eq.getLinearRealised (out); }
 
     // Threshold learning for one adaptive band (it must be on): its detector level is collected over a few
     // seconds of non-silent input, then the editor sets the threshold to a percentile of what it heard.
