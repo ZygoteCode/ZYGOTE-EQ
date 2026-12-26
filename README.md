@@ -190,6 +190,9 @@ plug-in validators, calibration of the detector and problem-finder thresholds on
 builds (they need a Mac and Avid's signing tools), and mixed phase, multirate linear phase and non-uniform partitioned
 convolution once a legal review of the related patents is done. See [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md).
 
+A study of where machine learning would really help - and where it would not - is in [docs/AI_STUDY.md](docs/AI_STUDY.md)
+(Italian). Nothing in it is implemented or trained yet.
+
 ## Prior art and references
 
 Band-interaction compensation is established research: J. S. Abel & D. P. Berners (ICMC 2004); V. Välimäki & J. Liski,

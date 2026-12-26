@@ -238,3 +238,16 @@ Obiettivo: niente di essenziale mancante, latenza minima, nessuna regressione.
 - **Viste di fase e ritardo di gruppo**, dimensione dell'interfaccia (via `setScaleFactor`, moltiplicata per la scala
   dell'host), nota musicale nell'hover, loudness SSE2 identico al bit (test con un terzo canale muto).
 - Baseline: 11 scenari nuovi (fase naturale, qualità corte, Character); i 74 della 0.5.0 invariati al bit.
+
+## 2026-12-26 — Studio sull'intelligenza artificiale
+
+Richiesta: capire dove una rete, anche piccola, alzerebbe davvero la qualità, sia su una breve registrazione sia in tempo
+reale accanto al DSP. Solo studio e documentazione.
+
+- **Metodo**: sei ricerche in parallelo (prodotti, equalizzazione automatica, sorgenti dentro un mix, preferenze, matematica,
+  brevetti), cifre decisive e licenze dei dati ricontrollate sulle pagine originali, formule ricavate a mano, una revisione
+  indipendente del testo. Le note grezze su prodotti e brevetti restano fuori dal repository.
+- **Risultato** (`AI_STUDY.md`): le reti hanno senso solo dove devono sapere qualcosa che il segnale da solo non dice, cioè di
+  chi è l'energia di una banda e come dovrebbe suonare quella voce. Dove una formula basta, niente rete.
+- **Non fatto**: nessuna implementazione, nessun addestramento, nessuna misura. Il numero che decide il fader per sorgente
+  (quanto le sorgenti si coprono nelle bande dei fader) in letteratura non c'è: è la prima misura della Fase 0.

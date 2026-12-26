@@ -30,3 +30,6 @@ Research/notes/patents_*.md
 Research/Compare/results_*/
 # Editor snapshots written by the [.snapshot] test
 snapshots/
+
+# Private notes: competitors, patents, raw research (publishing them is the owner's decision)
+/docs/private/
