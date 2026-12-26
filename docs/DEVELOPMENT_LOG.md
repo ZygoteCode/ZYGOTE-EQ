@@ -249,5 +249,11 @@ reale accanto al DSP. Solo studio e documentazione.
   indipendente del testo. Le note grezze su prodotti e brevetti restano fuori dal repository.
 - **Risultato** (`AI_STUDY.md`): le reti hanno senso solo dove devono sapere qualcosa che il segnale da solo non dice, cioè di
   chi è l'energia di una banda e come dovrebbe suonare quella voce. Dove una formula basta, niente rete.
+- **La revisione indipendente** ha rifatto a mano tutte le formule e ha trovato dodici punti, tutti corretti. I più gravi: una
+  misura della Fase 0 che si poteva superare senza separare niente, un limite al rischio che non valeva fader per fader,
+  dati con un solo microfono dove ne servono molti, e un metodo del 2011 senza reti che è il vero rivale da battere.
+- **Difetto trovato nel plug-in**: i fader dinamici vicini si sommano senza una soluzione comune. Tre fader a −12 dB danno al
+  centro circa −27 dB con la polarità capovolta (calcolato dalla formula e dal codice). I test provano una banda alla volta.
+  Segnato fra i problemi noti nel CHANGELOG e nel manuale, da correggere.
 - **Non fatto**: nessuna implementazione, nessun addestramento, nessuna misura. Il numero che decide il fader per sorgente
   (quanto le sorgenti si coprono nelle bande dei fader) in letteratura non c'è: è la prima misura della Fase 0.

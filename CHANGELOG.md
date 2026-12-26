@@ -3,6 +3,15 @@
 All notable changes to ZYGOTE EQ are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Known issues
+- **Dynamic faders next to each other** (0.5.0 and 0.6.0): the moving gains are added in parallel without solving the band
+  interaction, so neighbouring bands that act together overshoot. Three adjacent faders cutting 12 dB each give about
+  -27 dB with inverted polarity at the centre one and about -6.5 dB at the outer two (calculated from the formula, not
+  measured yet). Until it is fixed, use small ranges or dynamic faders at least one octave apart. Static faders are not
+  affected.
+
 ## [0.6.0] - 2026-12-22
 
 Natural phase at 64 samples of latency (1.3 ms), linear phase down to 256 samples, surround up to 9.1.6,

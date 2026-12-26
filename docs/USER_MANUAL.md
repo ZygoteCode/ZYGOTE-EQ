@@ -209,7 +209,11 @@ mostra cosa sta facendo la banda in quel momento, e la curva del display include
 - **Absolute**: la soglia è un livello in dBFS, come un dynamic EQ classico.
 
 Le bande dinamiche sono passa-banda a fase zero sui centri dei fader, in parallelo sull'uscita dell'equalizzatore: una
-banda da sola raggiunge esattamente il suo guadagno al centro; più bande vicine attive insieme si sommano. Dal menu del
+banda da sola raggiunge esattamente il suo guadagno al centro; più bande vicine attive insieme si sommano.
+**Attenzione alle corse ampie su fader vicini** (difetto noto, 0.5.0–0.6.0): la somma non è corretta come nei fader
+statici. Tre fader dinamici vicini che tagliano tutti 12 dB danno al centro circa −27 dB con la polarità capovolta, e circa
+−6.5 dB ai lati (calcolato dalla formula). Fino alla correzione conviene usare corse piccole, oppure fader dinamici distanti
+almeno un'ottava. Dal menu del
 clic destro sullo spettro (§5) si può rendere dinamico il fader più vicino a un picco.
 
 ## 14c. Posizione stereo per fader

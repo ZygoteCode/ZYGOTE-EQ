@@ -467,7 +467,7 @@ valore di fine rampa.
 
 Audio, in parallelo sull'uscita dell'equalizzatore: y = x + Σ_k (K_k − 1) BP_k(x), con BP_k il passa-banda a fase zero
 al centro (poli invarianti all'impulso, risposta esattamente 1 al centro, `bandPassMatchedZeroPhase`) e Q_b: una banda
-da sola raggiunge esattamente g_k al centro; bande vicine attive insieme si sommano (forma parallela, stabile per
+da sola raggiunge esattamente g_k al centro; bande vicine attive insieme si sommano, anche molto più del dovuto (difetto noto: `AI_STUDY.md` §6.1; forma parallela, stabile per
 costruzione: i coefficienti non cambiano mentre g si muove). Instradamento come il modo stereo dell'equalizzatore;
 rilevamento sull'ingresso allineato alla latenza (o sulla sidechain). Spento, o con ogni R_k = 0 e ogni g_k già a 0 dB,
 il modulo non calcola nulla e l'uscita è identica bit per bit a quella senza fader dinamici.
