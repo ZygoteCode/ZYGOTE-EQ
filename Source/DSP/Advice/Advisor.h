@@ -87,6 +87,7 @@ public:
         EqParameters current;         // what plays now: the advice is added to it
         const Signature* signature = nullptr; // a sound to come closer to, instead of the usual shapes
         bool colourOnly = false;      // and nothing else
+        bool lookOnly = false;        // finds, but tries nothing: a tenth of the work, for marks that follow the music
         ParallelFor parallel;         // empty: one after the other
         std::atomic<float>* progress = nullptr;
         const std::atomic<bool>* stop = nullptr;

@@ -166,6 +166,7 @@ private:
     void updateHint();
     void updatePeaks (Pt p);
     void updateFindings (double now);
+    void showFindings (const dsp::Advice& advice);
     void changed();
 
     void put (int band, params::Field f, double value);

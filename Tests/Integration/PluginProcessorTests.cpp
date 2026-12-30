@@ -396,12 +396,11 @@ TEST_CASE ("A/B/C morph blends the stored slots without changing them; store kee
 
 // ---- analysis, match, side-chain ------------------------------------------------------------------
 
-TEST_CASE ("Loudness and analysis data reach the interface", "[plugin]")
+TEST_CASE ("Loudness data reach the interface", "[plugin]")
 {
     juce::ScopedJuceInitialiser_GUI juce;
     ZygoteEqProcessor proc;
     prepare (proc, 48000.0, 480);
-    proc.setAnalysisEnabled (true, true);
     juce::AudioBuffer<float> buffer (2, 480);
     juce::Random rng (3);
     play (proc, buffer, 500, [&] (juce::AudioBuffer<float>& b, int) {
@@ -413,11 +412,6 @@ TEST_CASE ("Loudness and analysis data reach the interface", "[plugin]")
     const auto& m = proc.getMeters();
     CHECK (m.inMomentary.load() > -40.0f);
     CHECK (m.outShortTerm.load() == Approx (m.inShortTerm.load()).margin (0.01)); // flat curve
-    double seconds = 0.0;
-    (void) proc.getProblems (seconds);
-    CHECK (seconds > 3.0);
-    for (const auto& c : proc.getResonanceCandidates()) // white noise: nothing worth suggesting
-        CHECK (c.confidence < 0.6);
 }
 
 TEST_CASE ("Match: the bands it makes bring the sound to the reference; captures survive the session", "[plugin][match]")

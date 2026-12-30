@@ -1050,37 +1050,50 @@ TEST_CASE ("A peak of the spectrum can be pulled; the band is as wide as the pea
     CHECK (h.band (0).q == Approx (6.0).epsilon (0.25));
 }
 
-TEST_CASE ("Assist: a resonance is marked on the graph and a click corrects it", "[graph]")
+TEST_CASE ("Assist: what stands in the way is marked on the graph and a click corrects it", "[graph][advice]")
 {
     Bench t;
     auto& h = *t.hand;
+    t.proc.setEditorOpen (true);
     h.graph.setAssist (true);
+    // A voice through something that rings at 1.8 kHz, and a hum.
+    auto x = talking (12.0, 3);
     dsp::Biquad resonance;
-    resonance.setCoefficients (dsp::design::peakingMatched (1800.0, 12.0, 14.0, 48000.0));
-    juce::Random rng (4);
+    resonance.setCoefficients (dsp::design::peakingMatched (1800.0, 8.0, 17.0, 48000.0));
     juce::AudioBuffer<float> buffer (2, 512);
-    play (t.proc, buffer, 1200, [&] (juce::AudioBuffer<float>& b, int) {
-        for (int i = 0; i < 512; ++i)
+    long n = 0;
+    play (t.proc, buffer, (int) x.size() / 512, [&] (juce::AudioBuffer<float>& b, int) {
+        for (int i = 0; i < 512; ++i, ++n)
         {
-            const auto v = (float) resonance.process (0.1 * (rng.nextDouble() - 0.5));
+            const auto v = (float) (resonance.process (x[(std::size_t) n]) + 0.0015 * std::sin (dsp::kTwoPi * 7000.0 * (double) n / 48000.0));
             b.setSample (0, i, v);
             b.setSample (1, i, v);
         }
     });
-    h.wait (0.5);
-    int mark = -1;
-    for (int i = 0; i < (int) h.state().marks.size(); ++i)
-        if (h.state().marks[(std::size_t) i].kind == ui::GraphMark::Kind::Resonance && std::abs (h.state().marks[(std::size_t) i].hz - 1800.0) < 60.0)
-            mark = i;
-    REQUIRE (mark >= 0);
-    h.click ({ h.plane().x (h.state().marks[(std::size_t) mark].hz), ui::markY (h.plane(), ui::GraphMark::Kind::Resonance) });
+    const auto look = [&] {
+        h.wait (3.0);
+        t.proc.getAdvice().wait();
+        h.wait (0.02);
+    };
+    const auto find = [&] (double hz) {
+        for (int i = 0; i < (int) h.state().marks.size(); ++i)
+            if (std::abs (std::log2 (h.state().marks[(std::size_t) i].hz / hz)) < 0.07)
+                return i;
+        return -1;
+    };
+    look();
+    REQUIRE (find (1800.0) >= 0);
+    REQUIRE (find (7000.0) >= 0);
+    h.click ({ h.plane().x (h.state().marks[(std::size_t) find (1800.0)].hz), ui::markY (h.plane(), ui::GraphMark::Kind::Resonance) });
     REQUIRE (h.count() == 1);
-    CHECK (h.band (0).frequency == Approx (1800.0).epsilon (0.03));
-    CHECK (h.band (0).gainDb < -4.0);
-    h.wait (0.5);
-    for (const auto& m : h.state().marks)
-        CHECK_FALSE ((m.kind == ui::GraphMark::Kind::Resonance && std::abs (m.hz - 1800.0) < 60.0)); // handled
+    CHECK (h.band (0).frequency == Approx (1800.0).epsilon (0.05));
+    CHECK (h.band (0).gainDb < -3.0);
+    CHECK (find (1800.0) < 0); // gone at once
+    look();
+    CHECK (find (7000.0) >= 0); // the other one stays
     h.graph.setAssist (false);
+    CHECK (h.state().marks.empty());
+    look();
     CHECK (h.state().marks.empty());
 }
 

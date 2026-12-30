@@ -97,7 +97,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     modelButton.onClick = [this] { showModelMenu(); };
     sketchButton.setTooltip ("Draw the curve by hand (D): bands follow the stroke");
     sketchButton.onClick = [&mouse] { mouse.setSketchMode (! mouse.state().sketchMode); };
-    assistButton.setTooltip ("Listens to the music and marks resonances and problems on the graph; click a mark to correct it");
+    assistButton.setTooltip ("Keeps listening and marks what stands in the way on the graph; click a mark to correct it");
     assistButton.onClick = [&mouse] { mouse.setAssist (! mouse.options().assist); };
     adviceButton.setTooltip ("Tries settings on what you have just played and proposes what helps; learns your sound and your taste");
     adviceButton.onClick = [this] { showAdviceMenu(); };
@@ -184,7 +184,6 @@ ZygoteEqEditor::~ZygoteEqEditor()
     saveUiSetting ("height", getHeight());
     processor.setEditorOpen (false);
     processor.setSidechainSpectrum (false);
-    processor.setAnalysisEnabled (false, false);
     setMaskingTarget (0);
     if (processor.isMorphing())
         processor.endMorph();

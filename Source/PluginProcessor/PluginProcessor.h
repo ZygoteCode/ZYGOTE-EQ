@@ -2,11 +2,9 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
-#include "DSP/Analysis/ProblemFinder.h"
 #include "DSP/Bands/CurveFitter.h"
 #include "DSP/Analysis/SpectrumAnalyzer.h"
 #include "DSP/Analysis/SpectrumMatcher.h"
-#include "DSP/Analysis/ResonanceDetector.h"
 #include "DSP/EqProcessor.h"
 #include "DSP/Metering/LoudnessMeter.h"
 #include "DSP/Metering/TruePeakMeter.h"
@@ -65,8 +63,8 @@ struct MeterState
 
 /** ZYGOTE EQ audio processor (JUCE side). All signal processing lives in the JUCE-independent
     zygote_eq_dsp library; this class adapts host callbacks, parameters, state and meters, and runs
-    one service thread for the work that must not happen on the audio thread: FIR designs, the resonance
-    detector and the problem finder. */
+    one service thread for the work that must not happen on the audio thread: FIR designs, the captures of the
+    match and what the advice remembers. */
 class ZygoteEqProcessor final : public juce::AudioProcessor, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener
 {
 public:
@@ -201,14 +199,6 @@ public:
     [[nodiscard]] static double loudnessWeightFor (juce::AudioChannelSet::ChannelType type) noexcept;
     [[nodiscard]] int getNumChannelGroups() const noexcept { return numGroups.load(); }
 
-    // ---- analysis (message thread) -------------------------------------------------------------
-    void setAnalysisEnabled (bool resonances, bool problems) noexcept;
-    [[nodiscard]] bool isResonanceAnalysisOn() const noexcept { return resonanceOn.load(); }
-    [[nodiscard]] bool isProblemAnalysisOn() const noexcept { return problemsOn.load(); }
-    void resetAnalysis() noexcept { analysisReset.store (true); }
-    [[nodiscard]] std::vector<dsp::ResonanceDetector::Candidate> getResonanceCandidates (int maxCount = 8);
-    [[nodiscard]] std::vector<dsp::ProblemFinder::Finding> getProblems (double& analysedSeconds);
-
     // ---- A / B / C (message thread) ------------------------------------------------------------
     [[nodiscard]] int getActiveSlot() const noexcept { return activeSlot; }
     void selectSlot (int slot);
@@ -275,7 +265,7 @@ private:
     std::array<int, 2> mainChannels { 0, 1 };                 // the front pair: analyser and learning
     [[nodiscard]] dsp::EqParameters groupParameters (const dsp::EqParameters& p, int group) const noexcept;
     MeterState meters;
-    SpscRing analyzerPre, analyzerPost, analysisRing, analyzerSc, maskRing;
+    SpscRing analyzerPre, analyzerPost, analyzerSc, maskRing;
     std::atomic<bool> editorOpen { false }, sidechainSpectrum { false };
     std::vector<float> scSpectrumMono;
     // Masking: the output spectrum, analysed on the service thread and published about 4 times a second.
@@ -290,13 +280,9 @@ private:
     juce::AudioParameterBool* bypassParameter = nullptr;
     std::unique_ptr<presets::PresetManager> presetManager;
 
-    // Service thread state. serviceMutex: FIR designs (service thread / offline host thread /
-    // prepare); analysisMutex: detector and problem finder (service thread / GUI).
+    // Service thread state. serviceMutex: FIR designs (service thread / offline host thread / prepare).
     std::unique_ptr<ServiceThread> service;
-    std::mutex serviceMutex, analysisMutex;
-    dsp::ResonanceDetector detector;
-    dsp::ProblemFinder finder;
-    std::atomic<bool> resonanceOn { false }, problemsOn { false }, analysisReset { false };
+    std::mutex serviceMutex;
 
     std::atomic<int> listenMode { 0 }, listenBand { -1 }, watchedBand { -1 };
     std::atomic<double> listenHz { 1000.0 }, listenQ { 2.0 };

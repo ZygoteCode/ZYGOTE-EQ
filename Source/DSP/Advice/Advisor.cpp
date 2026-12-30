@@ -914,7 +914,7 @@ PhaseAdvice advisePhase (const EqParameters& p, double fs)
             }
         }
     }
-    a.heard = worst > 1.0;
+    a.heard = worst > 1.5; // those limits are for clicks on headphones: music hides more
     return a;
 }
 
@@ -1012,7 +1012,7 @@ Advice Advisor::run (const Request& q)
             ++kept;
         }
         kept = 0;
-        if (balance.alone && held < kHeldNotes && ! q.colourOnly)
+        if (held < kHeldNotes && ! q.colourOnly)
             for (const auto& c : ringsOf (fine))
             {
                 if (kept == 2 || std::any_of (defects.begin(), defects.end(), [&c] (const Defect& d) { return d.item.kind == AdviceItem::Kind::Tone && std::abs (std::log2 (d.item.band.frequency / c.hz)) < 0.2; }))
@@ -1058,6 +1058,18 @@ Advice Advisor::run (const Request& q)
         return advice;
     }
     report (0.30);
+
+    if (q.lookOnly)
+    {
+        for (auto& d : defects)
+        {
+            if (! d.remedies.empty())
+                d.item.band = d.remedies[2]; // three quarters of the usual size, untried
+            advice.items.push_back (d.item);
+        }
+        report (1.0);
+        return advice;
+    }
 
     // ---- try -----------------------------------------------------------------------------------
     // Remedies of defects far from each other are played together, each judged in its own region, on the seven seconds that

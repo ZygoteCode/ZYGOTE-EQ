@@ -10,8 +10,6 @@ add_library(zygote_eq_dsp STATIC
     Core/SvfBlockAvx2.cpp
     Analysis/SpectrumAnalyzer.cpp
     Analysis/LiveSpectrum.cpp
-    Analysis/ResonanceDetector.cpp
-    Analysis/ProblemFinder.cpp
     Analysis/SpectrumMatcher.cpp
     Bands/SectionMatch.cpp
     Bands/BandDesign.cpp

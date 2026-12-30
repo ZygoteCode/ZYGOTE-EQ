@@ -10,7 +10,7 @@
 namespace zygote::eq
 {
 //==================================================================================================
-/** Service thread: linear-phase designs and the analysis of the input (never on the audio thread). */
+/** Service thread: linear-phase designs, captures and spectra (never on the audio thread). */
 class ZygoteEqProcessor::ServiceThread final : public juce::Thread
 {
 public:
@@ -110,7 +110,6 @@ ZygoteEqProcessor::ZygoteEqProcessor()
     maskRing.prepare (1 << 16);
     maskingId = MaskingRegistry::instance().join ({});
     analyzerPost.prepare (1 << 15);
-    analysisRing.prepare (1 << 16);
     matchRefRing.prepare (1 << 17);
     matchSrcRing.prepare (1 << 17);
     matchRef.prepare (48000.0);
@@ -119,8 +118,6 @@ ZygoteEqProcessor::ZygoteEqProcessor()
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
             if (! params::isGlobalParameter (r->getParameterID()))
                 state.addParameterListener (r->getParameterID(), this);
-    detector.prepare (48000.0);
-    finder.prepare (48000.0);
     loudnessIn.prepare (48000.0, 2);
     loudnessOut.prepare (48000.0, 2);
     service = std::make_unique<ServiceThread> (*this);
@@ -200,11 +197,6 @@ void ZygoteEqProcessor::prepareToPlay (double sampleRate, int maximumExpectedSam
             weights[(size_t) c] = busChannels > 2 ? loudnessWeightFor (busLayout.getTypeOfChannel (c)) : 1.0;
         loudnessIn.setChannelWeights (weights.data(), busChannels);
         loudnessOut.setChannelWeights (weights.data(), busChannels);
-    }
-    {
-        std::lock_guard<std::mutex> lock (analysisMutex);
-        detector.prepare (sampleRate);
-        finder.prepare (sampleRate);
     }
     loudnessIn.prepare (sampleRate, busChannels);
     loudnessOut.prepare (sampleRate, busChannels);
@@ -577,8 +569,7 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
             monoScratch[(std::size_t) i] = s * scale;
         }
     };
-    // The mono mixdowns only when something reads them (display, analysis, capture, masking).
-    const bool analysis = resonanceOn.load (relaxed) || problemsOn.load (relaxed);
+    // The mono mixdowns only when something reads them (display, capture, masking).
     const bool captureOutput = captureSrc.load (relaxed);
     const bool masking = MaskingRegistry::instance().watched();
     const bool captureInput = captureRef.load (relaxed) && ! captureRefSidechain.load (relaxed);
@@ -602,13 +593,10 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
             matchRefRing.push (scMono.data(), numSamples);
         }
     }
-    if (display || masking || analysis || captureOutput)
+    if (display || masking || captureOutput)
         mono (output);
     if (display)
         analyzerPost.push (monoScratch.data(), numSamples);
-    // The detectors and the match hear what comes out: a corrected problem disappears from the list.
-    if (analysis)
-        analysisRing.push (monoScratch.data(), numSamples);
     if (captureOutput)
         matchSrcRing.push (monoScratch.data(), numSamples);
     if (masking)
@@ -743,29 +731,6 @@ bool ZygoteEqProcessor::serviceAnalysis (std::vector<float>& scratch)
 {
     bool worked = false;
     int got;
-    while ((got = analysisRing.pop (scratch.data(), (int) scratch.size())) > 0)
-    {
-        std::lock_guard<std::mutex> lock (analysisMutex);
-        if (analysisReset.exchange (false))
-        {
-            detector.reset();
-            finder.reset();
-        }
-        if (resonanceOn.load())
-            detector.push (scratch.data(), got);
-        if (problemsOn.load())
-            finder.push (scratch.data(), got);
-        worked = true;
-    }
-    if (analysisReset.load())
-    {
-        std::lock_guard<std::mutex> lock (analysisMutex);
-        if (analysisReset.exchange (false))
-        {
-            detector.reset();
-            finder.reset();
-        }
-    }
     // Match EQ captures.
     for (auto* ring : { &matchRefRing, &matchSrcRing })
         while ((got = ring->pop (scratch.data(), (int) scratch.size())) > 0)
@@ -779,10 +744,9 @@ bool ZygoteEqProcessor::serviceAnalysis (std::vector<float>& scratch)
 
 int ZygoteEqProcessor::serviceIdleMilliseconds() const noexcept
 {
-    // Linear-phase designs are possible only with linear phase selected, analysis only when switched on;
-    // otherwise the thread wakes 20 times a second instead of 250.
-    const bool possible = dsp::isFirPhase (reader.read().phase) || resonanceOn.load() || problemsOn.load() || captureRef.load()
-                          || captureSrc.load();
+    // Linear-phase designs are possible only with linear phase selected, captures only while they run;
+    // otherwise the thread wakes 20 times a second instead of 100.
+    const bool possible = dsp::isFirPhase (reader.read().phase) || captureRef.load() || captureSrc.load();
     return possible ? 10 : 50;
 }
 
@@ -792,25 +756,6 @@ void ZygoteEqProcessor::runServiceOnce()
     serviceDesigns();
     serviceAnalysis (scratch);
     advice.drain();
-}
-
-void ZygoteEqProcessor::setAnalysisEnabled (bool resonances, bool problems) noexcept
-{
-    resonanceOn.store (resonances);
-    problemsOn.store (problems);
-}
-
-std::vector<dsp::ResonanceDetector::Candidate> ZygoteEqProcessor::getResonanceCandidates (int maxCount)
-{
-    std::lock_guard<std::mutex> lock (analysisMutex);
-    return detector.candidates (maxCount);
-}
-
-std::vector<dsp::ProblemFinder::Finding> ZygoteEqProcessor::getProblems (double& analysedSeconds)
-{
-    std::lock_guard<std::mutex> lock (analysisMutex);
-    analysedSeconds = finder.analysedSeconds();
-    return finder.findings();
 }
 
 //==================================================================================================

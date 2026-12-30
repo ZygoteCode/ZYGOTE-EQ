@@ -244,10 +244,14 @@ TEST_CASE ("A linear phase that nobody can hear: the advice offers the same curv
     Studio t;
     auto& h = *t.hand;
     setParam (t.proc, params::id::phase, params::phaseChoices().indexOf ("Linear Phase"));
-    t.listen (talking (10.0, 3));
+    t.proc.getBandModel().add (band (BandShape::Bell, 900.0, -3.0, 1.0));
+    t.proc.getBandModel().closeUndoStep ("mine");
+    h.wait (0.02);
+    t.listen (noise (48000 * 9, 5, 0.2f)); // nothing wrong with it
     h.graph.askAdvice();
     t.finishJob();
     REQUIRE (h.state().offer.on);
+    REQUIRE (h.state().offer.items.empty());
     REQUIRE (t.has (GraphOffer::Action::Zero));
     h.click (t.button (GraphOffer::Action::Zero));
     h.click (t.button (GraphOffer::Action::Keep));

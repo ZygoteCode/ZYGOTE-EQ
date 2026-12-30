@@ -131,6 +131,8 @@ void AdviceService::forgetHeard()
 bool AdviceService::start (Job job, std::function<Result()> work)
 {
     JUCE_ASSERT_MESSAGE_THREAD
+    if (running() == Job::Look && job != Job::Look)
+        cancel();
     if (running() != Job::None)
         return false;
     if (worker != nullptr)
@@ -224,7 +226,8 @@ AdviceService::Result AdviceService::ask (Job job, const dsp::Signature* signatu
     q.sampleRate = fs;
     q.current = owner.getBandModel().read();
     q.signature = signature;
-    q.colourOnly = job != Job::Advise;
+    q.colourOnly = job == Job::Match || job == Job::Listen;
+    q.lookOnly = job == Job::Look;
     q.parallel = [this] (int n, const std::function<void (int)>& work) { each (n, work); };
     q.progress = &done;
     q.stop = &stop;
@@ -256,6 +259,11 @@ bool AdviceService::listen()
     drain();
     static const dsp::Signature none;
     return secondsHeard() >= dsp::Advisor::kShortestSeconds && start (Job::Listen, [this] { return ask (Job::Listen, &none); });
+}
+
+bool AdviceService::look()
+{
+    return secondsHeard() >= dsp::Advisor::kShortestSeconds && start (Job::Look, [this] { return ask (Job::Look, nullptr); });
 }
 
 bool AdviceService::readTrack (const juce::File& file, dsp::Signature::Track& track)

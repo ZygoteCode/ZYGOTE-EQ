@@ -47,7 +47,8 @@ public:
         Advise, // what does it need?
         Match,  // closer to a signature
         Listen, // the average levels of what plays, for a duel
-        Learn   // finished tracks into a signature
+        Learn,  // finished tracks into a signature
+        Look    // what stands in the way, without trying remedies: the marks of Assist; gives way to every other job
     };
     struct Result
     {
@@ -62,6 +63,7 @@ public:
     bool advise();
     bool match (const juce::String& signature);
     bool listen();
+    bool look();
     bool learn (const juce::String& signature, const juce::StringArray& files);
     /** Stops the running job; its result is thrown away. */
     void cancel();

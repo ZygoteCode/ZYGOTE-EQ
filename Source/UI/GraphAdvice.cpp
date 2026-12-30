@@ -159,6 +159,11 @@ void GraphInteraction::followAdvice()
     }
     if (const auto r = service.take())
     {
+        if (r->job == AdviceService::Job::Look)
+        {
+            showFindings (r->advice);
+            return;
+        }
         closeOffer();
         switch (r->job)
         {
@@ -183,6 +188,7 @@ void GraphInteraction::followAdvice()
                 duel = std::make_unique<Duel> (AdviceService::loadTaste().value_or (Duel::Taste()), heardLevels, (std::uint32_t) juce::Random::getSystemRandom().nextInt());
                 nextQuestion();
                 break;
+            case AdviceService::Job::Look:
             case AdviceService::Job::None: break;
         }
         return;
@@ -195,6 +201,57 @@ void GraphInteraction::followAdvice()
         else
             hearOffer (s.offer.after);
     }
+}
+
+// ---- Assist: the same ear, all the time, without trying remedies --------------------------------
+
+void GraphInteraction::updateFindings (double t)
+{
+    constexpr double kEvery = 2.5; // seconds between two looks; one takes a few tenths of a second of one processor
+    if (! s.options.assist || t < nextFindings || s.offer.on)
+        return;
+    nextFindings = t + kEvery;
+    processor.getAdvice().look();
+}
+
+void GraphInteraction::showFindings (const Advice& advice)
+{
+    if (! s.options.assist)
+        return;
+    std::vector<float> hz, db;
+    if (spectrum)
+        spectrum (hz, db);
+    findings.clear();
+    for (const auto& a : advice.items)
+    {
+        const auto words = describe (a, {});
+        GraphMark m;
+        m.kind = a.kind == AdviceItem::Kind::Resonance || a.kind == AdviceItem::Kind::Tone ? GraphMark::Kind::Resonance : GraphMark::Kind::Problem;
+        m.hz = a.kind == AdviceItem::Kind::LowCut ? std::sqrt (a.lowHz * a.highHz) : a.band.frequency;
+        if (m.kind == GraphMark::Kind::Problem)
+        {
+            m.lowHz = a.lowHz;
+            m.highHz = a.highHz;
+        }
+        m.levelDb = -60.0;
+        for (std::size_t i = 0; i < hz.size() && i < db.size(); ++i)
+            if (hz[i] >= m.hz)
+            {
+                m.levelDb = db[i];
+                break;
+            }
+        m.strength = a.kind == AdviceItem::Kind::Surge ? std::clamp (0.4 + 4.0 * a.share, 0.4, 1.0) : 0.8;
+        m.title = words.title;
+        m.detail = "click: " + words.detail;
+        m.suggestion = a.band;
+        findings.push_back (m);
+    }
+    s.marks = findings;
+    if (peakOn)
+        s.marks.push_back (peak);
+    if (s.markHot >= (int) s.marks.size())
+        s.markHot = -1;
+    changed();
 }
 
 void GraphInteraction::showAdvice (const Advice& a, const juce::String& signature)

@@ -1452,14 +1452,11 @@ void GraphInteraction::setHelp (bool on)
 void GraphInteraction::setAssist (bool on)
 {
     s.options.assist = on;
-    processor.setAnalysisEnabled (on, on);
-    if (on)
-        processor.resetAnalysis();
     findings.clear();
     s.marks.clear();
     peakOn = false;
     nextFindings = 0.0;
-    setNotice (on ? "Listening for resonances and problems: play some music" : "", on ? 3.0 : 0.0);
+    setNotice (on && processor.getAdvice().secondsHeard() < dsp::Advisor::kShortestSeconds ? "Listening: play some music" : "", 3.0);
 }
 
 void GraphInteraction::setMatchOverlay (std::vector<float> hz, std::vector<float> db)
@@ -2945,100 +2942,6 @@ void GraphInteraction::finishSketch()
     setNotice (juce::String (made) + (made == 1 ? " band follows" : " bands follow") + " your drawing", 1.8);
 }
 
-void GraphInteraction::updateFindings (double t)
-{
-    if (! s.options.assist || t < nextFindings)
-        return;
-    nextFindings = t + 0.25;
-    std::vector<float> hz, db;
-    if (spectrum)
-        spectrum (hz, db);
-    auto levelAt = [&] (double f) {
-        for (std::size_t i = 0; i < hz.size() && i < db.size(); ++i)
-            if (hz[i] >= f)
-                return (double) db[i];
-        return -60.0;
-    };
-    std::vector<GraphMark> next;
-    auto handled = [this] (double f, double q) {
-        // A band already stands on it.
-        for (const auto& b : now.bands)
-            if (b.active() && b.shape == BandShape::Bell && std::abs (std::log2 (b.frequency / f)) < 0.35 / std::max (1.0, 0.5 * q) && (b.gainDb < -0.5 || b.rangeDb < -0.5))
-                return true;
-        return false;
-    };
-    for (const auto& c : processor.getResonanceCandidates (6))
-    {
-        if (c.confidence < 0.25 || handled (c.frequency, c.q))
-            continue;
-        GraphMark m;
-        m.kind = GraphMark::Kind::Resonance;
-        m.hz = c.frequency;
-        m.levelDb = levelAt (c.frequency);
-        m.strength = c.confidence;
-        m.title = "Resonance at " + text::hertz (c.frequency);
-        m.detail = "click: a cut of " + text::decibels (c.suggestedCutDb) + ", Q " + juce::String (c.q, 1);
-        m.suggestion.used = true;
-        m.suggestion.frequency = c.frequency;
-        m.suggestion.gainDb = c.suggestedCutDb;
-        m.suggestion.q = std::clamp (c.q, 0.5, 30.0);
-        next.push_back (m);
-    }
-    double seconds = 0.0;
-    for (const auto& f : processor.getProblems (seconds))
-    {
-        GraphMark m;
-        m.kind = GraphMark::Kind::Problem;
-        m.hz = f.centreHz;
-        m.lowHz = f.lowHz;
-        m.highHz = f.highHz;
-        m.levelDb = levelAt (f.centreHz);
-        m.strength = f.confidence;
-        auto& b = m.suggestion;
-        b.used = true;
-        b.frequency = f.centreHz;
-        b.gainDb = std::clamp (-0.6 * f.deviationDb, -9.0, 6.0);
-        b.q = std::clamp (qFromEdgeRatio (std::sqrt (std::max (1.05, f.highHz / f.lowHz))), 0.4, 12.0);
-        using K = ProblemFinder::Kind;
-        if (f.kind == K::Rumble)
-        {
-            b = {};
-            b.used = true;
-            b.shape = BandShape::LowCut;
-            b.frequency = 35.0;
-            b.q = std::sqrt (0.5);
-            b.slope = 24;
-        }
-        else if (f.kind == K::Dull || f.kind == K::NoAir || f.kind == K::Brittle)
-        {
-            b.shape = BandShape::HighShelf;
-            b.q = std::sqrt (0.5);
-            b.frequency = f.lowHz;
-        }
-        else if (f.kind == K::Thin)
-        {
-            b.shape = BandShape::LowShelf;
-            b.q = std::sqrt (0.5);
-            b.frequency = f.highHz;
-        }
-        const bool boost = b.gainDb > 0.0;
-        if (std::any_of (now.bands.begin(), now.bands.end(), [&] (const BandSettings& c) {
-                return c.active() && c.shape == b.shape && std::abs (std::log2 (c.frequency / b.frequency)) < 0.5 && (shapeIsCut (b.shape) || (c.gainDb > 0.4) == boost);
-            }))
-            continue;
-        m.title = f.title;
-        m.detail = shapeIsCut (b.shape) ? "click: low cut at " + text::hertz (b.frequency) : "click: " + text::decibels (b.gainDb) + " at " + text::hertz (b.frequency);
-        next.push_back (m);
-    }
-    findings = std::move (next);
-    s.marks = findings;
-    if (peakOn)
-        s.marks.push_back (peak);
-    if (s.markHot >= (int) s.marks.size())
-        s.markHot = -1;
-    changed();
-}
-
 void GraphInteraction::runMark (int mark)
 {
     const auto m = s.marks[(std::size_t) mark];
@@ -3046,7 +2949,10 @@ void GraphInteraction::runMark (int mark)
     {
         finish ("Correction: " + m.title);
         setNotice (m.title + ": corrected", 1.6);
-        nextFindings = 0.0;
+        std::erase_if (findings, [&m] (const GraphMark& f) { return f.hz == m.hz && f.kind == m.kind; });
+        s.marks = findings;
+        s.markHot = -1;
+        nextFindings = clock() + 1.0;
     }
 }
 
