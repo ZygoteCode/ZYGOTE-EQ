@@ -299,8 +299,8 @@ void GraphScene::drawMeters (double, double dt, const GraphState& s)
     bar (left + 5.0f, 4.0f, 1, false);
     for (const int db : { 0, -6, -12, -24, -36, -48 })
         d.text (Font::Tiny, db == 0 ? juce::String ("0") : juce::String::charToString (0x2212) + juce::String (-db), right - 20.0f, y ((float) db) + 4.0f, kInk.alpha (db == 0 ? 0.55f : 0.34f), Align::Right);
-    if (std::abs (live.inputGainDb) > 0.04)
-        d.text (Font::Tiny, juce::String (live.inputGainDb > 0.0 ? "+" : juce::String::charToString (0x2212)) + juce::String (std::abs (live.inputGainDb), 1), left + 4.5f, m.getY() + 19.0f, kInk.alpha (0.90f), Align::Centre);
+    if (std::abs (settings.inputGainDb) > 0.04)
+        d.text (Font::Tiny, juce::String (settings.inputGainDb > 0.0 ? "+" : juce::String::charToString (0x2212)) + juce::String (std::abs (settings.inputGainDb), 1), left + 4.5f, m.getY() + 19.0f, kInk.alpha (0.90f), Align::Centre);
     const bool over = peakDb > 0.0f;
     const auto peakText = peakDb > -100.0f ? (peakDb < 0.0f ? juce::String::charToString (0x2212) : juce::String()) + juce::String (std::abs (peakDb), 1) : juce::String::charToString (0x2212) + juce::String::charToString (0x221e);
     d.text (Font::Small, peakText, right - 9.0f, m.getY() + 19.0f, over ? high.bright (1.15f) : kWhite.alpha (0.80f), Align::Centre);
@@ -325,7 +325,7 @@ void GraphScene::drawMeters (double, double dt, const GraphState& s)
     };
     const Line lines[] { { "LUFS", "in", "out" }, { "momentary", lufs (r.inMomentary), lufs (r.outMomentary) }, { "short term", lufs (r.inShortTerm), lufs (r.outShortTerm) },
                          { "integrated", lufs (r.inIntegrated), lufs (r.outIntegrated) }, { "true peak", {}, peakDb > -100.0f ? (peakDb < 0.0f ? minus : juce::String ("+")) + juce::String (std::abs (peakDb), 1) + " dB" : juce::String ("--") },
-                         { "gain", text::decibels (live.inputGainDb), text::decibels (live.outputGainDb) }, { "auto gain", {}, live.gainComp == GainCompMode::Off ? juce::String ("off") : text::decibels (r.gainCompDb.load (std::memory_order_relaxed)) } };
+                         { "gain", text::decibels (settings.inputGainDb), text::decibels (settings.outputGainDb) }, { "auto gain", {}, live.gainComp == GainCompMode::Off ? juce::String ("off") : text::decibels (r.gainCompDb.load (std::memory_order_relaxed)) } };
     constexpr float kWidth = 196.0f, kRow = 19.0f;
     const float h = kRow * (float) std::size (lines) + 14.0f, x = m.getX() - kWidth - 10.0f, y0 = std::clamp (s.mouse.y - 0.5f * h, m.getY() + 6.0f, m.getBottom() - h - 6.0f), a = smooth (meterAlpha);
     out->glass.roundedRect (x, y0, kWidth, h, 11.0f, kGlassTop.alpha (a), kGlassBottom.alpha (a));
@@ -405,7 +405,7 @@ void GraphScene::drawTexts (double now, double dt, const GraphState& s)
     };
 
     // Flags on the two scales: where the mouse, or the point it holds, is.
-    const bool free = s.mouseInside && plane.contains (s.mouse.x, s.mouse.y) && ! s.wheel && s.hoverPart != Part::Hud && ! s.help;
+    const bool free = s.mouseInside && plane.contains (s.mouse.x, s.mouse.y) && ! s.offer.duel && s.hoverPart != Part::Card && ! s.wheel && s.hoverPart != Part::Hud && ! s.help;
     ease (flagAlpha, free ? 1.0f : 0.0f, dt, 0.05);
     if (flagAlpha > 0.01f && plane.contains (light.x, light.y))
     {

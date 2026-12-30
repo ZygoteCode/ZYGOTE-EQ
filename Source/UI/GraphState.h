@@ -123,6 +123,8 @@ enum class Part : int
     DetectHigh,
     MatchLow,     // the ends of the wanted curve of a match
     MatchHigh,
+    Offer,        // a band that is proposed
+    Card,         // the card with the choices
     Background
 };
 
@@ -233,6 +235,46 @@ struct GraphMark
     dsp::BandSettings suggestion;
 };
 
+/** Something the plug-in proposes: bands to hear, keep or drop (Advisor, a signature, the end of a duel), or a question
+    between two sounds. While it is there the proposed bands are heard and drawn like any other, but the parameters know
+    nothing of them until they are kept. */
+struct GraphOffer
+{
+    struct Item
+    {
+        dsp::BandSettings band;
+        bool kept = true;
+        juce::String title, detail;
+    };
+    enum class Action : int
+    {
+        Before = 0, // hear it as it was
+        After,
+        Keep,
+        Drop,       // no, thanks (and: stop, for a job or a duel)
+        Zero,       // the same curve without the delay of a linear phase filter
+        A,
+        B,
+        Same
+    };
+    struct Button
+    {
+        Action action = Action::Keep;
+        juce::String label;
+        juce::Rectangle<float> box; // in the window
+        bool on = false;
+    };
+    bool on = false;
+    bool duel = false, blind = false; // blind: the curve is not shown while two sounds are compared
+    bool after = true;                // the proposed bands are being heard
+    juce::String title, detail;
+    float progress = -1.0f;           // 0 .. 1 while the plug-in is still trying
+    std::vector<Item> items;
+    std::vector<Button> buttons;
+    juce::Rectangle<float> box;
+    int hotItem = -1, hotButton = -1;
+};
+
 /** Findings hang below the line of hints; resonances and problems on two levels. */
 [[nodiscard]] inline float markY (const GraphPlane& plane, GraphMark::Kind kind) noexcept { return plane.top + (kind == GraphMark::Kind::Resonance ? 48.0f : 72.0f); }
 
@@ -282,6 +324,10 @@ struct GraphState
     std::vector<float> externalHz, externalDb;    // another instance's spectrum
     std::vector<float> externalOver;              // 0 .. 1: how much it covers this one there
     juce::String externalName;
+
+    GraphOffer offer;
+    std::vector<float> soundHz, soundLow, soundHigh; // a signature: where the average spectrum of its tracks lies (dB, 0: its middle)
+    juce::String soundName;
 
     dsp::Listening listening;
     GraphOptions options;

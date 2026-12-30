@@ -113,6 +113,8 @@ GraphInteraction::~GraphInteraction()
     if (listenByMouse || s.listening.mode != Listening::Mode::Off)
         processor.setListening ({});
     processor.setWatchedBand (-1);
+    processor.getAdvice().cancel();
+    processor.clearPreview();
 }
 
 void GraphInteraction::changed()
@@ -133,6 +135,7 @@ void GraphInteraction::setLayout (float width, float height, float topBar, float
     s.plane.width = width - meter - left;
     s.plane.height = std::max (60.0f, height - topBar - bottomBar - axis);
     s.hintY = topBar + 19.0f;
+    placeOffer();
     placeHud();
     changed();
 }
@@ -164,6 +167,13 @@ GraphInteraction::Pt GraphInteraction::edgeAt (int band, bool high) const noexce
     const double r = edgeRatio (effectiveQ (band));
     const double level = b.shape == BandShape::Bell ? 0.5 * b.gainDb * now.scale : -3.0;
     return { s.plane.x (high ? b.frequency * r : b.frequency / r), std::clamp (s.plane.y (level), s.plane.top + 8.0f, s.plane.bottom() - 8.0f) };
+}
+
+GraphInteraction::Pt GraphInteraction::offerAt (int item) const noexcept
+{
+    auto b = s.offer.items[(std::size_t) item].band;
+    b.gainDb *= now.scale;
+    return { std::clamp (s.plane.x (b.frequency), s.plane.left + 6.0f, s.plane.right() - 6.0f), std::clamp (s.plane.y (pointLevelDb (b)), s.plane.top + 3.0f, s.plane.bottom() - 3.0f) };
 }
 
 GraphInteraction::Pt GraphInteraction::rangeAt (int band) const noexcept
@@ -298,6 +308,26 @@ GraphInteraction::Hit GraphInteraction::hitTest (Pt p) const
         }
         return { Part::Wheel, s.wheelBand, -1 };
     }
+    if (s.offer.on)
+    {
+        for (std::size_t i = 0; i < s.offer.buttons.size(); ++i)
+            if (s.offer.buttons[i].box.contains (p.x, p.y))
+                return { Part::Card, -1, (int) i };
+        if (s.offer.box.contains (p.x, p.y))
+            return { Part::Card, -1, -1 };
+        int nearest1 = -1;
+        float closest = 15.0f;
+        for (int i = 0; i < (int) s.offer.items.size(); ++i)
+            if (const float d = distance (offerAt (i), p); d < closest)
+            {
+                closest = d;
+                nearest1 = i;
+            }
+        if (nearest1 >= 0)
+            return { Part::Offer, -1, nearest1 };
+        if (s.offer.duel && s.plane.contains (p.x, p.y))
+            return { Part::Card, -1, -1 }; // two sounds, one question: nothing else to do on the graph
+    }
     if (s.hud && s.hudBox.expanded (3.0f).contains (p.x, p.y))
     {
         for (std::size_t i = 0; i < s.hudItems.size(); ++i)
@@ -391,7 +421,9 @@ juce::MouseCursor::StandardCursorType GraphInteraction::cursor() const noexcept
         case Part::Node:
         case Part::Area:
         case Part::Curve:
+        case Part::Offer:
         case Part::Peak: return C::PointingHandCursor;
+        case Part::Card: return s.offer.hotButton >= 0 ? C::PointingHandCursor : C::NormalCursor;
         case Part::LowEdge:
         case Part::HighEdge:
         case Part::DetectLow:
@@ -425,6 +457,8 @@ void GraphInteraction::applyHover (Hit h, Pt p)
     s.hudHot = h.part == Part::Hud ? h.item : -1;
     s.markHot = h.part == Part::Peak ? h.item : -1;
     s.wheelHot = h.part == Part::Wheel ? h.item : -1;
+    s.offer.hotButton = h.part == Part::Card ? h.item : -1;
+    s.offer.hotItem = h.part == Part::Offer ? h.item : -1;
     s.ghost = h.part == Part::Curve && drag == Drag::None && ! s.sketchMode && ! s.help && model.firstFree() >= 0;
     if (s.ghost)
         s.ghostBand = bandFor ({ p.x, s.plane.y (0.0) });
@@ -446,6 +480,13 @@ void GraphInteraction::mouseMove (Pt p, Mods)
     updatePeaks (p);
     const auto h = hitTest (p);
     applyHover (h, p);
+    if (h.part == Part::Card && h.item >= 0 && s.offer.duel)
+    {
+        // Between two sounds the mouse is the switch: what is under it is heard.
+        const auto action = s.offer.buttons[(std::size_t) h.item].action;
+        if (action == GraphOffer::Action::A || action == GraphOffer::Action::B)
+            hearDuel (action == GraphOffer::Action::A);
+    }
     if (s.wheel)
         wheelMove (p);
     updateFocus (clock());
@@ -491,7 +532,7 @@ void GraphInteraction::updateFocus (double t)
 
 void GraphInteraction::placeHud()
 {
-    const bool wanted = s.focus >= 0 && now.bands[(std::size_t) s.focus].used && ! s.wheel && ! s.rubberOn && ! s.sketchMode && ! s.help && drag != Drag::Listen;
+    const bool wanted = s.focus >= 0 && now.bands[(std::size_t) s.focus].used && ! s.offer.duel && ! s.wheel && ! s.rubberOn && ! s.sketchMode && ! s.help && drag != Drag::Listen;
     if (! wanted)
     {
         if (s.hud)
@@ -747,6 +788,8 @@ void GraphInteraction::updateHint()
             case Part::DetectHigh: h = join ({ "drag: what the band listens to", "double-click: itself again" }); break;
             case Part::MatchLow:
             case Part::MatchHigh: h = "drag: where the match may act"; break;
+            case Part::Offer: h = s.markHot < 0 && s.offer.hotItem >= 0 && s.offer.items[(std::size_t) s.offer.hotItem].kept ? "click: without this one" : "click: with this one"; break;
+            case Part::Card: h = s.offer.duel ? join ({ "hover: hear it", "click: this one is better" }) : join ({ "Enter: keep", "Esc: no, thanks" }); break;
             case Part::Curve: h = join ({ "pull: a new band here", "with Alt: one that moves with the music", "right-click: choose its shape" }); break;
             case Part::Peak:
                 h = s.markHot >= 0 && s.markHot < (int) s.marks.size() && s.marks[(std::size_t) s.markHot].kind == GraphMark::Kind::Peak ? "pull this peak down, or up" : "click: apply this correction";
@@ -1544,6 +1587,14 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
             closeWheel();
         return;
     }
+    if (h.part == Part::Card || h.part == Part::Offer)
+    {
+        if (m.left && h.part == Part::Offer)
+            toggleOffer (h.item);
+        else if (m.left && h.item >= 0)
+            runOffer (s.offer.buttons[(std::size_t) h.item].action);
+        return;
+    }
     if (s.sketchMode && m.left && s.plane.contains (p.x, p.y))
     {
         drag = Drag::Sketch;
@@ -2023,6 +2074,8 @@ void GraphInteraction::mouseDoubleClick (Pt p, Mods m)
         return;
     refreshBands();
     const auto h = hitTest (p);
+    if (h.part == Part::Card || h.part == Part::Offer)
+        return;
     switch (h.part)
     {
         case Part::Node:
@@ -3010,6 +3063,8 @@ bool GraphInteraction::keyPressed (const juce::KeyPress& key)
             setHelp (false);
         else if (s.wheel)
             closeWheel();
+        else if (s.offer.on)
+            closeOffer();
         else if (s.sketchMode)
             setSketchMode (false);
         else if (s.listening.mode != Listening::Mode::Off)
@@ -3018,6 +3073,11 @@ bool GraphInteraction::keyPressed (const juce::KeyPress& key)
             deselect();
         else
             return false;
+        return true;
+    }
+    if (code == juce::KeyPress::returnKey && s.offer.on && ! s.offer.duel && s.offer.progress < 0.0f)
+    {
+        keepOffer();
         return true;
     }
     if (command)
@@ -3134,6 +3194,7 @@ void GraphInteraction::tick()
         s.listening = l;
         changed();
     }
+    followAdvice();
     updateFindings (t);
     updateFocus (t);
     placeHud();

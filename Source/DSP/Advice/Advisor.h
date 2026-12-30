@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DSP/Advice/LevelMap.h"
+#include "DSP/Advice/Signature.h"
 #include "DSP/EqParameters.h"
 
 #include <atomic>
@@ -37,6 +38,7 @@ struct Advice
     int tried = 0;                 // settings played through the equalizer and measured
     double before = 0.0, after = 0.0; // audible distance (LevelMap.h) from the recording without its defects
     double trimDb = 0.0;              // gain that makes the advice as loud as what plays now
+    Signature::Levels levels {};      // the average levels of what plays now
 };
 
 /** The phase question, answered by numbers: does the zero-latency curve delay some frequencies enough to be heard? */
@@ -83,7 +85,8 @@ public:
         int samples = 0;
         double sampleRate = 48000.0;
         EqParameters current;         // what plays now: the advice is added to it
-        const std::array<double, LevelMap::kBands>* colour = nullptr; // dB to add per band (a signature), instead of the usual shapes
+        const Signature* signature = nullptr; // a sound to come closer to, instead of the usual shapes
+        bool colourOnly = false;      // and nothing else
         ParallelFor parallel;         // empty: one after the other
         std::atomic<float>* progress = nullptr;
         const std::atomic<bool>* stop = nullptr;

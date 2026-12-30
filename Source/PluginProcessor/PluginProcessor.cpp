@@ -24,6 +24,7 @@ public:
             const bool designed = owner.serviceDesigns();
             const bool analysed = owner.serviceAnalysis (scratch);
             const bool masked = owner.serviceMasking (scratch);
+            owner.advice.drain();
             if (! designed && ! analysed && ! masked)
                 wait (owner.serviceIdleMilliseconds()); // patient when nothing can come: 50 ms, 10 ms while work is possible
         }
@@ -123,7 +124,9 @@ ZygoteEqProcessor::ZygoteEqProcessor()
     loudnessIn.prepare (48000.0, 2);
     loudnessOut.prepare (48000.0, 2);
     service = std::make_unique<ServiceThread> (*this);
-    service->startThread (juce::Thread::Priority::low);
+    // Not a low priority: this thread shares locks with the message thread, and on a processor that is full it would hold them
+    // without ever getting its turn. The audio threads of the host stand far above both.
+    service->startThread (juce::Thread::Priority::normal);
     startTimerHz (30); // latency reports and MIDI-learned controller moves
 }
 
@@ -131,8 +134,8 @@ ZygoteEqProcessor::~ZygoteEqProcessor()
 {
     stopTimer();
     // Never with a timeout: a timed-out stopThread() kills the thread (TerminateThread on Windows),
-    // which can leave a lock (the heap's, a mutex) held for ever. A starved low-priority thread on a
-    // loaded machine may need more than a few seconds to be scheduled; both loops check the exit flag.
+    // which can leave a lock (the heap's, a mutex) held for ever. On a loaded machine a thread may need more
+    // than a few seconds to be scheduled; both loops check the exit flag.
     if (matchLoader != nullptr)
         matchLoader->stopThread (-1);
     service->stopThread (-1);
@@ -220,6 +223,7 @@ void ZygoteEqProcessor::prepareToPlay (double sampleRate, int maximumExpectedSam
     }
     scMono.assign ((std::size_t) juce::jmax (1, maximumExpectedSamplesPerBlock), 0.0f);
     inputCopy.setSize (juce::jmax (2, busChannels), juce::jmax (1, maximumExpectedSamplesPerBlock), false, true, false);
+    advice.prepare (sampleRate);
     monoScratch.assign ((std::size_t) juce::jmax (1, maximumExpectedSamplesPerBlock), 0.0f);
     scSpectrumMono.assign ((std::size_t) juce::jmax (1, maximumExpectedSamplesPerBlock), 0.0f);
     setLatencySamples (eq.getLatencySamples());
@@ -269,6 +273,14 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             inputCopy.copyFrom (c, 0, buffer, c, 0, numSamples);
 
     auto p = reader.read();
+    if (previewOn.load (std::memory_order_acquire))
+    {
+        // Never waits: while the message thread writes a new preview, the last one plays on.
+        const juce::SpinLock::ScopedTryLockType guard (previewLock);
+        if (guard.isLocked())
+            previewPlaying = preview;
+        applyPreview (p, previewPlaying);
+    }
     if (levelMatched.load (std::memory_order_relaxed))
     {
         // A/B/C level matching: every curve is heard at the loudness of the input.
@@ -312,6 +324,45 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         e.process (pointers, grp.count, numSamples, sidechainChannels > 0 ? sidechain : nullptr, sidechainChannels);
     }
     publish (haveCopy ? inputCopy : buffer, buffer, totalChannels, channels, haveCopy ? numSamples : 0, sidechain, sidechainChannels);
+}
+
+void ZygoteEqProcessor::setEditorOpen (bool isOpen)
+{
+    advice.setOpen (isOpen);
+    editorOpen.store (isOpen);
+}
+
+void ZygoteEqProcessor::applyPreview (dsp::EqParameters& p, const Preview& what) const noexcept
+{
+    p.bands = what.bands;
+    if (p.gainComp == dsp::GainCompMode::Off && ! levelMatched.load (std::memory_order_relaxed))
+        p.outputGainDb += what.trimDb;
+}
+
+void ZygoteEqProcessor::setPreview (const std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands>& bands, double trimDb)
+{
+    {
+        const juce::SpinLock::ScopedLockType guard (previewLock);
+        preview.bands = bands;
+        preview.trimDb = juce::jlimit (-24.0, 24.0, trimDb);
+    }
+    previewOn.store (true, std::memory_order_release);
+}
+
+void ZygoteEqProcessor::clearPreview()
+{
+    previewOn.store (false, std::memory_order_release);
+}
+
+dsp::EqParameters ZygoteEqProcessor::heardParameters() const
+{
+    auto p = reader.read();
+    if (previewOn.load (std::memory_order_acquire))
+    {
+        const juce::SpinLock::ScopedLockType guard (previewLock);
+        applyPreview (p, preview);
+    }
+    return p;
 }
 
 void ZygoteEqProcessor::setListening (const dsp::Listening& l) noexcept
@@ -502,6 +553,7 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
     const bool display = editorOpen.load (relaxed);
     if (display)
     {
+        advice.push (input.getReadPointer (mainChannels[0]), numChannels > 1 ? input.getReadPointer (mainChannels[1]) : nullptr, numSamples);
         // True peaks are shown by the editor only: no cost while it is closed.
         truePeakIn.process (input.getArrayOfReadPointers(), totalChannels, numSamples);
         truePeakOut.process (output.getArrayOfReadPointers(), totalChannels, numSamples);
@@ -612,7 +664,7 @@ bool ZygoteEqProcessor::serviceMasking (std::vector<float>& scratch)
 bool ZygoteEqProcessor::serviceDesigns()
 {
     std::lock_guard<std::mutex> lock (serviceMutex);
-    auto p = reader.read();
+    auto p = heardParameters();
     if (levelMatched.load())
     {
         p.gainComp = dsp::GainCompMode::Program;
@@ -739,6 +791,7 @@ void ZygoteEqProcessor::runServiceOnce()
     std::vector<float> scratch (8192);
     serviceDesigns();
     serviceAnalysis (scratch);
+    advice.drain();
 }
 
 void ZygoteEqProcessor::setAnalysisEnabled (bool resonances, bool problems) noexcept
@@ -789,7 +842,7 @@ bool ZygoteEqProcessor::loadMatchReference (const juce::File& file)
         return false;
     matchLoader = std::make_unique<MatchLoader> (*this, file);
     matchProgress.store (0.0f);
-    matchLoader->startThread (juce::Thread::Priority::low);
+    matchLoader->startThread (juce::Thread::Priority::normal);
     return true;
 }
 

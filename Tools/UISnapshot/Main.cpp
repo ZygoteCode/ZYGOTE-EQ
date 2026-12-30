@@ -7,6 +7,7 @@
 // empty graph), help, sketch, browser, piano, assist, meter, phase, delay, placed (mid and side), linear, safe
 // (colour-blind palette), birth, death (moments of the animations), many (32 bands, with the time a picture takes),
 // zone, free, spectral, classic (dynamic bands with their zone on the spectrum), input, mask, match,
+// advice, advice_hot, busy, duel, sound (what is proposed, with a voice that has a few faults),
 // film (a demonstration, <out.mp4>, needs ffmpeg), gpu and gpu_... (drawn by the graphics card in a window on a
 // hidden desktop, with the rate). The mouse is moved, pressed and turned through the same code as in a host.
 
@@ -64,6 +65,63 @@ private:
     std::int64_t n = 0;
 };
 
+/** A voice with faults: rumble, a hum, hard S sounds. */
+class Voice
+{
+public:
+    explicit Voice (double sampleRate) : fs (sampleRate) {}
+    float next()
+    {
+        if (--left <= 0)
+        {
+            const double what = random.nextDouble();
+            hissing = what > 0.84;
+            want = what < 0.14 || hissing ? 0.0 : 0.45 + 0.55 * random.nextDouble();
+            left = (int) (fs * (what < 0.14 ? 0.3 : (hissing ? 0.10 : 0.11 + 0.12 * random.nextDouble())));
+            target = 110.0 + 90.0 * random.nextDouble();
+            goal[0] = 300.0 + 500.0 * random.nextDouble();
+            goal[1] = 900.0 + 1300.0 * random.nextDouble();
+            goal[2] = 2300.0 + 900.0 * random.nextDouble();
+        }
+        const double w = random.nextDouble() * 2.0 - 1.0;
+        f0 += 0.0004 * (target - f0);
+        envelope += 0.0012 * (want - envelope);
+        phase += f0 / fs;
+        double source = 0.02 * w;
+        if (phase >= 1.0)
+        {
+            phase -= 1.0;
+            source += 6.0;
+        }
+        low1 += 0.16 * (source - low1);
+        low2 += 0.22 * (low1 - low2);
+        double y = 0.25 * low2;
+        for (int k = 0; k < 3; ++k)
+        {
+            formant[k] += 0.0006 * (goal[k] - formant[k]);
+            const double r = std::exp (-dsp::kPi * (60.0 + 50.0 * k) / fs), c = 2.0 * r * std::cos (2.0 * dsp::kPi * formant[k] / fs);
+            const double v = (1.0 - r) * low2 * 14.0 + c * s1[k] - r * r * s2[k];
+            s2[k] = s1[k];
+            s1[k] = v;
+            y += v * (k == 0 ? 1.0 : (k == 1 ? 0.6 : 0.4));
+        }
+        hiss1 += 0.45 * (w - hiss1);
+        hiss2 += 0.45 * (hiss1 - hiss2);
+        r1 += 0.004 * (w - r1);
+        r2 += 0.004 * (r1 - r2);
+        const double t = (double) n++ / fs;
+        return (float) (0.13 * envelope * y + (hissing ? 0.95 * (w - hiss2) : 0.0) * 0.55 + 1.0 * r2 + 0.004 * w + 0.004 * std::sin (2.0 * dsp::kPi * 100.0 * t));
+    }
+
+private:
+    double fs, phase = 0.0, f0 = 120.0, target = 120.0, envelope = 0.0, want = 0.0, low1 = 0.0, low2 = 0.0, hiss1 = 0.0, hiss2 = 0.0, r1 = 0.0, r2 = 0.0;
+    double formant[3] { 500.0, 1500.0, 2600.0 }, goal[3] { 500.0, 1500.0, 2600.0 }, s1[3] {}, s2[3] {};
+    int left = 0;
+    bool hissing = false;
+    std::int64_t n = 0;
+    juce::Random random { 11 };
+};
+
 dsp::BandSettings band (dsp::BandShape shape, double f, double g, double q, int slope = 12)
 {
     dsp::BandSettings b;
@@ -104,7 +162,8 @@ int main (int argc, char** argv)
     ZygoteEqProcessor processor;
     auto& model = processor.getBandModel();
     int dynamicBand = -1;
-    if (state != "empty" && state != "film")
+    const bool advice = state.startsWith ("advice") || state == "busy" || state == "duel" || state == "sound";
+    if (state != "empty" && state != "film" && ! advice)
     {
         model.add (band (dsp::BandShape::LowCut, 32.0, 0.0, 0.8, 24));
         model.add (band (dsp::BandShape::Bell, 125.0, 3.4, 1.0));
@@ -158,7 +217,7 @@ int main (int argc, char** argv)
     Music music (fs);
     juce::AudioBuffer<float> buffer (2, block);
     juce::MidiBuffer midi;
-    auto play = [&] (double seconds) {
+    std::function<void (double)> play = [&] (double seconds) {
         for (int i = 0; i < (int) (seconds * fs / block); ++i)
         {
             for (int n = 0; n < block; ++n)
@@ -337,6 +396,60 @@ int main (int argc, char** argv)
             over.push_back (f > 120.0 && f < 420.0 ? 1.0f : (f > 85.0 && f < 700.0 ? 0.4f : 0.0f));
         }
         mouse.setExternalSpectrum ("Bass", hz, db, over);
+    }
+    if (advice)
+    {
+        // A voice over a rumble, with a hum and hard S sounds.
+        Voice voice (fs);
+        auto speak = [&] (double seconds) {
+            for (int i = 0; i < (int) (seconds * fs / block); ++i)
+            {
+                for (int n = 0; n < block; ++n)
+                {
+                    const float x = voice.next();
+                    buffer.setSample (0, n, x);
+                    buffer.setSample (1, n, x);
+                }
+                processor.processBlock (buffer, midi);
+                if (i % 8 == 0)
+                    processor.runServiceOnce();
+            }
+        };
+        processor.getAdvice().forgetHeard();
+        speak (16.0);
+        if (state == "sound")
+        {
+            dsp::Signature mine;
+            for (int k = 0; k < 6; ++k)
+            {
+                dsp::Signature::Track track;
+                for (int b = 0; b < dsp::Signature::B; ++b)
+                    track.level[(std::size_t) b] = 4.0 - 0.33 * std::max (0, b - 14) - 0.9 * std::max (0, 12 - b) + 1.5 * std::sin (0.5 * b + k);
+                mine.tracks.push_back (track);
+            }
+            AdviceService::save ("My sound", mine);
+            mouse.showSignature ("My sound");
+            mouse.askSignature ("My sound");
+        }
+        else if (state == "duel")
+            mouse.askDuel();
+        else
+            mouse.askAdvice();
+        if (state != "busy")
+        {
+            processor.getAdvice().wait();
+            mouse.tick();
+        }
+        for (int i = 0; i < 80; ++i)
+        {
+            speak (0.015);
+            editor->graph().drawNow (1, 0.25f);
+        }
+        if (state == "advice_hot" && ! mouse.state().offer.items.empty())
+            mouse.mouseMove (mouse.offerAt (0), none);
+        if (state == "duel" && ! mouse.state().offer.buttons.empty())
+            mouse.mouseMove ({ mouse.state().offer.buttons[1].box.getCentreX(), mouse.state().offer.buttons[1].box.getCentreY() }, none);
+        play = speak;
     }
     if (state == "input")
     {

@@ -19,6 +19,7 @@ endif()
 target_sources(zygote_eq_plugin_shared INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/PluginProcessor/PluginProcessor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PluginProcessor/MaskingRegistry.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PluginProcessor/AdviceService.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PluginEditor/PluginEditor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Parameters/ParameterLayout.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Parameters/ValueText.cpp"
@@ -33,6 +34,8 @@ target_sources(zygote_eq_plugin_shared INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/GraphSceneDraw.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/GraphSceneHud.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/GraphInteraction.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/GraphAdvice.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/GraphSceneAdvice.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/GraphView.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/BarButton.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/MorphStrip.cpp"

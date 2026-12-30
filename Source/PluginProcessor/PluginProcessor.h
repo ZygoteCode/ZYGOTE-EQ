@@ -11,6 +11,7 @@
 #include "DSP/Metering/LoudnessMeter.h"
 #include "DSP/Metering/TruePeakMeter.h"
 #include "Parameters/ParameterLayout.h"
+#include "PluginProcessor/AdviceService.h"
 #include "PluginProcessor/MaskingRegistry.h"
 #include "Presets/PresetManager.h"
 #include "Utilities/SpscRing.h"
@@ -113,7 +114,7 @@ public:
     SpscRing& getAnalyzerSidechain() noexcept { return analyzerSc; }
     void setSidechainSpectrum (bool on) noexcept { sidechainSpectrum.store (on); }
     /** The editor is open: display-only work (analyser rings, true peaks) runs only then. */
-    void setEditorOpen (bool open) noexcept { editorOpen.store (open); }
+    void setEditorOpen (bool open);
     /** This instance in the process-wide masking registry. */
     [[nodiscard]] std::uint64_t getMaskingId() const noexcept { return maskingId; }
     void updateTrackProperties (const TrackProperties& properties) override;
@@ -143,6 +144,17 @@ public:
     /** Linear and natural phase: what the designed FIR really does (not the audio thread). */
     void getLinearRealised (dsp::LinearPhaseEngine::Realised& out) const { eq.getLinearRealised (out); }
     [[nodiscard]] std::uint32_t linearRealisedVersion() const noexcept { return eq.linearRealisedVersion(); }
+
+    // ---- trying before keeping (message thread) ------------------------------------------------
+    /** Plays these bands instead of those of the parameters, trimDb louder (to compare at equal loudness; not while the
+        automatic gain works, which does that by itself). The parameters, the host and the undo history know nothing of it. */
+    void setPreview (const std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands>& bands, double trimDb);
+    void clearPreview();
+    [[nodiscard]] bool isPreviewing() const noexcept { return previewOn.load(); }
+    /** What is heard: the parameters, or the preview in their place (any thread but the audio thread). */
+    [[nodiscard]] dsp::EqParameters heardParameters() const;
+    /** Advisor, signatures, duels. */
+    [[nodiscard]] AdviceService& getAdvice() noexcept { return advice; }
 
     // ---- match EQ (message thread) -----------------------------------------------------------
     /** Captures: the reference from the input or the sidechain, the source (programme) from the output, so a match
@@ -241,10 +253,21 @@ private:
     /** A state of 0.7.0: its dynamic bands go on with the engine they were made with. */
     void keepDynamicsOf070 (juce::ValueTree& tree, juce::ValueTree& abc) const;
 
+    struct Preview
+    {
+        std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands> bands {};
+        double trimDb = 0.0;
+    };
+    void applyPreview (dsp::EqParameters& p, const Preview& what) const noexcept;
+
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState state;
     params::ParameterReader reader;
     params::BandModel model;
+    AdviceService advice { *this };
+    juce::SpinLock previewLock;
+    Preview preview, previewPlaying; // the second one belongs to the audio thread
+    std::atomic<bool> previewOn { false };
     dsp::EqProcessor eq;
     std::vector<ChannelGroup> groups;                         // groups[0] runs in eq (set in prepareToPlay)
     std::vector<std::unique_ptr<dsp::EqProcessor>> groupEq;   // groups[1..]

@@ -45,6 +45,7 @@ if (ZYGOTE_EQ_HAS_PLUGIN)
         Integration/PluginProcessorTests.cpp
         Integration/GraphTests.cpp
         Integration/SceneTests.cpp
+        Integration/AdviceTests.cpp
         Integration/PresetTests.cpp
         Integration/BaselinePluginTests.cpp
         Integration/FuzzTests.cpp

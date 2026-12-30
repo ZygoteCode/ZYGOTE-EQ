@@ -332,7 +332,7 @@ void GraphScene::drawSpectrum (const GraphState& s)
         area (pts, 0.105f, 0.020f, 0.92f);
         stroke (pts, 1.0f, 0.24f, 0.90f, 0.0f);
     }
-    if (s.options.showPost)
+    if (s.options.showPost && ! s.offer.blind)
     {
         build (post.levels(), pts);
         area (pts, 0.36f, 0.040f, 0.16f);

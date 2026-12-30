@@ -123,6 +123,8 @@ private:
     void drawSpectralZone (int band, float alpha, const GraphState& s);
     void drawTrace (juce::Rectangle<float> box, int band, float alpha);
     void readBells();
+    void drawSound (const GraphState& s);
+    void drawOffer (double now, double dt, const GraphState& s); // GraphSceneAdvice.cpp
     void drawGhost (double now, const GraphState& s);
     void drawMarks (double now, const GraphState& s);
     void drawSketch (const GraphState& s);
@@ -156,7 +158,7 @@ private:
     GraphPlane plane; // gliding view
     bool planeKnown = false;
     std::array<BandView, (std::size_t) dsp::kNumBands> bands;
-    dsp::EqParameters live, shownParameters;
+    dsp::EqParameters live, shownParameters, settings; // what is heard, what is drawn on its way there, what the parameters say
     dsp::DesignFollower design;
     bool curvesDirty = true;
     // The bells of the spectral bands, as they play now, by placement.
@@ -203,6 +205,8 @@ private:
 
     std::array<float, 6> aurora {};
     int hudBand = -1;
+    GraphOffer shownOffer; // the last one, to fade it out
+    float offerAlpha = 0.0f, soundShift = -1000.0f;
     float hudAlpha = 0.0f, helpAlpha = 0.0f, noticeAlpha = 0.0f, mouseLight = 0.0f, ghostAlpha = 0.0f, previewAlpha = 0.0f, flagAlpha = 0.0f;
     Spring wheelOpen;
     render::Pt light { -1000.0f, -1000.0f };

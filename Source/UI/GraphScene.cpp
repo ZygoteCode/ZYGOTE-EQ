@@ -134,7 +134,7 @@ bool GraphScene::hasNews() noexcept
     news = heard (processor.getAnalyzerSidechain(), side) || news;
     if (news)
         return true;
-    const auto now = reader.read();
+    const auto now = processor.heardParameters();
     if (! (now.bands == live.bands && now.model == live.model && now.scale == live.scale && now.phase == live.phase && now.bypass == live.bypass
            && now.linearQuality == live.linearQuality && now.outputGainDb == live.outputGainDb && now.inputGainDb == live.inputGainDb))
         return true;
@@ -886,21 +886,26 @@ void GraphScene::frame (double now, const GraphState& s, render::Frame& frameOut
     const double dt = std::clamp (now - lastNow, 0.0, 0.1);
     lastNow = now;
     moving = false;
-    live = reader.read();
+    settings = reader.read();
+    live = s.offer.blind ? settings : processor.heardParameters();
     glide (now, dt, s);
     readAudio (now, dt, s);
     computeCurves();
 
     drawBackground (dt, s);
     drawSpectrum (s);
+    drawSound (s);
     drawGrid (s);
-    drawBands (s);
-    drawPhase (s);
-    drawTotal (s);
-    drawMarks (now, s);
-    drawHandles (s);
-    drawNodes (now, s);
-    drawGhost (now, s);
+    if (! s.offer.blind) // two sounds are being compared by ear: no curve gives the answer away
+    {
+        drawBands (s);
+        drawPhase (s);
+        drawTotal (s);
+        drawMarks (now, s);
+        drawHandles (s);
+        drawNodes (now, s);
+        drawGhost (now, s);
+    }
     drawSketch (s);
     drawEffects (dt);
     if (s.options.piano)
@@ -908,6 +913,7 @@ void GraphScene::frame (double now, const GraphState& s, render::Frame& frameOut
     drawMeters (now, dt, s);
     drawTexts (now, dt, s);
     drawHud (dt, s);
+    drawOffer (now, dt, s);
     drawWheel (now, dt, s);
     drawHelp (dt, s);
 }

@@ -1,9 +1,11 @@
 #pragma once
 
+#include "DSP/Advice/Duel.h"
 #include "PluginProcessor/PluginProcessor.h"
 #include "UI/GraphState.h"
 
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace zygote::eq::ui
@@ -61,6 +63,23 @@ public:
     [[nodiscard]] bool isDelta() const noexcept { return s.listening.mode == dsp::Listening::Mode::Delta; }
     /** Keeps the spectrum of this moment as a dashed line, or takes it away. */
     void keepSpectrum (bool on);
+    // ---- advice (GraphAdvice.cpp) --------------------------------------------------------------
+    /** Tries settings on the last seconds of sound and proposes the bands that help. */
+    void askAdvice();
+    /** Proposes the bands that bring the sound closer to a signature. */
+    void askSignature (const juce::String& name);
+    /** Asks for the better of two sounds, up to a dozen times, and proposes the curve that comes out. */
+    void askDuel();
+    /** Learns a signature from finished tracks. */
+    void learnSignature (const juce::String& name, const juce::StringArray& files);
+    /** Shows where the average spectrum of a signature lies; an empty name takes it away. */
+    void showSignature (const juce::String& name);
+    [[nodiscard]] bool isOffering() const noexcept { return s.offer.on; }
+    /** Keeps the proposed bands that were not dropped, as one step of the undo history. */
+    void keepOffer();
+    /** Takes the proposal (or the question, or the job behind it) away. */
+    void closeOffer();
+
     void setRange (float db);      // 3, 6, 12, 18 or 30 dB
     void resetView();
     void selectAll();
@@ -95,6 +114,8 @@ public:
     [[nodiscard]] Pt nodeAt (int band) const noexcept;
     [[nodiscard]] Pt edgeAt (int band, bool high) const noexcept;
     [[nodiscard]] Pt rangeAt (int band) const noexcept;
+    /** Where the point of a proposed band is. */
+    [[nodiscard]] Pt offerAt (int item) const noexcept;
     /** The shape a new band gets at a place. */
     [[nodiscard]] dsp::BandSettings bandFor (Pt p) const noexcept;
     /** "2.5k -3 1.4": frequency, gain, Q, in this order or marked by their units. */
@@ -161,6 +182,18 @@ private:
     void useNewDynamics (const std::vector<int>& which);
     void cycleListening (int band);
     void changeInput (double db);
+    // Advice.
+    void followAdvice();                 // every tick: progress and results
+    void placeOffer();
+    void hearOffer (bool after);
+    void runOffer (GraphOffer::Action action);
+    void toggleOffer (int item);
+    void showOffer (juce::String title, juce::String detail, std::vector<GraphOffer::Item> items, double trimDb);
+    void showAdvice (const dsp::Advice& advice, const juce::String& signature);
+    void nextQuestion();
+    void hearDuel (bool a);
+    void endDuel();
+    [[nodiscard]] double trimOf (const std::vector<dsp::BandSettings>& bands) const;
     void stepSlope (const std::vector<int>& which, int steps);
     void setShape (const std::vector<int>& which, dsp::BandShape shape);
     [[nodiscard]] std::vector<int> targets (int band) const; // the selection when the band belongs to it
@@ -205,6 +238,12 @@ private:
     int hudPlace = 0; // where the read-out stands around its point
     float sidePanel = 0.0f;
     Pt wheelPress;
+
+    std::unique_ptr<dsp::Duel> duel;
+    dsp::Signature::Levels heardLevels {};   // average levels of the sound the advice was given on
+    double offerTrim = 0.0;                  // of all the proposed bands together
+    bool offersZero = false, takesZero = false, hearsA = true;
+    dsp::EqParameters offeredOn;             // the parameters the preview was made from
 
     std::vector<GraphMark> findings;
     GraphMark peak;

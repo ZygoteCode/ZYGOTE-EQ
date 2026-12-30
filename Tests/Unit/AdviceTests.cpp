@@ -21,62 +21,6 @@ namespace
 {
 constexpr double kRate = 48000.0;
 
-/** Something like a person talking: a gliding voice through formants that change with every syllable, breaths, pauses, and an S
-    now and then. */
-std::vector<float> talking (double seconds, std::uint32_t seed = 1, double sLevel = 0.2)
-{
-    std::mt19937 rng (seed);
-    std::uniform_real_distribution<double> u (0.0, 1.0);
-    std::normal_distribution<double> g;
-    const int n = (int) (seconds * kRate);
-    std::vector<float> x ((std::size_t) n, 0.0f);
-    double phase = 0.0, f0 = 120.0, target = 120.0, envelope = 0.0, want = 0.0, low1 = 0.0, low2 = 0.0;
-    double formant[3] { 500.0, 1500.0, 2600.0 }, goal[3] { 500.0, 1500.0, 2600.0 }, s1[3] {}, s2[3] {};
-    double hiss1 = 0.0, hiss2 = 0.0;
-    int left = 0;
-    bool hissing = false;
-    for (int i = 0; i < n; ++i)
-    {
-        if (--left <= 0)
-        {
-            const double what = u (rng);
-            hissing = what > 0.86;
-            want = what < 0.16 ? 0.0 : (hissing ? 0.0 : 0.45 + 0.55 * u (rng));
-            left = (int) (kRate * (what < 0.16 ? 0.22 + 0.25 * u (rng) : (hissing ? 0.09 : 0.11 + 0.12 * u (rng))));
-            target = 95.0 + 75.0 * u (rng);
-            goal[0] = 300.0 + 500.0 * u (rng);
-            goal[1] = 900.0 + 1300.0 * u (rng);
-            goal[2] = 2300.0 + 900.0 * u (rng);
-        }
-        f0 += 0.0004 * (target - f0);
-        envelope += 0.0012 * (want - envelope);
-        phase += f0 / kRate;
-        double source = 0.02 * g (rng);
-        if (phase >= 1.0)
-        {
-            phase -= 1.0;
-            source += 6.0;
-        }
-        low1 += 0.16 * (source - low1);
-        low2 += 0.22 * (low1 - low2);
-        double y = 0.25 * low2;
-        for (int k = 0; k < 3; ++k)
-        {
-            formant[k] += 0.0006 * (goal[k] - formant[k]);
-            const double r = std::exp (-kPi * (60.0 + 50.0 * k) / kRate), c = 2.0 * r * std::cos (kTwoPi * formant[k] / kRate);
-            const double v = (1.0 - r) * low2 * 14.0 + c * s1[k] - r * r * s2[k];
-            s2[k] = s1[k];
-            s1[k] = v;
-            y += v * (k == 0 ? 1.0 : (k == 1 ? 0.45 : 0.25));
-        }
-        const double w = g (rng);
-        hiss1 += 0.55 * (w - hiss1);
-        hiss2 += 0.55 * (hiss1 - hiss2);
-        x[(std::size_t) i] = (float) (0.10 * envelope * y + (hissing ? sLevel * (w - hiss2) : 0.0) + 2.0e-5 * w);
-    }
-    return x;
-}
-
 Advice advise (const std::vector<float>& x, const EqParameters& now = {}, int threads = 3)
 {
     Advisor::Request q;

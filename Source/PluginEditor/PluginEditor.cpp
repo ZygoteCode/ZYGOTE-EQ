@@ -29,7 +29,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     view.setBars (kTopBar, kBottomBar);
     for (auto* c : std::initializer_list<juce::Component*> { &presetBar, &undoButton, &redoButton, &slotButtons[0], &slotButtons[1], &slotButtons[2], &morphStrip,
                                                              &helpButton, &sizeButton, &menuButton, &phaseButton, &analyserButton, &characterButton, &modelButton,
-                                                             &sketchButton, &assistButton, &matchButton, &deltaButton, &pianoButton, &scaleButton, &gainButton,
+                                                             &sketchButton, &assistButton, &adviceButton, &matchButton, &deltaButton, &pianoButton, &scaleButton, &gainButton,
                                                              &outputButton, &bypassButton })
         addAndMakeVisible (c);
 
@@ -83,7 +83,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     menuButton.onClick = [this] { showMainMenu(); };
 
     // ---- below it
-    for (auto* b : { &phaseButton, &analyserButton, &characterButton, &modelButton, &matchButton, &gainButton })
+    for (auto* b : { &phaseButton, &analyserButton, &characterButton, &modelButton, &adviceButton, &matchButton, &gainButton })
         b->setHasMenu (true);
     phaseButton.setTooltip ("Phase: zero latency, natural or linear");
     phaseButton.onClick = [this] { showPhaseMenu(); };
@@ -99,6 +99,8 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     sketchButton.onClick = [&mouse] { mouse.setSketchMode (! mouse.state().sketchMode); };
     assistButton.setTooltip ("Listens to the music and marks resonances and problems on the graph; click a mark to correct it");
     assistButton.onClick = [&mouse] { mouse.setAssist (! mouse.options().assist); };
+    adviceButton.setTooltip ("Tries settings on what you have just played and proposes what helps; learns your sound and your taste");
+    adviceButton.onClick = [this] { showAdviceMenu(); };
     matchButton.setTooltip ("Match the spectrum of a reference");
     matchButton.onClick = [this] { showMatchMenu(); };
     deltaButton.setTooltip ("Hear only what the equalizer changes");
@@ -252,7 +254,7 @@ void ZygoteEqEditor::resized()
     fromLeft (analyserButton);
     fromLeft (characterButton);
     fromLeft (modelButton);
-    for (auto* b : { &sketchButton, &assistButton, &matchButton, &deltaButton, &pianoButton })
+    for (auto* b : { &adviceButton, &sketchButton, &assistButton, &matchButton, &deltaButton, &pianoButton })
     {
         const bool room = bottom.getWidth() >= b->idealWidth();
         b->setVisible (room);
@@ -307,6 +309,7 @@ void ZygoteEqEditor::refreshBars()
     sketchButton.setOn (s.sketchMode);
     assistButton.setOn (s.options.assist);
     matchButton.setOn (showMatch || processor.isCapturingReference() || processor.isCapturingSource());
+    adviceButton.setOn (view.interaction().isOffering());
     deltaButton.setOn (view.interaction().isDelta());
     pianoButton.setOn (s.options.piano);
     scaleButton.setValue (juce::String (juce::roundToInt (p.scale * 100.0)) + " %");
@@ -590,6 +593,109 @@ void ZygoteEqEditor::showMainMenu()
     m.addItem ("Gestures of the graph", true, false, [this] { view.interaction().setHelp (true); });
     m.addItem (juce::String ("ZYGOTE EQ ") + ZYGOTE_EQ_VERSION_STRING + "   github.com/ZygoteCode/ZYGOTE-EQ", true, false, [] { juce::URL ("https://github.com/ZygoteCode/ZYGOTE-EQ").launchInDefaultBrowser(); });
     show (m, menuButton);
+}
+
+// ---- advice -------------------------------------------------------------------------------------
+
+namespace
+{
+    const char* const kAudioFiles = "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3";
+    juce::StringArray audioOnly (const juce::StringArray& files)
+    {
+        juce::StringArray out;
+        for (const auto& f : files)
+            if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"))
+                out.add (f);
+        return out;
+    }
+} // namespace
+
+void ZygoteEqEditor::showAdviceMenu()
+{
+    auto& mouse = view.interaction();
+    const double heard = processor.getAdvice().secondsHeard();
+    const bool enough = heard >= dsp::Advisor::kShortestSeconds;
+    const auto last = enough ? "   on your last " + juce::String (juce::roundToInt (heard)) + " seconds" : juce::String ("   play at least five seconds first");
+    juce::PopupMenu m;
+    m.addSectionHeader ("What does it need?");
+    m.addItem ("Try settings and propose the best" + last, enough, false, [&mouse] { mouse.askAdvice(); });
+    m.addSectionHeader ("My sound");
+    const auto names = AdviceService::signatures();
+    for (const auto& name : names)
+    {
+        const auto tracks = (int) AdviceService::load (name).tracks.size();
+        juce::PopupMenu sub;
+        sub.addItem ("Bring this sound closer", enough, false, [&mouse, name] { mouse.askSignature (name); });
+        const bool shown = mouse.state().soundName == name;
+        sub.addItem ("Show it over the spectrum", true, shown, [&mouse, name, shown] { mouse.showSignature (shown ? juce::String() : name); });
+        sub.addItem ("Add finished tracks...", true, false, [this, name] {
+            chooser = std::make_unique<juce::FileChooser> ("Finished tracks for " + name, juce::File(), kAudioFiles);
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+                                  [safe = juce::Component::SafePointer<ZygoteEqEditor> (this), name] (const juce::FileChooser& c) {
+                                      juce::StringArray files;
+                                      for (const auto& f : c.getResults())
+                                          files.add (f.getFullPathName());
+                                      if (safe != nullptr && ! files.isEmpty())
+                                          safe->view.interaction().learnSignature (name, audioOnly (files));
+                                  });
+        });
+        sub.addSeparator();
+        sub.addItem ("Forget it", true, false, [this, name] {
+            AdviceService::remove (name);
+            if (view.interaction().state().soundName == name)
+                view.interaction().showSignature ({});
+        });
+        m.addSubMenu (name + "   " + juce::String (tracks) + (tracks == 1 ? " track" : " tracks"), sub);
+    }
+    m.addItem ("Learn it from finished tracks...   (or drop them on the graph)", true, false, [this] {
+        chooser = std::make_unique<juce::FileChooser> ("Tracks that sound the way you like", juce::File(), kAudioFiles);
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+                              [safe = juce::Component::SafePointer<ZygoteEqEditor> (this)] (const juce::FileChooser& c) {
+                                  juce::StringArray files;
+                                  for (const auto& f : c.getResults())
+                                      files.add (f.getFullPathName());
+                                  if (safe != nullptr)
+                                      safe->learnFrom (files);
+                              });
+    });
+    m.addSectionHeader ("My taste");
+    m.addItem ("Which one sounds better?   a dozen choices at most", enough, false, [&mouse] { mouse.askDuel(); });
+    if (AdviceService::loadTaste().has_value())
+        m.addItem ("Forget what I chose before", true, false, [this] {
+            AdviceService::forgetTaste();
+            view.interaction().setNotice ("The next duel starts from nothing");
+        });
+    show (m, adviceButton);
+}
+
+void ZygoteEqEditor::learnFrom (const juce::StringArray& files)
+{
+    const auto tracks = audioOnly (files);
+    if (tracks.isEmpty())
+        return;
+    // A new name; one that exists learns more.
+    auto* window = new juce::AlertWindow ("Name this sound", juce::String (tracks.size()) + (tracks.size() == 1 ? " track" : " tracks"), juce::MessageBoxIconType::NoIcon, this);
+    window->addTextEditor ("name", "My sound");
+    window->addButton ("Learn", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->setLookAndFeel (&look);
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<ZygoteEqEditor> (this), window, tracks] (int result) {
+                                 window->setLookAndFeel (nullptr);
+                                 if (result == 1 && safe != nullptr)
+                                     if (const auto name = window->getTextEditorContents ("name").trim(); name.isNotEmpty())
+                                         safe->view.interaction().learnSignature (name, tracks);
+                             }),
+                             true);
+}
+
+bool ZygoteEqEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return ! audioOnly (files).isEmpty();
+}
+
+void ZygoteEqEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    learnFrom (files);
 }
 
 // ---- match --------------------------------------------------------------------------------------

@@ -13,7 +13,7 @@ namespace zygote::eq
 /** ZYGOTE EQ editor: one graph that fills the window (ui::GraphView), a bar above it (presets, undo, A / B / C)
     and one below (phase, analyser, character, match, output). There are no knobs, faders or pages: the bands
     are edited on the graph (docs/GRAPH_EQ.md). */
-class ZygoteEqEditor final : public juce::AudioProcessorEditor
+class ZygoteEqEditor final : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget
 {
 public:
     explicit ZygoteEqEditor (ZygoteEqProcessor&);
@@ -22,6 +22,9 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress& key) override { return view.keyPressed (key); }
+    /** Finished tracks dropped on the graph: the plug-in learns their sound (docs/ADVICE.md section 5). */
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
     void setScaleFactor (float newScale) override;
 
     [[nodiscard]] ui::GraphView& graph() noexcept { return view; }
@@ -44,6 +47,8 @@ private:
     void showCharacterMenu();
     void showModelMenu();
     void showMatchMenu();
+    void showAdviceMenu();
+    void learnFrom (const juce::StringArray& files);
     void showGainMenu();
     void showSlotMenu (int slot);
     void showMainMenu();
@@ -75,7 +80,7 @@ private:
 
     // Below it.
     Button phaseButton { "Zero Latency" }, analyserButton { "Analyzer" }, characterButton { "Clean" }, modelButton { "Sum" }, sketchButton { "Sketch" },
-        assistButton { "Assist" }, matchButton { "Match" }, deltaButton { "Delta" }, pianoButton { "Piano" }, scaleButton { "Scale" }, gainButton { "Auto Gain" },
+        assistButton { "Assist" }, adviceButton { "Advise" }, matchButton { "Match" }, deltaButton { "Delta" }, pianoButton { "Piano" }, scaleButton { "Scale" }, gainButton { "Auto Gain" },
         outputButton { "Out" }, bypassButton { "Bypass", Button::Icon::Power };
 
     std::unique_ptr<ui::PresetBrowser> browser;

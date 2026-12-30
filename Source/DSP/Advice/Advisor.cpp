@@ -373,7 +373,7 @@ namespace
                 return false;
         // The steepest and highest cut that costs the first band above it less than half a dB.
         double best = 1.0e9;
-        for (const int slope : { 12, 24, 36, 48 })
+        for (const int slope : { 12, 18, 24, 36 })
             for (double f = LevelMap::edgeHz (first); f > 0.4 * LevelMap::edgeHz (first) && f > 10.0; f *= 0.94)
             {
                 BandSettings cut;
@@ -389,7 +389,7 @@ namespace
                 double left = 0.0;
                 for (int b = 0; b < first; ++b)
                     left += dbToPower (s.average[(std::size_t) b]) * design.analogPower (LevelMap::centreHz (b));
-                const double cost = 10.0 * std::log10 (std::max (left / all, 1.0e-12)) + 0.04 * slope; // no steeper than it helps
+                const double cost = 10.0 * std::log10 (std::max (left / all, 1.0e-12)) + 0.10 * slope; // no steeper than it helps: a steep one holds the lows back
                 if (cost < best)
                 {
                     best = cost;
@@ -792,7 +792,7 @@ namespace
     std::vector<BandSettings> fittedBands (const std::array<double, B>& add)
     {
         std::vector<double> hz, db, weight;
-        for (int b = LevelMap::bandOf (25.0); b < B; ++b)
+        for (int b = LevelMap::bandOf (35.0); b < B; ++b)
         {
             hz.push_back (LevelMap::centreHz (b));
             db.push_back (add[(std::size_t) b]);
@@ -958,6 +958,11 @@ Advice Advisor::run (const Request& q)
     if (advice.seconds < 0.8 * kShortestSeconds || room == 0)
         return advice;
     advice.enough = true;
+    {
+        AverageLevels average (rec.fs);
+        average.add (now.map);
+        advice.levels = average.levels();
+    }
     report (0.12);
     const Study study (now.map, ear);
 
@@ -969,7 +974,7 @@ Advice Advisor::run (const Request& q)
     const auto first = balanceOf (study, now.map, ear, 0, held);
     {
         Defect d (now.map);
-        if (findLowEnd (study, now.map, base, first.alone, d))
+        if (! q.colourOnly && findLowEnd (study, now.map, base, first.alone, d))
         {
             lowest = d.hi;
             defects.push_back (std::move (d));
@@ -987,7 +992,7 @@ Advice Advisor::run (const Request& q)
             return std::any_of (defects.begin(), defects.end(), [hz] (const Defect& d) { return d.item.kind == AdviceItem::Kind::LowCut && d.item.band.frequency > 1.15 * hz; });
         };
         int kept = 0;
-        for (const auto& t : tonesOf (fine))
+        for (const auto& t : q.colourOnly ? std::vector<Ring> {} : tonesOf (fine))
         {
             if (kept == 3 || t.hz < 30.0 || t.hz > 18000.0 || handled (t.hz))
                 continue;
@@ -1007,7 +1012,7 @@ Advice Advisor::run (const Request& q)
             ++kept;
         }
         kept = 0;
-        if (balance.alone && held < kHeldNotes)
+        if (balance.alone && held < kHeldNotes && ! q.colourOnly)
             for (const auto& c : ringsOf (fine))
             {
                 if (kept == 2 || std::any_of (defects.begin(), defects.end(), [&c] (const Defect& d) { return d.item.kind == AdviceItem::Kind::Tone && std::abs (std::log2 (d.item.band.frequency / c.hz)) < 0.2; }))
@@ -1039,9 +1044,10 @@ Advice Advisor::run (const Request& q)
     if (stopped())
         return advice;
     report (0.25);
-    findSurges (study, ear, now.map, balance, defects, 3);
-    if (q.colour != nullptr)
-        addColour (now.map, ear, fittedBands (*q.colour), 0.4, defects);
+    if (! q.colourOnly)
+        findSurges (study, ear, now.map, balance, defects, 3);
+    if (q.signature != nullptr)
+        addColour (now.map, ear, fittedBands (q.signature->correction (advice.levels)), 0.6, defects);
     else
         addColour (now.map, ear, broadBands (excessOf (balanceOf (corrected, now.map, ear, lowest, held))), 1.5, defects);
     if ((int) defects.size() > room)
@@ -1223,7 +1229,7 @@ Advice Advisor::run (const Request& q)
         return audibleDistance (m, ideal, ear);
     };
     std::vector<double> helps (defects.size(), 0.0);
-    for (;;)
+    while (! q.colourOnly)
     {
         // Without each one: what does not help enough by itself goes, the least useful first.
         const auto ideal = idealOf();
