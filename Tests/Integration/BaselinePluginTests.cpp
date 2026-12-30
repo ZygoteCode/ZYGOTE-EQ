@@ -110,36 +110,32 @@ TEST_CASE ("Bit-exact baselines: every factory preset renders exactly as the rel
 TEST_CASE ("A full session renders identically after a save / load cycle", "[baseline][state]")
 {
     juce::ScopedJuceInitialiser_GUI juce;
-    auto configure = [] (ZygoteEqProcessor& proc) {
-        auto& s = proc.getValueTreeState();
-        auto set = [&s] (const juce::String& id, float plain) {
-            auto* p = s.getParameter (id);
-            REQUIRE (p != nullptr);
-            p->setValueNotifyingHost (p->convertTo0to1 (plain));
-        };
-        for (int b = 1; b <= 31; ++b)
-            set ("g31_" + juce::String (b).paddedLeft ('0', 2), (float) (6.0 * std::sin (0.4 * b)));
-        set ("mode", 3.0f); // Perceptual
-        set ("hpOn", 1.0f);
-        set ("hpFreq", 60.0f);
-        set ("stereo", 1.0f); // Mid
-        set ("a1_on", 1.0f);
-        set ("a1_freq", 440.0f);
-        set ("a1_thresh", 2.0f);
-        set ("a2_on", 1.0f);
-        set ("a2_freq", 5500.0f);
-        set ("a2_detect", 1.0f);
-        set ("a2_thresh", -40.0f);
-        set ("a2_stereo", 2.0f); // Side
-        set ("gainComp", 2.0f);
-        set ("outputGain", -1.5f);
-    };
     ZygoteEqProcessor a;
-    configure (a);
+    {
+        auto& m = a.getBandModel();
+        for (int k = 0; k < 14; ++k)
+        {
+            dsp::BandSettings b;
+            b.used = true;
+            b.shape = static_cast<dsp::BandShape> (k % dsp::kNumBandShapes == 6 ? 0 : k % dsp::kNumBandShapes); // no band-pass: it would leave nothing
+            b.frequency = 45.0 * std::pow (1.5, k);
+            b.gainDb = 6.0 * std::sin (0.9 * k);
+            b.q = b.shape == dsp::BandShape::Notch ? 12.0 : 0.5 + 0.2 * k;
+            b.slope = 12 + 6 * (k % 4);
+            b.placement = static_cast<dsp::StereoMode> (k % 5);
+            b.rangeDb = k % 3 == 1 ? -7.0 : 0.0;
+            b.detection = static_cast<dsp::BandDetection> (k % 3);
+            b.thresholdDb = b.detection == dsp::BandDetection::Fixed ? -40.0 : 3.0;
+            m.add (b);
+        }
+        m.changeGlobal (params::id::gainComp, 2.0);
+        m.changeGlobal (params::id::outputGain, -1.5);
+        m.changeGlobal (params::id::character, 1.0);
+        m.changeGlobal (params::id::drive, 4.0);
+    }
     prepare (a);
     a.selectSlot (1);
-    a.getValueTreeState().getParameter ("g31_10")->setValueNotifyingHost (
-        a.getValueTreeState().getParameter ("g31_10")->convertTo0to1 (-9.0f));
+    a.getBandModel().change (3, params::Field::Gain, -9.0);
     juce::MemoryBlock state;
     a.getStateInformation (state);
     prepare (a);

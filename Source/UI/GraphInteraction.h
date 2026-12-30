@@ -175,6 +175,8 @@ private:
     double lowBefore = 10.0, highBefore = 30000.0, anchorHz = 1000.0;
     float rangeBefore = 12.0f;
     bool wheelByHold = false, listenByMouse = false;
+    Hit wheelHit; // what the wheel turns while the mouse stands still
+    Pt wheelPos;
     int hudPlace = 0; // where the read-out stands around its point
     float sidePanel = 0.0f;
     Pt wheelPress;

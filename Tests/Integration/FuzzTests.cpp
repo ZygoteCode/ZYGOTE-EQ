@@ -45,6 +45,16 @@ TEST_CASE ("Fuzz: random, corrupted and out-of-range states load safely", "[fuzz
     juce::ScopedJuceInitialiser_GUI juce;
     std::mt19937 rng (20261222u);
     ZygoteEqProcessor reference;
+    for (int k = 0; k < 12; ++k)
+    {
+        dsp::BandSettings b;
+        b.used = true;
+        b.shape = static_cast<dsp::BandShape> (k % dsp::kNumBandShapes);
+        b.frequency = 40.0 * std::pow (1.7, k);
+        b.gainDb = k % 2 == 0 ? 6.0 : -6.0;
+        b.rangeDb = k % 3 == 0 ? -5.0 : 0.0;
+        reference.getBandModel().add (b);
+    }
     juce::MemoryBlock valid;
     reference.getStateInformation (valid);
     const auto xmlText = juce::AudioProcessor::getXmlFromBinary (valid.getData(), (int) valid.getSize())->toString();
@@ -70,7 +80,7 @@ TEST_CASE ("Fuzz: random, corrupted and out-of-range states load safely", "[fuzz
             for (auto* child : xml->getChildIterator())
                 if (child->hasAttribute ("value") && rng() % 2 == 0)
                     child->setAttribute ("value", weirdValue (rng));
-            xml->setAttribute ("stateVersion", (int) (rng() % 7) - 1);
+            xml->setAttribute ("stateVersion", (int) (rng() % 9) - 1);
             juce::MemoryBlock data;
             juce::AudioProcessor::copyXmlToBinary (*xml, data);
             proc.setStateInformation (data.getData(), (int) data.getSize());
@@ -135,10 +145,16 @@ TEST_CASE ("Fuzz: mutated preset files are refused or applied, never harmful", "
         {
             // Structurally valid JSON with hostile values.
             auto json = juce::JSON::parse (text);
-            if (auto* o = json["parameters"].getDynamicObject())
-                for (auto& prop : o->getProperties())
-                    if (rng() % 2 == 0)
+            std::vector<juce::DynamicObject*> objects { json["parameters"].getDynamicObject() };
+            if (auto* bands = json["bands"].getArray())
+                for (auto& b : *bands)
+                    objects.push_back (b.getDynamicObject());
+            for (auto* o : objects)
+                if (o != nullptr)
+                    for (const auto& prop : juce::NamedValueSet (o->getProperties()))
                     {
+                        if (rng() % 2 != 0)
+                            continue;
                         switch (rng() % 4)
                         {
                             case 0: o->setProperty (prop.name, weirdValue (rng)); break;

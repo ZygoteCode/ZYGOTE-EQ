@@ -2,21 +2,18 @@
 
     .venv\\Scripts\\python.exe -I Resources\\Presets\\Authoring\\factory_presets.py
 
-Every preset is a starting point described in physical terms (bells, shelves, tilts, pass filters);
+Every preset is a starting point described in physical terms (bells, shelves, tilts, cuts, dynamic bands);
 frequencies follow common engineering practice and are explained in each description. The C++ test
-"Every factory preset is complete, valid and verified through the DSP" checks all of them.
+"Every factory preset is complete, valid and verified through the design" checks all of them.
 
 Authoring conventions
 - Words such as "mud", "boxy", "presence", "sibilance" and "air" name engineering conventions, not
   measured facts: the descriptions give them as approximate regions ("often called...", "around...").
-- Precision mode (most presets): the response equals the sliders at every band centre, so the dB
-  figures in a description are the figures of the curve.
-- Musical and Classic modes: bands are not compensated, neighbouring bands add up and the actual
-  response is larger than the sliders. Their descriptions quote the actual response measured from the
-  exact filter design at 48 kHz (to the nearest 0.5 dB), not the slider values.
-- Shelves are described by their nominal gain and their midpoint (half-gain) frequency, as on most
-  equalizers ("a +2 dB shelf at about 12 kHz"); a shelf placed high in the spectrum does not reach its
-  full gain below 20 kHz. Where a dip sits next to a lift, the net effect is quoted.
+- The dB figures in a description are the figures of the bands; where neighbouring bands overlap, the net
+  effect is quoted.
+- Shelves are described by their gain and their midpoint (half-gain) frequency, as on most equalizers ("a
+  +2 dB shelf at about 12 kHz"); a shelf placed high in the spectrum does not reach its full gain below
+  20 kHz.
 - Output gain is used only where a preset adds or removes a lot of energy in the range where the
   intended sources are loud (estimated with K-weighting on a speech or a typical music spectrum); the
   warnings say so whenever the level changes noticeably.
@@ -27,7 +24,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from zeq_presets import Adaptive, Preset, bell, high_shelf, low_shelf, tilt, write_all  # noqa: E402
+from zeq_presets import Preset, bell, dynamic, high_shelf, low_shelf, tilt, write_all  # noqa: E402
 
 VOC, SING, POD, INST = "Vocal", "Singing", "Podcast & Broadcast", "Instruments"
 MIX, MAST, CRE, TECH = "Mixing", "Mastering", "Creative", "Technical"
@@ -119,7 +116,7 @@ PRESETS = [
            use_case="A starting point for voices recorded very close to a directional microphone",
            source_type="Voice, close-miked with a directional microphone",
            expected="Less boom and chestiness, closer to the natural sound of the voice",
-           warnings="The right amount depends on distance and microphone; lower Curve Scale if the voice becomes "
+           warnings="The right amount depends on distance and microphone; lower the Scale if the voice becomes "
                     "thin. Omnidirectional microphones have no proximity effect and do not need this.",
            curve=[low_shelf(160, -3.0, 2.0)], hp=(50, 12)),
     Preset("Vocal Presence", VOC,
@@ -131,17 +128,15 @@ PRESETS = [
            source_type="Voice, speech or singing",
            expected="A more forward, articulate voice",
            warnings="This region also carries harshness and some sibilance; on bright or strained recordings lower "
-                    "Curve Scale or use the Gentle variant.",
+                    "the Scale or use the Gentle variant.",
            curve=[bell(3500, 3.0, 1.3)], hp=(80, 12)),
     Preset("Vocal Presence - Gentle", VOC,
-           description="Musical mode for a smoother, broader presence lift. The sliders move only about +1.2 dB "
-                       "across roughly 2-6 kHz, but in Musical mode neighbouring bands overlap and add up, so the "
-                       "actual lift is about +2.5 dB between 3 and 4 kHz, still about +1.5 dB at 1.6 and 8 kHz, with "
-                       "no defined edges. 80 Hz, 12 dB/oct high-pass.",
+           description="A smooth, very broad presence lift with no defined edges: about +2 dB between 3 and 4 kHz, "
+                       "still about +1.2 dB at 1.6 and 8 kHz. 80 Hz, 12 dB/oct high-pass.",
            use_case="A starting point when a voice needs more presence without a noticeable EQ peak",
            source_type="Voice, speech or singing",
            expected="A gently more forward voice that still sounds natural",
-           curve=[bell(3500, 1.2, 2.0)], hp=(80, 12), mode="Musical"),
+           curve=[bell(3700, 1.9, 2.8)], hp=(80, 12)),
     Preset("Vocal Presence - Dense Mix", VOC,
            description="For a voice competing with guitars, keys or synths in the same range. A stronger, more "
                        "focused lift of about +3.5 dB centred near 2.8 kHz (one octave wide) gives the voice its own "
@@ -252,7 +247,7 @@ PRESETS = [
            use_case="A starting point for advertising, promos and trailers where the voice must jump out",
            source_type="Spoken voice, studio recording",
            expected="A punchy, very present voice that sounds loud",
-           warnings="Strong boosts: check plosives and sibilance, and lower Curve Scale if the voice sounds forced.",
+           warnings="Strong boosts: check plosives and sibilance, and lower the Scale if the voice sounds forced.",
            curve=[bell(110, 2.0, 1.0), bell(350, -3.0, 1.2), bell(3500, 3.5, 1.2), high_shelf(11000, 3.0),
                   bell(7000, -1.5, 0.8)],
            hp=(60, 18)),
@@ -286,7 +281,7 @@ PRESETS = [
            source_type="Dialogue, chest-worn lavalier",
            expected="A more open, less chesty voice, closer to the sound of a boom microphone",
            warnings="Lavalier capsules differ and many already include a presence boost; compare with bypass and "
-                    "lower Curve Scale if the voice becomes edgy.",
+                    "lower the Scale if the voice becomes edgy.",
            curve=[bell(750, -2.5, 1.0), bell(3500, 3.0, 1.3), high_shelf(10000, 1.0)], hp=(100, 18)),
     Preset("Dialogue Clarity - Noisy Location", VOC,
            description="Focuses dialogue recorded over traffic, crowds or machinery: a steeper 150 Hz, 24 dB/oct "
@@ -307,7 +302,7 @@ PRESETS = [
            use_case="A starting point for voices that sound thick, cloudy or woolly",
            source_type="Voice, speech or singing",
            expected="A clearer, more defined voice",
-           warnings="Too much reduction makes a voice thin; on light voices lower Curve Scale.",
+           warnings="Too much reduction makes a voice thin; on light voices lower the Scale.",
            curve=[bell(280, -4.0, 1.2)], hp=(80, 12)),
     Preset("Vocal De-Mud - Boxy Room", VOC,
            description="Targets the boxy colour of recordings made in small, untreated rooms, conventionally placed "
@@ -330,12 +325,12 @@ PRESETS = [
            curve=[high_shelf(5000, 3.0, 2.0), bell(200, -1.0, 1.5)], hp=(80, 12)),
     Preset("Vocal Brightness - Gentle Tilt", VOC,
            description="Brightens by tilting the whole voice around 1 kHz: +0.8 dB per octave, about +2.4 dB at "
-                       "8 kHz and about -2.7 dB at 100 Hz, limited to +-4 dB. A tilt changes the balance more "
+                       "8 kHz and about -2.7 dB at 100 Hz. A tilt changes the balance more "
                        "naturally than a shelf because no single region stands out. 80 Hz, 12 dB/oct high-pass.",
            use_case="A starting point for voices that sound slightly heavy or veiled overall",
            source_type="Voice, speech or singing",
            expected="A lighter, brighter voice with a natural balance",
-           curve=[tilt(0.8, 1000, 4.0)], hp=(80, 12)),
+           curve=[tilt(0.8, 1000)], hp=(80, 12)),
     Preset("Vocal Body", VOC,
            description="A broad +3 dB lift centred near 180 Hz (1.5 octaves wide) adds weight and body in the "
                        "chest-resonance region of most adult voices. A 60 Hz, 12 dB/oct high-pass prevents the lift "
@@ -489,16 +484,14 @@ PRESETS = [
            curve=[bell(250, -2.5, 1.0), bell(1500, 1.5, 1.0), bell(3500, 2.5, 1.0), high_shelf(12000, 1.0)],
            hp=(110, 18)),
     Preset("Rock Vocal - Vintage Mid", SING,
-           description="A mid-forward, band-limited rock vocal that recalls older recordings. Classic mode is used "
-                       "on purpose: the constant-Q bands overlap and add up like a traditional graphic equalizer, so "
-                       "the slider push of +2.5 dB around 1.1 kHz becomes an actual lift of about +3 dB between 1 "
-                       "and 1.3 kHz, and the -2 dB sliders around 300 Hz an actual cut of about -2.5 dB. Gentle "
-                       "12 dB/oct filters at 150 Hz and 12 kHz trim the extremes.",
+           description="A mid-forward, band-limited rock vocal that recalls older recordings: +3 dB between about 1 "
+                       "and 1.3 kHz, about -2.5 dB around 300 Hz, and gentle 12 dB/oct filters at 150 Hz and 12 kHz "
+                       "that trim the extremes.",
            use_case="A starting point for garage, blues-rock and retro-styled vocals",
            source_type="Sung lead vocal, rock",
            expected="A honky, focused vocal with a retro character",
            warnings="Deliberately coloured; in modern productions the midrange push can sound nasal.",
-           curve=[bell(300, -2.0, 1.0), bell(1100, 2.5, 1.0)], hp=(150, 12), lp=(12000, 12), mode="Classic"),
+           curve=[bell(300, -2.4, 1.2), bell(1150, 3.2, 1.3)], hp=(150, 12), lp=(12000, 12)),
     Preset("Rap Vocal", SING,
            description="Clear, upfront rap vocals over heavy bass: a 100 Hz, 18 dB/oct high-pass leaves the low end "
                        "to the kick and 808, -3 dB around 300 Hz adds clarity, +3 dB around 3 kHz sharpens "
@@ -547,16 +540,16 @@ PRESETS = [
            expected="Doubles that thicken the lead without smeared consonants",
            curve=[bell(250, -1.5, 1.2), bell(4000, -2.5, 1.0), bell(7500, -3.0, 0.8)], hp=(120, 18)),
     Preset("Vocal Bus", SING,
-           description="Glue for the vocal group (lead plus backing). Musical mode with small slider moves: wide, "
-                       "overlapping bands turn them into smooth, broad changes of about -1.5 dB around 300 Hz and "
-                       "about +1.5 dB from roughly 3 kHz upwards, across the presence region and the top octave. A "
-                       "60 Hz, 12 dB/oct high-pass removes the rumble that accumulates from many vocal tracks.",
+           description="Glue for the vocal group (lead plus backing): one wide dip of about -1.5 dB around 300 Hz and "
+                       "one gentle shelf that lifts everything from the presence region to the top octave by about "
+                       "+1.5 dB. A 60 Hz, 12 dB/oct high-pass removes the rumble that accumulates from many vocal "
+                       "tracks.",
            use_case="A starting point for a vocal group or vocal bus",
            source_type="Vocal group",
            expected="A cohesive, slightly clearer and more open vocal group",
-           curve=[bell(300, -0.7, 1.5), bell(4000, 0.6, 2.0), high_shelf(12000, 0.8)], hp=(60, 12), mode="Musical"),
+           curve=[bell(300, -1.5, 1.7), high_shelf(2000, 1.5)], hp=(60, 12)),
     Preset("Vocal Bus - Polish", SING,
-           description="A more defined polish for the vocal group in Precision mode: -1.5 dB around 250 Hz, a small "
+           description="A more defined polish for the vocal group: -1.5 dB around 250 Hz, a small "
                        "dip around 7 kHz (about -0.5 dB net) to keep the summed sibilance of many voices under "
                        "control, and a +2.5 dB shelf at about 12 kHz for sheen. 80 Hz, 12 dB/oct high-pass.",
            use_case="A starting point for vocal buses in bright, modern productions",
@@ -575,7 +568,7 @@ PRESETS = [
            source_type="Spoken voice, close-miked",
            expected="A large, warm, upfront radio voice",
            warnings="Strong low and presence boosts exaggerate plosives, proximity effect and sibilance: use a pop "
-                    "filter, and lower Curve Scale for subtler results.",
+                    "filter, and lower the Scale for subtler results.",
            curve=[bell(110, 3.5, 1.2), bell(400, -3.0, 1.2), bell(3500, 3.0, 1.2), high_shelf(10000, 2.0)],
            hp=(50, 24)),
     Preset("Radio Voice - FM Smooth", POD,
@@ -606,7 +599,7 @@ PRESETS = [
            use_case="A starting point for interview and conversation podcasts listened to on the go",
            source_type="Spoken voice",
            expected="Speech that remains intelligible at low volume and over background noise",
-           warnings="On already bright voices the 3 kHz lift can become tiring; lower Curve Scale.",
+           warnings="On already bright voices the 3 kHz lift can become tiring; lower the Scale.",
            curve=[bell(300, -2.5, 1.5), bell(1600, 2.0, 1.0), bell(3200, 3.0, 1.0)], hp=(100, 18)),
     Preset("Podcast Intelligibility - Small Speakers", POD,
            description="For content heard mostly on phone and laptop speakers, which reproduce little below about "
@@ -748,7 +741,7 @@ PRESETS = [
                        "low-pass smooths the top.",
            use_case="A starting point for guitar solos and melodic lead lines",
            source_type="Electric guitar, lead",
-           expected="A singing lead that sits in front without extra fader level",
+           expected="A singing lead that sits in front without extra level",
            curve=[bell(250, -2.0, 1.0), bell(1000, 2.0, 1.0), bell(2500, 2.0, 1.0)], hp=(120, 18), lp=(10000, 12)),
     Preset("Electric Guitar - Clean Sparkle", INST,
            description="For clean electric guitar (chords, arpeggios, funk rhythm): +2 dB around 5 kHz and a +1.5 dB "
@@ -785,8 +778,8 @@ PRESETS = [
            use_case="A starting point for acoustic guitars recorded or amplified through a piezo pickup",
            source_type="Acoustic guitar, piezo pickup",
            expected="A rounder, more natural pickup sound",
-           warnings="Pickups and instruments vary widely; listen for where the quack is strongest and adjust the "
-                    "sliders there.",
+           warnings="Pickups and instruments vary widely; listen for where the quack is strongest and move the "
+                    "points there.",
            curve=[bell(180, 2.0, 1.2), bell(1200, -3.0, 1.0), bell(5000, -1.5, 1.2)], hp=(70, 12), lp=(12000, 12)),
     Preset("Bass", INST,
            description="A general bass guitar starting point (DI or amplifier): +2 dB around 80 Hz for weight, "
@@ -924,16 +917,13 @@ PRESETS = [
            hp=(30, 12)),
     Preset("Drums - Vintage Dark", INST,
            description="A darker, rounder kit with an older character: an 8 kHz, 12 dB/oct low-pass removes modern "
-                       "cymbal brightness, a broad lift around 100 Hz adds roundness, a small push around 800 Hz "
-                       "adds midrange body and a dip around 3.5 kHz softens the attack. Classic mode: the constant-Q "
-                       "bands add up, so slider settings of +1.5, +1 and -1.5 dB give actual moves of about +2 dB at "
-                       "100 Hz, +1.5 dB at 800 Hz and -2 dB at 3.5 kHz.",
+                       "cymbal brightness, a broad +2 dB lift around 100 Hz adds roundness, a small +1.5 dB push "
+                       "around 800 Hz adds midrange body and a -2 dB dip around 3.5 kHz softens the attack.",
            use_case="A starting point for retro, soul and lo-fi drum sounds",
            source_type="Drum kit, bus or overheads",
            expected="Warm, dark drums with a soft attack",
            warnings="Removes the top end deliberately; cymbals lose shimmer.",
-           curve=[bell(100, 1.5, 1.2), bell(800, 1.0, 1.0), bell(3500, -1.5, 1.2)], hp=(40, 12), lp=(8000, 12),
-           mode="Classic"),
+           curve=[bell(100, 2.0, 1.3), bell(800, 1.5, 1.2), bell(3500, -2.0, 1.3)], hp=(40, 12), lp=(8000, 12)),
     Preset("Kick", INST,
            description="A rock or pop kick drum: +3 dB around 60 Hz for the low-end thump, about -3.5 dB around "
                        "350 Hz to remove the cardboard-like boxiness of the shell, +3 dB around 3.5 kHz for beater "
@@ -1045,33 +1035,31 @@ PRESETS = [
 
     # ========================================================================================== Mixing
     Preset("Mix Clarity", MIX,
-           description="A gentle clarity move for a mix bus or a group. Musical mode with small slider moves: the "
-                       "wide, overlapping bands produce smooth changes of about -1.5 dB around 300 Hz, about +1 dB "
-                       "across the presence range and a light lift above 12 kHz. A 25 Hz, 12 dB/oct high-pass "
-                       "removes sub-sonic energy.",
+           description="A gentle clarity move for a mix bus or a group: wide, smooth changes of about -1.5 dB around "
+                       "300 Hz, about +1 dB across the presence range and a light lift above 12 kHz. A 25 Hz, "
+                       "12 dB/oct high-pass removes sub-sonic energy.",
            use_case="A starting point for mixes that sound slightly cloudy",
            source_type="Full mix or mix group",
            expected="A slightly clearer, more open mix with no obvious EQ character",
-           curve=[bell(300, -0.7, 1.5), bell(3000, 0.5, 2.0), high_shelf(12000, 0.5)], hp=(25, 12), mode="Musical"),
+           curve=[bell(300, -1.5, 1.7), bell(3200, 1.0, 2.2), high_shelf(12000, 1.0)], hp=(25, 12)),
     Preset("Mix Clarity - Dense Arrangement", MIX,
            description="For dense arrangements where many parts overlap in the low mids: a firmer -2.5 dB cut "
                        "centred near 250 Hz (1.5 octaves wide), +1.5 dB around 2.5 kHz and a +1.5 dB shelf at about "
-                       "8 kHz, in Precision mode so the curve is exactly what the sliders show. 30 Hz, 12 dB/oct "
-                       "high-pass.",
+                       "8 kHz. 30 Hz, 12 dB/oct high-pass.",
            use_case="A starting point for busy rock, pop and orchestral mixes that lack definition",
            source_type="Full mix or mix group",
            expected="A more defined, less congested mix",
            warnings="On sparse or thin mixes the low-mid cut removes warmth.",
            curve=[bell(250, -2.5, 1.5), bell(2500, 1.5, 1.5), high_shelf(8000, 1.5)], hp=(30, 12)),
     Preset("Mix Warmth", MIX,
-           description="Musical mode: from small slider moves, broad overlapping bands give a smooth warmth of about "
-                       "+2 dB below 100 Hz, easing to +1 dB at 200 Hz, and a gentle softening of about -1 dB from "
-                       "10 kHz up. The result tilts the mix towards a fuller, softer balance without an obvious EQ "
-                       "signature. A 20 Hz, 12 dB/oct high-pass keeps the warmth from reaching sub-sonic content.",
+           description="Two broad shelves: a smooth warmth of about +2 dB below 100 Hz, easing to +1 dB at 200 Hz, and "
+                       "a gentle softening of about -1 dB from 10 kHz up. The result tilts the mix towards a fuller, "
+                       "softer balance without an obvious EQ signature. A 20 Hz, 12 dB/oct high-pass keeps the warmth "
+                       "from reaching sub-sonic content.",
            use_case="A starting point for mixes that sound cold, thin or slightly harsh",
            source_type="Full mix or mix group",
            expected="A warmer, rounder mix",
-           curve=[low_shelf(200, 0.8, 2.0), high_shelf(9000, -0.6, 2.0)], hp=(20, 12), mode="Musical"),
+           curve=[low_shelf(200, 2.0), high_shelf(6000, -1.0)], hp=(20, 12)),
     Preset("Mix Warmth - Low-Mid Glow", MIX,
            description="Warmth concentrated in the low mids rather than in the bass: +2 dB centred near 250 Hz "
                        "(1.5 octaves wide) for body, and a slight -1 dB dip around 4 kHz so the mix feels fuller and "
@@ -1116,13 +1104,13 @@ PRESETS = [
            expected="A smoother yet more airy top end",
            curve=[bell(3000, -1.5, 1.2), high_shelf(10000, 2.0)]),
     Preset("Midrange Balance", MIX,
-           description="For mixes that sound honky or congested in the middle: Musical mode turns a small slider dip "
-                       "around 1 kHz into a very broad, smooth reduction of about 1.5 dB from roughly 400 Hz to "
-                       "2.5 kHz, which recedes the midrange slightly without hollowing it.",
+           description="For mixes that sound honky or congested in the middle: a very broad, smooth reduction of about "
+                       "1.5 dB from roughly 400 Hz to 2.5 kHz, which recedes the midrange slightly without hollowing "
+                       "it.",
            use_case="A starting point for mid-heavy mixes",
            source_type="Full mix or mix group",
            expected="A more relaxed, less congested midrange",
-           curve=[bell(1000, -0.6, 2.0)], mode="Musical"),
+           curve=[bell(1000, -1.6, 3.6, 24)]),
     Preset("Midrange Balance - Hollow Mix Fix", MIX,
            description="The opposite problem: a scooped, hollow mix in which vocals and guitars feel distant. +2 dB "
                        "centred near 1 kHz, two octaves wide, restores body and focus to the midrange.",
@@ -1139,14 +1127,13 @@ PRESETS = [
            expected="A clearer, more defined mix",
            curve=[bell(250, -3.0, 1.2)], hp=(30, 12)),
     Preset("Mud Reduction - Gentle Wide", MIX,
-           description="The same goal in Musical mode: a small slider dip around 300 Hz turns into a smooth, wide "
-                       "reduction of about 2 dB at 250-400 Hz that tapers to about -1 dB near 160 and 550 Hz, "
-                       "gentler and less noticeable than the focused version, which suits mix buses and groups. "
-                       "30 Hz, 12 dB/oct high-pass.",
+           description="The same goal with a softer hand: a smooth, wide reduction of about 2 dB at 250-400 Hz that "
+                       "tapers to about -1 dB near 160 and 550 Hz, less noticeable than the focused version, which "
+                       "suits mix buses and groups. 30 Hz, 12 dB/oct high-pass.",
            use_case="A starting point for slightly muddy mixes on the mix bus",
            source_type="Full mix or mix group",
            expected="A subtly cleaner mix",
-           curve=[bell(300, -1.0, 1.5)], hp=(30, 12), mode="Musical"),
+           curve=[bell(300, -2.0, 1.8)], hp=(30, 12)),
     Preset("Presence", MIX,
            description="A broad +1.5 dB lift around 3.2 kHz (1.5 octaves wide) brings the whole mix forward, as if "
                        "the listener had moved closer.",
@@ -1173,8 +1160,8 @@ PRESETS = [
            source_type="Stereo mix or stereo group",
            expected="A centred, focused low end with the same stereo width above it",
            warnings="Mid/side processing: only the side signal is filtered, so wide low-frequency effects (pads, "
-                    "reverbs) narrow in the bass. On a mono track the stereo mode does not apply and the whole "
-                    "signal is high-passed at 120 Hz.",
+                    "reverbs) narrow in the bass. A mono track has no side signal: the preset does nothing "
+                    "there.",
            curve=[], hp=(120, 18), stereo="Side"),
     Preset("Stereo Bus - Mid Presence", MIX,
            description="Mid-only processing: +2 dB around 3.5 kHz and -1.5 dB around 250 Hz on the mid (sum) signal, "
@@ -1200,22 +1187,20 @@ PRESETS = [
     # ======================================================================================= Mastering
     Preset("Gentle Tilt - Brighter", MAST,
            description="A very gentle spectral tilt around 1 kHz: +0.4 dB per octave, about +1.2 dB at 8 kHz and "
-                       "about -1.3 dB at 100 Hz, limited to +-2 dB at the extremes. Tilting the whole spectrum "
-                       "changes the overall brightness of a master without emphasising any particular region. "
-                       "15-band layout in Precision mode, so the sliders are reproduced exactly at their centres.",
+                       "about -1.3 dB at 100 Hz, a straight line over the whole spectrum. Tilting everything changes "
+                       "the overall brightness of a master without emphasising any particular region.",
            use_case="A starting point for masters that sound slightly dark or heavy overall",
            source_type="Stereo master",
            expected="A slightly brighter, lighter overall balance",
-           curve=[tilt(0.4, 1000, 2.0)], layout=15),
+           curve=[tilt(0.4, 1000)]),
     Preset("Gentle Tilt - Darker", MAST,
-           description="The mirror image on the 10-band octave layout: -0.4 dB per octave around 1 kHz, about "
-                       "-1.2 dB at 8 kHz and about +1.3 dB at 100 Hz, limited to +-2 dB. It makes a master feel "
-                       "warmer and less bright without targeting any single region.",
+           description="The mirror image: -0.4 dB per octave around 1 kHz, about -1.2 dB at 8 kHz and about +1.3 dB at "
+                       "100 Hz. It makes a master feel warmer and less bright without targeting any single region.",
            use_case="A starting point for masters that sound slightly bright, thin or fatiguing",
            source_type="Stereo master",
            expected="A slightly warmer, darker overall balance",
            warnings="The low end rises slightly; check that bass-heavy material does not become boomy.",
-           curve=[tilt(-0.4, 1000, 2.0)], layout=10),
+           curve=[tilt(-0.4, 1000)]),
     Preset("Air Enhancement", MAST,
            description="Adds a little air to a master: a +1.5 dB high shelf with its midpoint near 12 kHz "
                        "(two-octave transition).",
@@ -1288,45 +1273,42 @@ PRESETS = [
            expected="A smoother, less brittle top end",
            curve=[bell(4500, -1.5, 1.0), high_shelf(12000, -2.0, 1.5)]),
     Preset("Broad Tonal Balance - Smile", MAST,
-           description="Musical mode on the 10-band octave layout: very broad, overlapping bands give a smooth smile "
-                       "contour of about +1 dB in the bass and in the top octave relative to the midrange, from "
-                       "slider moves under 1 dB. A gentle version of the loudness-style curve for masters that sound "
-                       "flat or mid-heavy at low listening volume.",
+           description="Two gentle shelves make a smooth smile contour of about +1.2 dB in the bass and in the top "
+                       "octaves relative to the midrange. A gentle version of the loudness-style curve for masters "
+                       "that sound flat or mid-heavy at low listening volume.",
            use_case="A starting point for masters intended for quiet listening or that sound mid-heavy",
            source_type="Stereo master",
            expected="A fuller, brighter, more exciting balance",
            warnings="The bass part raises the peaks; leave headroom for the limiter.",
-           curve=[low_shelf(100, 0.8, 2.0), high_shelf(8000, 0.8, 2.0)], layout=10, mode="Musical"),
+           curve=[low_shelf(110, 1.2), high_shelf(7000, 1.2)]),
     Preset("Broad Tonal Balance - Warm", MAST,
-           description="Musical mode on the 15-band layout: a very gentle tilt of the sliders (-0.25 dB per octave "
-                       "around 1 kHz) is broadened by the overlapping bands into a smooth warm tilt: about +2 dB "
-                       "around 100 Hz (+2.5 dB in the low bass) and about -1.5 dB from 5 to 16 kHz.",
+           description="Two broad shelves that meet in the midrange: about +2.5 dB below 120 Hz and about -2 dB "
+                       "from 6 kHz up, with a smooth transition through the middle.",
            use_case="A starting point for masters that should sound warmer and softer overall",
            source_type="Stereo master",
            expected="A warmer, softer master",
-           curve=[tilt(-0.25, 1000, 1.5)], layout=15, mode="Musical"),
+           curve=[low_shelf(220, 2.6), high_shelf(3200, -2.2)]),
     Preset("Broad Tonal Balance - Mid Forward", MAST,
-           description="Musical mode on the 15-band layout: a small slider lift around 2 kHz becomes a broad, smooth "
-                       "lift of about +1.5 dB at 2 kHz that stays above +0.5 dB from roughly 700 Hz to 5 kHz, "
-                       "bringing vocals and lead instruments forward in the master.",
+           description="A broad, smooth lift of about +1.5 dB at 2 kHz that stays above +0.5 dB from roughly 700 Hz to "
+                       "5 kHz, bringing vocals and lead instruments forward in the master.",
            use_case="A starting point for masters where vocals and leads sit too far back",
            source_type="Stereo master",
            expected="A more forward, focused midrange",
            warnings="Can make dense masters more tiring; compare at matched loudness.",
-           curve=[bell(2000, 0.8, 2.0)], layout=15, mode="Musical"),
+           curve=[bell(2000, 1.5, 2.4)]),
 
     # ======================================================================================== Creative
     Preset("Telephone", CRE,
            description="An exaggerated cheap-handset telephone effect: very steep 48 dB/oct filters at 450 Hz and "
-                       "2.8 kHz leave a narrow band, and a peak of about +4.5 dB at 1 kHz on the 10-band octave "
-                       "layout adds the honky, resonant colour of a small earpiece. Output is raised 2.5 dB to "
-                       "compensate part of the lost loudness.",
+                       "2.8 kHz leave a narrow band, and a peak of about +4.5 dB around 1.1 kHz adds the honky, "
+                       "resonant colour of a small earpiece. Output is raised 2.5 dB to compensate part of the lost "
+                       "loudness.",
            use_case="A starting point for telephone and intercom effects on vocals, intros and breakdowns",
            source_type="Voice or any source",
            expected="A thin, honky, unmistakable telephone sound",
            warnings="Removes most of the spectrum by design, so the level drops even with the 2.5 dB output "
                     "compensation; check it against the mix.",
-           curve=[bell(1200, 5.0, 1.2)], hp=(450, 48), lp=(2800, 48), layout=10, output_gain=2.5),
+           curve=[bell(1100, 4.5, 1.2)], hp=(450, 48), lp=(2800, 48), output_gain=2.5),
     Preset("Telephone - Smartphone Speaker", CRE,
            description="A voice or sound played through a phone's loudspeaker: a 350 Hz, 24 dB/oct high-pass (little "
                        "below it survives a tiny driver), a 7 kHz, 24 dB/oct low-pass, +3 dB around 2.5 kHz for the "
@@ -1340,16 +1322,14 @@ PRESETS = [
            curve=[bell(800, -1.5, 1.0), bell(2500, 3.0, 1.0)], hp=(350, 24), lp=(7000, 24), output_gain=2.5),
     Preset("Vintage Radio", CRE,
            description="Evokes an old valve radio heard through a small cabinet speaker: 24 dB/oct filters at 200 Hz "
-                       "and 4.5 kHz narrow the band, and a broad midrange bump around 1 kHz adds the boxy, nasal "
-                       "colour. Classic mode on the 15-band layout: constant-Q bands add up, so sliders peaking at "
-                       "+3 dB give an actual peak of about +3.5 dB at 1 kHz and about +2.5 dB from 600 Hz to "
-                       "1.6 kHz. Output is raised 1 dB.",
+                       "and 4.5 kHz narrow the band, and a broad midrange bump of about +3.5 dB at 1 kHz (still about "
+                       "+2.5 dB at 600 Hz and 1.6 kHz) adds the boxy, nasal colour. Output is raised 1 dB.",
            use_case="A starting point for period radio effects in film, games, podcasts and music",
            source_type="Voice or music",
            expected="A warm, boxy, old-radio sound",
            warnings="Band-limiting lowers the level, mostly on bass-heavy music; output gain is raised 1 dB to "
                     "compensate partly.",
-           curve=[bell(1000, 3.0, 1.5)], hp=(200, 24), lp=(4500, 24), layout=15, mode="Classic", output_gain=1.0),
+           curve=[bell(1000, 3.5, 2.1)], hp=(200, 24), lp=(4500, 24), output_gain=1.0),
     Preset("Vintage Radio - Distant AM", CRE,
            description="A weaker, more distant medium-wave broadcast: a narrower band (300 Hz to 3 kHz, 36 dB/oct) "
                        "and a stronger, narrower peak of +4 dB around 900 Hz, with +1.5 dB around 2 kHz for a little "
@@ -1361,13 +1341,13 @@ PRESETS = [
                     "partly.",
            curve=[bell(900, 4.0, 1.0), bell(2000, 1.5, 0.8)], hp=(300, 36), lp=(3000, 36), output_gain=2.0),
     Preset("Lo-Fi", CRE,
-           description="A general lo-fi texture on the 15-band layout: a 6 kHz, 18 dB/oct low-pass removes the top, "
+           description="A general lo-fi texture: a 6 kHz, 18 dB/oct low-pass removes the top, "
                        "a gentle 100 Hz, 12 dB/oct high-pass thins the bottom and +2 dB around 800 Hz gives a warm, "
                        "mid-forward, slightly dusty tone. Combine it with saturation or noise for a stronger effect.",
            use_case="A starting point for lo-fi beats, demo-style textures and background elements",
            source_type="Drums, keys, loops or full mix",
            expected="A softer, darker, nostalgic tone",
-           curve=[bell(800, 2.0, 1.5)], hp=(100, 12), lp=(6000, 18), layout=15),
+           curve=[bell(800, 2.0, 1.5)], hp=(100, 12), lp=(6000, 18)),
     Preset("Lo-Fi - Dusty Record", CRE,
            description="Suggests an old, worn record: a 150 Hz, 18 dB/oct high-pass and a 5 kHz, 24 dB/oct low-pass "
                        "narrow the band, +2.5 dB around 1.2 kHz adds a forward midrange and +1 dB around 250 Hz "
@@ -1388,14 +1368,14 @@ PRESETS = [
            curve=[bell(100, 1.5, 1.0), high_shelf(5000, -2.0, 2.0)], hp=(40, 12), lp=(9000, 12)),
     Preset("Narrow Band", CRE,
            description="Only one octave survives: very steep 48 dB/oct filters at 700 Hz and 1.4 kHz isolate the "
-                       "core midrange, with a +2 dB lift at 1 kHz on the 10-band octave layout. Useful for filtered "
+                       "core midrange, with a +2 dB lift at 1 kHz. Useful for filtered "
                        "intros, transitions and breakdowns, or to make a part sound remote. Output is raised 5 dB.",
            use_case="A starting point for filtered sections and transition effects (automate it in and out)",
            source_type="Any source",
            expected="A thin, focused, radio-like slice of the midrange",
            warnings="Removes most of the signal, so the level drops a lot (about 8 dB on pink noise); output gain is "
                     "raised 5 dB to compensate partly. Check the level when switching it in.",
-           curve=[bell(1000, 2.0, 1.0)], hp=(700, 48), lp=(1400, 48), layout=10, output_gain=5.0),
+           curve=[bell(1000, 2.0, 1.0)], hp=(700, 48), lp=(1400, 48), output_gain=5.0),
     Preset("Narrow Band - Upper Mids", CRE,
            description="Keeps only about two octaves of upper midrange: 48 dB/oct filters at 1 kHz and 4 kHz with "
                        "+3 dB around 2.5 kHz. Brighter and more piercing than Narrow Band, it suits risers, filtered "
@@ -1430,7 +1410,7 @@ PRESETS = [
            curve=[bell(2000, 1.5, 1.5)], hp=(300, 12), output_gain=2.0),
     Preset("Dark Sound", CRE,
            description="Very dark and muffled: a 3 kHz, 24 dB/oct low-pass removes brightness and air, and +2 dB "
-                       "around 250 Hz on the 10-band octave layout thickens the low mids. Good for verses before a "
+                       "around 250 Hz thickens the low mids. Good for verses before a "
                        "bright chorus, for distant or behind-a-wall parts, or as the start of a filter sweep "
                        "(automate the low-pass frequency).",
            use_case="A starting point for muffled sections, intros and filter sweeps",
@@ -1438,7 +1418,7 @@ PRESETS = [
            expected="A dark, thick, muffled sound",
            warnings="Removes almost everything above about 4 kHz: not for parts that must stay intelligible or "
                     "bright.",
-           curve=[bell(250, 2.0, 1.5)], lp=(3000, 24), layout=10),
+           curve=[bell(250, 2.0, 1.5)], lp=(3000, 24)),
     Preset("Dark Sound - Next Room", CRE,
            description="Music heard through a wall from the next room: walls block high frequencies far more than "
                        "low ones, so a steep 1 kHz, 36 dB/oct low-pass leaves only the bass and low mids, and +3 dB "
@@ -1451,14 +1431,13 @@ PRESETS = [
            curve=[bell(120, 3.0, 1.0)], lp=(1000, 36)),
     Preset("Bright Sound", CRE,
            description="An unmistakably bright tone: a +5 dB high shelf with its midpoint near 4 kHz (two-octave "
-                       "transition) on the 15-band layout, with a gentle 120 Hz, 12 dB/oct high-pass to lighten the "
-                       "bottom.",
+                       "transition), with a gentle 120 Hz, 12 dB/oct high-pass to lighten the bottom.",
            use_case="A starting point for bright effect parts, thin pads and contrast sections",
            source_type="Any source",
            expected="A much brighter, lighter sound",
-           warnings="A +5 dB shelf lifts noise, sibilance and harshness; lower Curve Scale on sources that are "
+           warnings="A +5 dB shelf lifts noise, sibilance and harshness; lower the Scale on sources that are "
                     "already bright.",
-           curve=[high_shelf(4000, 5.0, 2.0)], hp=(120, 12), layout=15),
+           curve=[high_shelf(4000, 5.0, 2.0)], hp=(120, 12)),
     Preset("Bright Sound - Crisp Edge", CRE,
            description="Crisp and cutting rather than just bright: +4 dB around 3 kHz for edge, a +4 dB shelf at "
                        "about 10 kHz for sizzle, and -3 dB around 250 Hz with a 150 Hz, 18 dB/oct high-pass to "
@@ -1572,11 +1551,9 @@ PRESETS = [
            warnings="Bass instruments lose weight; for dialogue specifically see Dialogue Cleanup - HVAC Rumble.",
            curve=[bell(125, -3.0, 1.0)], hp=(70, 36)),
     Preset("Resonance Control - Low-Mid Ring", TECH,
-           description="A single narrow cut, -5 dB on the 250 Hz band, as a template for taming a ringing resonance "
-                       "such as a tom or snare ring, a room mode or a boxy cabinet. Precision mode holds the "
-                       "neighbouring bands at their slider values (about -0.4 dB), so the cut stays about one third "
-                       "of an octave wide. Move the cut to the band where the ring is loudest (a temporary boost on "
-                       "single bands helps to find it).",
+           description="A single narrow cut, -5 dB at 250 Hz and about a third of an octave wide, as a template for "
+                       "taming a ringing resonance such as a tom or snare ring, a room mode or a boxy cabinet. Hold "
+                       "Alt and sweep the empty graph to hear where the ring is loudest, then drag the point there.",
            use_case="A starting point for narrow low-mid resonances in drums, rooms and cabinets",
            source_type="Any source with a ringing resonance",
            expected="A less ringy, more controlled sound",
@@ -1584,62 +1561,59 @@ PRESETS = [
                     "apply it unchanged.",
            curve=[bell(250, -5.0, 0.35)]),
     Preset("Resonance Control - Harsh Upper Mids", TECH,
-           description="Two adjacent narrow cuts, about -4 dB at 3.15 kHz and -2.5 dB at 2.5 kHz, as a template for "
+           description="Two neighbouring narrow cuts, about -4 dB at 3.15 kHz and -2.5 dB at 2.5 kHz, as a template for "
                        "upper-mid resonances that make a source piercing: microphone presence peaks, cymbal ring, "
-                       "strained vocals or small-speaker resonances captured in a recording. Precision mode keeps "
-                       "the cuts confined to their bands.",
+                       "strained vocals or small-speaker resonances captured in a recording. The brightness around "
+                       "them stays.",
            use_case="A starting point for narrow harshness in vocals, cymbals, guitars and strings",
            source_type="Any source with a harsh resonance",
            expected="A less piercing sound with the overall brightness kept",
-           warnings="An example position only: find the actual resonance by ear (a temporary boost on single bands "
-                    "helps) and move the cuts there.",
-           curve=[bell(2512, -2.0, 0.35), bell(3162, -4.0, 0.35)]),
+           warnings="An example position only: find the actual resonance by ear (hold Alt and sweep the empty graph) "
+                    "and move the points there.",
+           curve=[bell(2512, -1.7, 0.35), bell(3162, -3.6, 0.35)]),
     Preset("Feedback Assistance - Vocal Monitor", TECH,
            description="Prepares a vocal monitor wedge for ringing out; it does not find feedback by itself. A "
                        "120 Hz, 18 dB/oct high-pass removes low-frequency energy that wedges reproduce poorly and "
-                       "that feeds stage boom, and the 2.5 kHz and 3.15 kHz bands are pulled down (about -2.5 dB "
-                       "actual in Classic mode), where vocal-microphone presence peaks and wedge horns often "
-                       "coincide. Classic mode keeps every band a constant one-third octave wide, as on a "
-                       "traditional live graphic EQ: raise the monitor gain until a tone starts to ring, pull down "
-                       "the band nearest to its pitch by 3-6 dB, then repeat.",
+                       "that feeds stage boom, and two narrow cuts of about -2.5 dB at 2.5 and 3.15 kHz sit where "
+                       "vocal-microphone presence peaks and wedge horns often coincide. Raise the monitor gain until "
+                       "a tone starts to ring, pull the peak that appears in the spectrum down by 3-6 dB, then "
+                       "repeat.",
            use_case="A starting point for ringing out vocal monitor wedges",
            source_type="Vocal microphone into a monitor wedge",
-           expected="More gain before feedback once the ringing bands have been pulled down",
+           expected="More gain before feedback once the ringing tones have been pulled down",
            warnings="Feedback frequencies depend on the room, the microphone, the wedge and their positions: always "
-                    "identify them by ear or with an analyser. Cut narrowly and only as much as needed, since every "
+                    "identify them by ear or on the spectrum. Cut narrowly and only as much as needed, since every "
                     "cut also changes the vocal sound.",
-           curve=[bell(2512, -2.0, 0.35), bell(3162, -2.0, 0.35)], hp=(120, 18), mode="Classic"),
+           curve=[bell(2512, -2.2, 0.35), bell(3162, -2.2, 0.35)], hp=(120, 18)),
     Preset("Feedback Assistance - Lectern Mic", TECH,
            description="Prepares a lectern or gooseneck speech microphone in a reverberant room for ringing out. "
                        "Speech needs little below about 150 Hz, so a 150 Hz, 24 dB/oct high-pass removes the "
-                       "low-frequency room boom that often rings first with distant loudspeakers, and the 250 Hz and "
-                       "315 Hz bands are pulled down (about -2.5 dB actual in Classic mode) for extra margin in the "
-                       "low-mid region where large rooms often build up. Then ring out by ear as with any graphic "
-                       "EQ: raise the gain, find the ringing band, pull it down 3-6 dB.",
+                       "low-frequency room boom that often rings first with distant loudspeakers, and a cut of about "
+                       "-2.5 dB from 250 to 315 Hz gives extra margin in the low-mid region where large rooms often "
+                       "build up. Then ring out by ear: raise the gain, find the ringing tone, pull it down 3-6 dB.",
            use_case="A starting point for conference, church, school and lecture-hall speech microphones",
            source_type="Speech microphone in a reverberant room",
            expected="More usable gain for speech before feedback",
-           warnings="Feedback frequencies are specific to each room and system; identify them by ear or with an "
-                    "analyser. Not for music sources.",
-           curve=[bell(251, -2.0, 0.35), bell(316, -2.0, 0.35)], hp=(150, 24), mode="Classic"),
+           warnings="Feedback frequencies are specific to each room and system; identify them by ear or on the "
+                    "spectrum. Not for music sources.",
+           curve=[bell(281, -2.6, 0.75, 24)], hp=(150, 24)),
     Preset("Feedback Assistance - Acoustic Guitar", TECH,
            description="Amplified acoustic guitars tend to feed back at the body's air resonance, usually somewhere "
-                       "around 80-125 Hz, and in the low mids. The 100 Hz band (-4 dB) and the 200 Hz band (-2 dB) "
-                       "give margin there, with a 60 Hz, 18 dB/oct high-pass for stage rumble. A soundhole cover is "
-                       "often more effective than EQ at the main resonance. Classic mode: constant-Q bands as on a "
-                       "live graphic EQ.",
+                       "around 80-125 Hz, and in the low mids. Narrow cuts at 100 Hz (-4 dB) and 200 Hz (-2 dB) give "
+                       "margin there, with a 60 Hz, 18 dB/oct high-pass for stage rumble. A soundhole cover is often "
+                       "more effective than EQ at the main resonance.",
            use_case="A starting point for acoustic guitars with pickups or microphones on loud stages",
            source_type="Acoustic guitar, amplified",
            expected="More gain before low-frequency feedback",
-           warnings="The resonance frequency differs from guitar to guitar; find the ringing band by ear and adjust. "
-                    "The cuts also thin the guitar's body.",
-           curve=[bell(100, -4.0, 0.35), bell(200, -2.0, 0.35)], hp=(60, 18), mode="Classic"),
+           warnings="The resonance frequency differs from guitar to guitar; find the ringing tone by ear and move the "
+                    "points. The cuts also thin the guitar's body.",
+           curve=[bell(100, -3.8, 0.4), bell(200, -1.9, 0.4)], hp=(60, 18)),
     Preset("Room Correction - Bass Build-Up", TECH,
            description="A starting point for monitor correction in small rooms, which usually show strong "
                        "low-frequency build-up somewhere between roughly 40 and 120 Hz from room modes and boundary "
                        "gain: a broad -3 dB cut centred near 70 Hz. Real rooms have narrow peaks and dips at "
                        "room-specific frequencies, so measure the listening position (measurement microphone and "
-                       "analysis software) and reshape the sliders to the measured peaks.",
+                       "analysis software) and move the points to the measured peaks.",
            use_case="A starting point for studio and home-listening monitor chains",
            source_type="Monitor chain (not the mix)",
            expected="A less boomy monitoring low end, pending measurement",
@@ -1670,87 +1644,85 @@ PRESETS = [
            curve=[high_shelf(6000, -2.0, 2.0)]),
 ]
 
-# ================================================================================ Adaptive presets
-# Adaptive bands act only while their condition holds. Two detection modes (docs/MATHEMATICAL_MODEL.md):
-# - relative: the band against two adjacent bands of the same Q (0 dB = no excess, independent of the
-#   input level). Its contrast is limited (measured: a +12 dB resonance with the band's Q reads about
-#   +3.5 to +4 dB for Q up to 3 and +6 dB at Q 6, while noise-like material spreads by about +-1.5 dB),
-#   so it suits narrow, strong resonances: these presets use Q >= 3, a 2 dB threshold and a 3 dB knee.
-# - absolute: the band level in dBFS against the threshold, the classic dynamic EQ and de-esser
-#   behaviour. The threshold depends on the recording level: the value in a preset is a starting point
-#   and the warnings say to set it (the detector read-out on the ADAPTIVE page shows the band level).
-# A band reaches exactly its range at its centre frequency. LISTEN and the delta button tune it.
-SET_THRESHOLD = ("The threshold is absolute (dBFS) and only a starting point: set it so the band acts on the "
-                 "problem only, watching the detector read-out on the ADAPTIVE page.")
-ADAPTIVE_PRESETS = [
+# ================================================================================= Dynamic presets
+# Dynamic bands act only while their condition holds (docs/MATHEMATICAL_MODEL.md section 9):
+# - Auto: the band against its own level over the last seconds. Nothing to set: right for what comes in bursts
+#   (sibilants, booming notes) at any recording level;
+# - Relative: the band against its surroundings an octave away on either side, in dB, whatever the level: right
+#   for resonances. A +12 dB resonance reads about +10 dB, ordinary material spreads by a few dB, so these
+#   presets start 4 dB above and act fully at 10 dB;
+# - Fixed: the level of the band in dBFS (a full-scale sine reads 0 dB). The threshold depends on the recording:
+#   the value in a preset is a starting point and the warnings say how to set it.
+# A band reaches its range at its centre frequency.
+SET_THRESHOLD = ("The threshold is a level (dBFS) and only a starting point: drag its line on the spectrum so the band "
+                 "acts on the problem only; the ring around the point shows when it does.")
+DYNAMIC_PRESETS = [
     Preset("De-Esser - Male Voice", VOC,
-           description="A dynamic cut centred at 5.5 kHz (Q 2.5) that acts while that band's level exceeds -30 dBFS, "
-                       "as strong sibilants do in a voice recorded at a usual level; it reaches at most -6 dB at "
-                       "5.5 kHz. Fast attack (1 ms) and a 60 ms release follow single consonants. The region where "
-                       "sibilance sits differs from voice to voice (roughly 4 to 7 kHz for many male voices).",
+           description="A dynamic cut centred at 5.5 kHz (Q 2.5) that acts when that band surges above its usual level, "
+                       "as sibilants do, at any recording level; it reaches at most -6 dB at 5.5 kHz. Fast attack "
+                       "(1 ms) and a 60 ms release follow single consonants. The region where sibilance sits differs "
+                       "from voice to voice (roughly 4 to 7 kHz for many male voices).",
            use_case="Spoken or sung male voice with sharp 's' and 'sh' sounds",
            source_type="Male voice",
            expected="Sibilants reduced only while they occur; the rest of the voice untouched",
-           warnings=SET_THRESHOLD + " Tune the frequency with LISTEN: a band below the sibilance makes the voice lisp.",
-           adaptive=[Adaptive(5500, q=2.5, thresh=-30.0, range=6.0, relative=False, attack=1.0, release=60.0, sens=1.5)]),
+           warnings="Tune the frequency by ear (hold the middle button on the point to hear the band): a band below the "
+                    "sibilance makes the voice lisp.",
+           dynamics=[dynamic(5500, 2.5, -6.0, attack=1.0, release=60.0)]),
     Preset("De-Esser - Female Voice", VOC,
-           description="A dynamic cut centred at 7.5 kHz (Q 2.5), acting while that band exceeds -30 dBFS; at most "
-                       "-6 dB at 7.5 kHz, 1 ms attack, 60 ms release. Sibilance of higher voices often sits higher "
-                       "(roughly 6 to 9 kHz) than that of male voices.",
+           description="A dynamic cut centred at 7.5 kHz (Q 2.5) that acts when that band surges above its usual level; "
+                       "at most -6 dB at 7.5 kHz, 1 ms attack, 60 ms release. Sibilance of higher voices often sits "
+                       "higher (roughly 6 to 9 kHz) than that of male voices.",
            use_case="Spoken or sung female voice with sharp sibilants",
            source_type="Female voice",
            expected="Sibilants softened only while they occur",
-           warnings=SET_THRESHOLD + " With heavy settings the voice can sound dull on every 's'.",
-           adaptive=[Adaptive(7500, q=2.5, thresh=-30.0, range=6.0, relative=False, attack=1.0, release=60.0, sens=1.5)]),
+           warnings="With heavy settings the voice can sound dull on every 's'.",
+           dynamics=[dynamic(7500, 2.5, -6.0, attack=1.0, release=60.0)]),
     Preset("Vocal Clarity + De-Ess", VOC,
            description="A static clarity curve (about -2 dB at 250 Hz, one octave wide, and a broad +2 dB lift near "
-                       "3.5 kHz) with a de-esser at 6.5 kHz (Q 2) that cuts up to 6 dB while that band exceeds -30 dBFS, "
-                       "so the presence lift does not make sibilants harsher.",
+                       "3.5 kHz) with a de-esser at 6.5 kHz (Q 2) that cuts up to 6 dB while that band surges, so the "
+                       "presence lift does not make sibilants harsher.",
            use_case="Lead voice that needs clarity without extra sibilance",
            source_type="Voice",
            expected="Clearer articulation; sibilants held back while they occur",
-           warnings=SET_THRESHOLD,
            curve=[bell(250, -2.0, 1.0), bell(3500, 2.0, 1.4)], hp=(80, 18),
-           adaptive=[Adaptive(6500, q=2.0, thresh=-30.0, range=6.0, relative=False, attack=1.0, release=70.0, sens=1.5)]),
+           dynamics=[dynamic(6500, 2.0, -6.0, attack=1.0, release=70.0)]),
     Preset("De-Esser - Gentle Wide", SING,
-           description="A wide (Q 1.2), gentle sibilance control at 6.5 kHz: up to -4 dB while that band exceeds "
-                       "-28 dBFS, with a softer knee (sensitivity 0.75) and a 90 ms release for a less audible action "
-                       "on sustained singing.",
+           description="A wide (Q 1.2), gentle sibilance control at 6.5 kHz: up to -4 dB while that band surges above "
+                       "its usual level, with a 2 ms attack and a 90 ms release for a less audible action on sustained "
+                       "singing.",
            use_case="Sung vocals where a narrow de-esser is too audible",
            source_type="Singing voice",
            expected="A smoother top end on bright passages without obvious ducking",
-           warnings=SET_THRESHOLD,
-           adaptive=[Adaptive(6500, q=1.2, thresh=-28.0, range=4.0, relative=False, attack=2.0, release=90.0, sens=0.75)]),
+           dynamics=[dynamic(6500, 1.2, -4.0, attack=2.0, release=90.0)]),
     Preset("Singer Harshness Tamer", SING,
            description="A dynamic cut at 3 kHz (Q 2), the region often called harsh or piercing in loud sung notes: up "
-                       "to -4 dB while that band exceeds -24 dBFS (5 ms attack, 120 ms release). Quiet passages are "
+                       "to -4 dB while that band exceeds -21 dBFS (5 ms attack, 120 ms release). Quiet passages are "
                        "left as they are.",
            use_case="Belted or loud sung notes that turn piercing",
            source_type="Singing voice",
            expected="Loud notes less piercing; quiet singing unchanged",
            warnings=SET_THRESHOLD,
-           adaptive=[Adaptive(3000, q=2.0, thresh=-24.0, range=4.0, relative=False, attack=5.0, release=120.0)]),
+           dynamics=[dynamic(3000, 2.0, -4.0, "Fixed", -21.0, 5.0, 120.0)]),
     Preset("Nasal Resonance Control", SING,
            description="A narrow dynamic cut at 1 kHz (Q 4), a region often associated with a nasal tone: up to -4 dB "
-                       "while the band stands 2 dB above its adjacent bands (relative detection, independent of the "
-                       "level). A static cut would thin the voice on every note; this one acts on the notes that ring.",
+                       "while the band stands more than 4 dB above its surroundings, whatever the level. A static cut "
+                       "would thin the voice on every note; this one acts on the notes that ring.",
            use_case="Voices or instruments with a recurring nasal or honky resonance",
            source_type="Voice",
            expected="Less honk on the notes that excite it",
-           warnings="Find the actual frequency with the resonance detector (ANALYSIS) and set it here.",
-           adaptive=[Adaptive(1000, q=4.0, thresh=2.0, range=4.0, attack=5.0, release=150.0, sens=2.0)]),
+           warnings="Move the point to the actual frequency: Assist marks the resonances it finds on the graph.",
+           dynamics=[dynamic(1000, 4.0, -4.0, "Relative", 4.0, 5.0, 150.0)]),
     Preset("Podcast Sibilance Control", POD,
            description="A gentle speech curve (high-pass at 70 Hz, about -1.5 dB at 300 Hz, +1.5 dB near 4 kHz) with a "
-                       "de-esser at 6 kHz (Q 2) that cuts up to 6 dB while that band exceeds -30 dBFS (1 ms attack, "
-                       "80 ms release).",
+                       "de-esser at 6 kHz (Q 2) that cuts up to 6 dB while that band surges above its usual level "
+                       "(1 ms attack, 80 ms release).",
            use_case="Podcast and voice-over speech",
            source_type="Spoken voice",
            expected="Intelligible speech with controlled sibilants",
-           warnings=SET_THRESHOLD,
            curve=[bell(300, -1.5, 1.2), bell(4000, 1.5, 1.5)], hp=(70, 18),
-           adaptive=[Adaptive(6000, q=2.0, thresh=-30.0, range=6.0, relative=False, attack=1.0, release=80.0, sens=1.5)]),
+           dynamics=[dynamic(6000, 2.0, -6.0, attack=1.0, release=80.0)]),
     Preset("Broadcast Dynamic Mud Control", POD,
-           description="A broad dynamic cut at 300 Hz (Q 1.5): up to -4 dB while the low mids exceed -24 dBFS, as they "
+           description="A broad dynamic cut at 300 Hz (Q 1.5): up to -4 dB while the low mids exceed -21 dBFS, as they "
                        "do when a speaker leans into the microphone (proximity effect). 10 ms attack and 200 ms release "
                        "keep the action smooth.",
            use_case="Speech with a varying distance to the microphone",
@@ -1758,153 +1730,147 @@ ADAPTIVE_PRESETS = [
            expected="A steadier low-mid balance as the speaker moves",
            warnings=SET_THRESHOLD,
            hp=(60, 12),
-           adaptive=[Adaptive(300, q=1.5, thresh=-24.0, range=4.0, relative=False, attack=10.0, release=200.0)]),
+           dynamics=[dynamic(300, 1.5, -4.0, "Fixed", -21.0, 10.0, 200.0)]),
     Preset("Room Boom Control", POD,
            description="A narrow dynamic cut at 120 Hz (Q 4) for a room resonance (a mode) that makes some words or "
-                       "notes boom: up to -6 dB while that band stands 2 dB above its adjacent bands. The frequency of "
-                       "a room mode depends on the room's dimensions: find it with the resonance detector.",
+                       "notes boom: up to -6 dB while that band stands more than 4 dB above its surroundings. The "
+                       "frequency of a room mode depends on the room's dimensions: Assist can find it.",
            use_case="Voice or instruments recorded in a small room with a booming note",
            source_type="Room recordings",
            expected="The booming frequency tamed while it is excited",
-           warnings="Set the frequency to the measured resonance; 120 Hz is only a common starting point.",
-           adaptive=[Adaptive(120, q=4.0, thresh=2.0, range=6.0, attack=5.0, release=150.0, sens=2.0)]),
+           warnings="Move the point to the measured resonance; 120 Hz is only a common starting point.",
+           dynamics=[dynamic(120, 4.0, -6.0, "Relative", 4.0, 5.0, 150.0)]),
     Preset("Acoustic Guitar Boom Control", INST,
            description="A dynamic cut at 110 Hz (Q 3), around the body resonance that close-miked acoustic guitars "
-                       "often boom at: up to -6 dB while that band stands 2 dB above its adjacent bands, with a gentle "
-                       "high-pass at 60 Hz.",
+                       "often boom at: up to -6 dB while that band stands more than 4 dB above its surroundings, with a "
+                       "gentle high-pass at 60 Hz.",
            use_case="Close-miked or piezo acoustic guitar",
            source_type="Acoustic guitar",
            expected="Low notes and strums without the body boom",
            hp=(60, 12),
-           adaptive=[Adaptive(110, q=3.0, thresh=2.0, range=6.0, attack=5.0, release=150.0, sens=2.0)]),
+           dynamics=[dynamic(110, 3.0, -6.0, "Relative", 4.0, 5.0, 150.0)]),
     Preset("Drum Ring Control", INST,
            description="A narrow dynamic cut at 220 Hz (Q 6) for a snare or tom that rings after each hit: up to -6 dB "
-                       "while the ring stands 2 dB above its adjacent bands, with a 200 ms release so the cut follows "
-                       "the decay. Drum tuning sets the actual ring frequency.",
+                       "while the ring stands more than 4 dB above its surroundings, with a 200 ms release so the cut "
+                       "follows the decay. Drum tuning sets the actual ring frequency.",
            use_case="Snare or toms with a sustained ring",
            source_type="Drums",
            expected="Shorter ring, attack of the hit preserved",
-           warnings="Tune the frequency with LISTEN on the ring itself.",
-           adaptive=[Adaptive(220, q=6.0, thresh=2.0, range=6.0, attack=5.0, release=200.0, sens=2.0)]),
+           warnings="Tune the frequency on the ring itself: hold the middle button on the point to hear the band.",
+           dynamics=[dynamic(220, 6.0, -6.0, "Relative", 4.0, 5.0, 200.0)]),
     Preset("Electric Guitar Fizz Control", INST,
            description="A wide dynamic cut at 5 kHz (Q 1.5) for the fizz of distorted guitars: up to -4 dB while that "
-                       "band exceeds -30 dBFS, so quieter palm-muted parts keep their bite and loud sustained chords lose "
-                       "the fizz.",
+                       "band exceeds -27 dBFS, so quieter palm-muted parts keep their bite and loud sustained chords "
+                       "lose the fizz.",
            use_case="Distorted electric guitars",
            source_type="Electric guitar",
            expected="Less fizz on loud sustained chords",
            warnings=SET_THRESHOLD,
-           adaptive=[Adaptive(5000, q=1.5, thresh=-30.0, range=4.0, relative=False, attack=5.0, release=120.0)]),
+           dynamics=[dynamic(5000, 1.5, -4.0, "Fixed", -27.0, 5.0, 120.0)]),
     Preset("Piano Low-Mid Resonance", INST,
            description="A dynamic cut at 250 Hz (Q 4) for the low-mid notes of a piano that build up in a small room or "
-                       "a close microphone: up to -4 dB while the band stands 2 dB above its adjacent bands.",
+                       "a close microphone: up to -4 dB while the band stands more than 4 dB above its surroundings.",
            use_case="Upright or close-miked piano",
            source_type="Piano",
            expected="An even low-mid balance across the keyboard",
-           adaptive=[Adaptive(250, q=4.0, thresh=2.0, range=4.0, attack=10.0, release=200.0, sens=2.0)]),
+           dynamics=[dynamic(250, 4.0, -4.0, "Relative", 4.0, 10.0, 200.0)]),
     Preset("Mix Bus Harshness Control", MIX,
-           description="A broad, gentle dynamic cut at 3.2 kHz (Q 1.5): up to -3 dB while that band exceeds -24 dBFS, "
+           description="A broad, gentle dynamic cut at 3.2 kHz (Q 1.5): up to -3 dB while that band exceeds -20 dBFS, "
                        "with 10 ms attack and 200 ms release, for loud dense sections that turn harsh while quieter ones "
                        "stay as they are.",
            use_case="Mix bus or group bus",
            source_type="Full mix",
            expected="Loud sections less harsh, quiet ones untouched",
            warnings=SET_THRESHOLD,
-           adaptive=[Adaptive(3200, q=1.5, thresh=-24.0, range=3.0, relative=False, attack=10.0, release=200.0, sens=0.75)]),
+           dynamics=[dynamic(3200, 1.5, -3.0, "Fixed", -20.0, 10.0, 200.0)]),
     Preset("Mix Bus Low-End Boom Control", MIX,
-           description="A broad dynamic cut at 90 Hz (Q 1.2): up to -3 dB while the low end exceeds -18 dBFS (bass notes "
-                       "or kicks that boom), 10 ms attack, 200 ms release.",
+           description="A broad dynamic cut at 90 Hz (Q 1.2): up to -3 dB while the low end surges above its usual level "
+                       "(bass notes or kicks that boom), 10 ms attack, 200 ms release.",
            use_case="Mix bus with an uneven low end",
            source_type="Full mix",
            expected="Booming notes held back, the rest of the low end kept",
-           warnings=SET_THRESHOLD,
-           adaptive=[Adaptive(90, q=1.2, thresh=-18.0, range=3.0, relative=False, attack=10.0, release=200.0, sens=0.75)]),
+           dynamics=[dynamic(90, 1.2, -3.0, attack=10.0, release=200.0)]),
     Preset("De-Esser - Mid Only (Stereo Bus)", MIX,
            description="A de-esser at 7 kHz (Q 2) on the mid signal only: it detects and cuts the centre of a stereo bus, "
                        "where a lead voice usually sits, so wide cymbals and reverbs in the sides are not ducked by the "
-                       "voice's sibilants. Up to -5 dB while the mid band exceeds -30 dBFS.",
+                       "voice's sibilants. Up to -5 dB while that band of the mid surges above its usual level.",
            use_case="Stereo vocal bus, or a mix with a centred lead voice",
            source_type="Stereo bus",
            expected="Sibilants of the centred voice reduced; the sides untouched",
-           warnings=SET_THRESHOLD,
-           adaptive=[Adaptive(7000, q=2.0, thresh=-30.0, range=5.0, relative=False, attack=1.0, release=70.0, sens=1.5,
-                              stereo="Mid")]),
+           dynamics=[dynamic(7000, 2.0, -5.0, attack=1.0, release=70.0, placement="Mid")]),
     Preset("Sidechain Vocal Unmasking", MIX,
            description="For a music or instrument bus with the lead vocal routed to the sidechain input: a broad "
-                       "cut at 3 kHz (Q 1) of up to 4 dB while the vocal's own 3 kHz band is above -30 dBFS, so the "
+                       "cut at 3 kHz (Q 1) of up to 4 dB while the vocal's own 3 kHz band is above -27 dBFS, so the "
                        "music makes room in the presence region only while the singer sings.",
            use_case="Music bed or instrument bus under a lead vocal",
            source_type="Music bus with vocal sidechain",
            expected="The vocal stays clear without a static cut in the music",
-           warnings="Needs the vocal on the sidechain input. The threshold is absolute: set it just below the "
-                    "vocal's typical level in that band (the detector read-out shows it).",
-           adaptive=[Adaptive(3000, q=1.0, thresh=-30.0, range=4.0, relative=False, attack=10.0, release=150.0,
-                              sidechain=True)]),
+           warnings="Needs the vocal on the sidechain input. Set the threshold just below the vocal's usual level in "
+                    "that band: drag its line on the spectrum until the ring around the point follows the voice.",
+           dynamics=[dynamic(3000, 1.0, -4.0, "Fixed", -27.0, 10.0, 150.0, sidechain=True)]),
     Preset("Sidechain Kick Over Bass", MIX,
            description="For a bass track with the kick drum routed to the sidechain input: a cut at 60 Hz (Q 1.5) of "
-                       "up to 6 dB while the kick's 60 Hz band is above -24 dBFS (1 ms attack, 100 ms release), so the "
+                       "up to 6 dB while the kick's 60 Hz band is above -21 dBFS (1 ms attack, 100 ms release), so the "
                        "kick's low end is not masked by the bass on every hit.",
            use_case="Bass guitar or synth bass under a kick drum",
            source_type="Bass with kick sidechain",
            expected="A clearer kick; the bass dips only while the kick sounds",
-           warnings="Needs the kick on the sidechain input; set the absolute threshold to the kick's level.",
-           adaptive=[Adaptive(60, q=1.5, thresh=-24.0, range=6.0, relative=False, attack=1.0, release=100.0,
-                              sidechain=True)]),
+           warnings="Needs the kick on the sidechain input; set the threshold to the kick's level.",
+           dynamics=[dynamic(60, 1.5, -6.0, "Fixed", -21.0, 1.0, 100.0, sidechain=True)]),
     Preset("Mastering Dynamic Harshness", MAST,
-           description="A subtle, wide dynamic cut at 3.5 kHz (Q 1.2): at most -2 dB while that band exceeds -20 dBFS, "
-                       "with a soft knee and a slow release (250 ms), so harsh peaks of a loud master are eased without "
-                       "a static tonal change.",
+           description="A subtle, wide dynamic cut at 3.5 kHz (Q 1.2): at most -2 dB while that band exceeds -15 dBFS, "
+                       "with a slow release (250 ms), so harsh peaks of a loud master are eased without a static tonal "
+                       "change.",
            use_case="Final stereo mix that gets harsh in loud passages",
            source_type="Stereo master",
            expected="Harsh passages eased; tonal balance otherwise unchanged",
            warnings=SET_THRESHOLD,
-           adaptive=[Adaptive(3500, q=1.2, thresh=-20.0, range=2.0, relative=False, attack=10.0, release=250.0, sens=0.5)]),
+           dynamics=[dynamic(3500, 1.2, -2.0, "Fixed", -15.0, 10.0, 250.0)]),
     Preset("Mastering Dynamic Sibilance (Mid)", MAST,
-           description="A gentle de-esser for a finished mix on the mid signal: 7 kHz, Q 2, at most -2.5 dB while the "
-                       "mid band exceeds -26 dBFS. The sides, where cymbals and reverbs often spread, are not touched.",
+           description="A gentle de-esser for a finished mix on the mid signal: 7 kHz, Q 2, at most -2.5 dB while that "
+                       "band of the mid surges above its usual level. The sides, where cymbals and reverbs often "
+                       "spread, are not touched.",
            use_case="Masters with prominent sibilance in the lead voice",
            source_type="Stereo master",
            expected="Sibilance eased without dulling the stereo top end",
-           warnings=SET_THRESHOLD,
-           adaptive=[Adaptive(7000, q=2.0, thresh=-26.0, range=2.5, relative=False, attack=1.0, release=80.0, sens=1.0,
-                              stereo="Mid")]),
+           dynamics=[dynamic(7000, 2.0, -2.5, attack=1.0, release=80.0, placement="Mid")]),
     Preset("Mastering Side Low-End Control", MAST,
            description="A wide dynamic cut at 100 Hz (Q 0.8) on the side signal: up to -4 dB while the low end of the "
-                       "sides exceeds -30 dBFS, keeping low frequencies mostly in the centre (a common practice for mono "
+                       "sides exceeds -27 dBFS, keeping low frequencies mostly in the centre (a common practice for mono "
                        "compatibility and for vinyl) without a static side high-pass.",
            use_case="Stereo masters with wide, uneven low end",
            source_type="Stereo master",
            expected="A steadier, more centred low end",
            warnings=SET_THRESHOLD,
-           adaptive=[Adaptive(100, q=0.8, thresh=-30.0, range=4.0, relative=False, attack=10.0, release=250.0,
-                              stereo="Side")]),
+           dynamics=[dynamic(100, 0.8, -4.0, "Fixed", -27.0, 10.0, 250.0, placement="Side")]),
     Preset("Feedback Ring Guard", TECH,
            description="A very narrow (Q 12), deep dynamic cut at 2.5 kHz for a known ring frequency of a live speech "
-                       "system: up to -9 dB while that band stands 3 dB above its adjacent bands, as a ringing tone "
-                       "does, with a 2 ms attack and a 300 ms release.",
+                       "system: up to -9 dB while that band stands more than 6 dB above its surroundings, as a ringing "
+                       "tone does, with a 2 ms attack and a 300 ms release.",
            use_case="Live speech reinforcement with one known ring frequency",
            source_type="Live microphone",
            expected="The ring caught as it starts, speech otherwise unchanged",
            warnings="It protects one frequency only: set it to the ring frequency found while ringing out the system "
-                    "(the resonance detector can find it). It is not a substitute for proper gain structure.",
-           adaptive=[Adaptive(2500, q=12.0, thresh=3.0, range=9.0, attack=2.0, release=300.0, sens=2.0)]),
+                    "(the spectrum shows it). It is not a substitute for proper gain structure.",
+           dynamics=[dynamic(2500, 12.0, -9.0, "Relative", 6.0, 2.0, 300.0)]),
     Preset("Dynamic Air Boost", CRE,
-           description="An adaptive boost: a wide band at 12 kHz (Q 1) lifts by up to 3 dB only while that band falls "
-                       "more than 1.5 dB below its adjacent bands, so dull passages get air and bright ones are left alone.",
+           description="Air only where it is missing: a wide band at 12 kHz (Q 1) lifts by up to 3 dB while that band "
+                       "lies well below its surroundings and gives the lift back as it catches up with them, so dull "
+                       "passages get air and bright ones are left alone.",
            use_case="Material whose top end varies from dull to bright",
            source_type="Voice, instruments or mix",
            expected="More consistent air across passages",
-           adaptive=[Adaptive(12000, q=1.0, thresh=-1.5, range=3.0, boost=True, attack=20.0, release=300.0, sens=2.0)]),
+           dynamics=[dynamic(12000, 1.0, -3.0, "Relative", -7.0, 20.0, 300.0, gain=3.0)]),
     Preset("Dynamic Presence Boost", CRE,
-           description="An adaptive boost at 3 kHz (Q 1.2): up to 3 dB only while the presence band drops more than 1.5 dB "
-                       "below its adjacent bands (for example when a singer turns away from the microphone), with slow "
-                       "ballistics.",
+           description="Presence only where it is missing: a band at 3 kHz (Q 1.2) lifts by up to 3 dB while it lies "
+                       "well below its surroundings (for example when a singer turns away from the microphone) and "
+                       "gives the lift back as it returns, with slow ballistics.",
            use_case="Voices or instruments whose presence comes and goes",
            source_type="Voice or instruments",
            expected="Steadier presence without boosting passages that already have it",
-           adaptive=[Adaptive(3000, q=1.2, thresh=-1.5, range=3.0, boost=True, attack=20.0, release=300.0, sens=2.0)]),
+           dynamics=[dynamic(3000, 1.2, -3.0, "Relative", -7.0, 20.0, 300.0, gain=3.0)]),
 ]
-PRESETS += ADAPTIVE_PRESETS
+PRESETS += DYNAMIC_PRESETS
 
 if __name__ == "__main__":
     write_all(PRESETS)

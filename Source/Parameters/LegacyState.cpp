@@ -18,8 +18,11 @@ namespace
             return fallback;
         if (v.isString() && names != nullptr)
         {
-            const int i = names->indexOf (v.toString(), true);
-            return i >= 0 ? (double) i : fallback;
+            // Presets name the choice, sessions store its index (as text, once it has been through XML).
+            const auto text = v.toString().trim();
+            if (const int i = names->indexOf (text, true); i >= 0)
+                return (double) i;
+            return text.isNotEmpty() && text.containsOnly ("0123456789.+-eE") && std::isfinite (text.getDoubleValue()) ? text.getDoubleValue() : fallback;
         }
         const double x = v.isBool() ? ((bool) v ? 1.0 : 0.0) : (double) v;
         return std::isfinite (x) ? x : fallback;

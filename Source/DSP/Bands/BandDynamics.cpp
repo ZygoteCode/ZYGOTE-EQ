@@ -255,7 +255,7 @@ void BandDynamics::tick() noexcept
             const double around = kFullScaleSine * 0.5 * (b.envelopeLow + b.envelopeHigh);
             const double aroundDb = 10.0 * std::log10 (std::max (around, 1.0e-20)) - b.focusCorrection;
             l = absolute - aroundDb;
-            threshold = std::clamp (threshold, 0.0, 24.0);
+            threshold = std::clamp (threshold, -24.0, 24.0); // below 0: acts unless the band is missing
             b.thresholdNow = aroundDb + threshold;
         }
         else if (b.now.detection == BandDetection::Fixed)

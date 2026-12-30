@@ -419,7 +419,7 @@ void GraphScene::glide (double now, double dt, const GraphState& s)
     }
 }
 
-void GraphScene::computeSamples()
+void GraphScene::computeSamples (bool fir)
 {
     const double nyquist = 0.5 * sampleRate;
     std::vector<std::pair<float, double>> points; // x, exact frequency
@@ -445,6 +445,41 @@ void GraphScene::computeSamples()
     if (nyquist < plane.highHz)
         points.emplace_back (plane.x (nyquist), nyquist);
     std::sort (points.begin(), points.end());
+    // Between two points the picture is a straight line. Where the curve bends more than such a line can follow
+    // (sharp bands, resonances) there are more of them: it stays within about a hundredth of a dB.
+    {
+        const auto level = [&] (double f) {
+            const double sine = std::sin (kPi * std::min (f / sampleRate, 0.5)), s2 = sine * sine;
+            double power = 1.0;
+            for (const auto& b : design.bands)
+                if (b.count > 0)
+                    power *= fir ? b.analogPower (f) : b.digitalPower (s2);
+            return std::max (-60.0, 10.0 * std::log10 (std::max (power, 1.0e-12)));
+        };
+        const auto count = points.size();
+        std::vector<double> y (count);
+        for (std::size_t i = 0; i < count; ++i)
+            y[i] = level (std::min (points[i].second, nyquist));
+        const auto bend = [&] (std::size_t i) {
+            if (i == 0 || i + 1 >= count)
+                return 0.0;
+            const double l = points[i].first - points[i - 1].first, r = points[i + 1].first - points[i].first;
+            if (l < 0.05 || r < 0.05)
+                return 0.0;
+            return std::abs ((y[i + 1] - y[i]) / r - (y[i] - y[i - 1]) / l) / (l + r); // half the second derivative, dB per square pixel
+        };
+        for (std::size_t i = 0; i + 1 < count; ++i)
+        {
+            const double width = points[i + 1].first - points[i].first, error = std::max (bend (i), bend (i + 1)) * width * width * 0.25;
+            const int pieces = std::clamp ((int) std::ceil (std::sqrt (error / 0.008)), 1, 12);
+            for (int k = 1; k < pieces; ++k)
+            {
+                const float x = points[i].first + (float) (width * k / pieces);
+                points.emplace_back (x, plane.hz (x));
+            }
+        }
+        std::sort (points.begin(), points.end());
+    }
     xs.clear();
     hz.clear();
     halfSine.clear();
@@ -452,8 +487,8 @@ void GraphScene::computeSamples()
     {
         if (x < plane.left - 0.01f || x > plane.right() + 0.01f || f > nyquist * 1.0000001)
             continue;
-        // A band's own frequency always stays; a neighbour closer than a tenth of a pixel gives way.
-        if (! xs.empty() && x - xs.back() < 0.1f)
+        // A band's own frequency always stays; a neighbour closer than a twelfth of a pixel gives way.
+        if (! xs.empty() && x - xs.back() < 0.08f)
         {
             const bool exact = std::any_of (bands.begin(), bands.end(), [f = f] (const BandView& v) { return v.present && v.shown.frequency == f; });
             if (! exact)
@@ -543,8 +578,6 @@ void GraphScene::computeCurves()
     if (! curvesDirty)
         return;
     curvesDirty = false;
-    computeSamples();
-    const auto n = xs.size();
 
     for (int k = 0; k < kNumBands; ++k)
     {
@@ -554,6 +587,8 @@ void GraphScene::computeCurves()
         s.on = v.present && (v.active > 0.0f || v.shown.on);
     }
     design = makeDesign (shownParameters, sampleRate);
+    computeSamples (fir);
+    const auto n = xs.size();
 
     for (auto& used : placedUsed)
         used = false;

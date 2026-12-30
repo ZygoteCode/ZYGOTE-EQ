@@ -41,6 +41,8 @@ catch_discover_tests(zygote_eq_tests DISCOVERY_MODE PRE_TEST)
 if (ZYGOTE_EQ_HAS_PLUGIN)
     add_executable(zygote_eq_plugin_tests
         Integration/PluginProcessorTests.cpp
+        Integration/GraphTests.cpp
+        Integration/SceneTests.cpp
         Integration/PresetTests.cpp
         Integration/BaselinePluginTests.cpp
         Integration/FuzzTests.cpp

@@ -88,7 +88,7 @@ private:
     void readAudio (double now, double dt, const GraphState& s);
     void glide (double now, double dt, const GraphState& s);
     void computeCurves();
-    void computeSamples();
+    void computeSamples (bool fir);
     void computeCorrection (bool fir);
     void drawBackground (double dt, const GraphState& s);
     void drawGrid (const GraphState& s);
@@ -133,7 +133,7 @@ private:
     dsp::EqDesign design;
     bool curvesDirty = true;
 
-    // Sample points of the curves: every two pixels, more around sharp bands, and exactly on every band.
+    // Sample points of the curves: every two pixels, more where the curve bends, and exactly on every band.
     std::vector<float> xs;
     std::vector<double> hz, halfSine; // frequency and sin^2 (w / 2) of every point
     std::array<std::vector<float>, (std::size_t) dsp::kNumStereoModes> placed, placedLive; // static, and with the dynamics

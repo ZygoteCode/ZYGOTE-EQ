@@ -367,6 +367,8 @@ void GraphInteraction::mouseMove (Pt p, Mods)
         changed();
         return;
     }
+    if (distance (p, wheelPos) >= 4.0f)
+        wheelHit = {};
     updatePeaks (p);
     const auto h = hitTest (p);
     applyHover (h, p);
@@ -1203,6 +1205,7 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
 {
     if (closeAt > 0.0)
         finish (closeName);
+    wheelHit = {};
     refreshBands();
     s.mouseDown = true;
     start = last = p;
@@ -1759,7 +1762,11 @@ void GraphInteraction::mouseWheel (Pt p, float notches, Mods m)
         listen (l);
         return;
     }
-    const auto h = hitTest (p);
+    // A turn of the wheel can move the point away from a mouse that stands still: the target stays the same.
+    const bool still = wheelHit.part != Part::None && distance (p, wheelPos) < 4.0f && (wheelHit.band < 0 || now.bands[(std::size_t) wheelHit.band].used);
+    const auto h = still ? wheelHit : hitTest (p);
+    wheelHit = h;
+    wheelPos = p;
     const double fine = m.shift ? 0.1 : 1.0;
     std::vector<int> which;
     bool zoom = false;
@@ -1863,6 +1870,8 @@ void GraphInteraction::mouseWheel (Pt p, float notches, Mods m)
     }
     refreshBands();
     applyHover (hitTest (p), p);
+    if (still && h.band >= 0 && h.part != Part::Hud)
+        s.hoverBand = h.band; // lit while it is turned
     updateFocus (t);
     placeHud();
     changed();

@@ -420,8 +420,10 @@ void LinearPhaseEngine::publishRealised (const EqParameters& p, int n, int code)
     }
     std::vector<double> padded ((std::size_t) size, 0.0);
     const double top = 0.4999 * fs;
+    // Logarithmic, then evenly spaced through the last eighth, where the response of a short FIR changes quickly.
+    constexpr int kLog = Realised::kPoints - 160;
     for (int i = 0; i < Realised::kPoints; ++i)
-        r.hz[(std::size_t) i] = (float) (8.0 * std::pow (top / 8.0, (double) i / (Realised::kPoints - 1)));
+        r.hz[(std::size_t) i] = (float) (i < kLog ? 8.0 * std::pow (0.88 * top / 8.0, (double) i / kLog) : top * (0.88 + 0.12 * (i - kLog) / (double) (Realised::kPoints - 1 - kLog)));
     r.has.fill (false);
     // What a placement hears, as a combination of the matrix elements LL, RR, LR, RL.
     struct View

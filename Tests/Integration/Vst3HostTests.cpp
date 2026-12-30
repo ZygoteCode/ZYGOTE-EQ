@@ -55,12 +55,15 @@ TEST_CASE ("The built VST3 processes audio in a VST3 host", "[vst3]")
     plugin->setPlayConfigDetails (2, 2, fs, 512);
     plugin->prepareToPlay (fs, 512);
     CHECK (plugin->getLatencySamples() == 0);
-    CHECK (plugin->getParameters().size() >= 70);
     CHECK (plugin->getBypassParameter() != nullptr);
 
-    auto* band = findParameter (*plugin, "31-band 1 kHz");
-    REQUIRE (band != nullptr);
-    band->setValueNotifyingHost (0.75f); // +9 dB
+    CHECK (plugin->getParameters().size() >= 459);
+    for (const auto& [name, value] : { std::pair { "Band 1 Used", 1.0f }, { "Band 1 Gain", 0.75f } }) // a bell of +15 dB at 1 kHz
+    {
+        auto* p = findParameter (*plugin, name);
+        REQUIRE (p != nullptr);
+        p->setValueNotifyingHost (value);
+    }
 
     juce::AudioBuffer<float> buffer (2, 512);
     juce::MidiBuffer midi;
@@ -90,13 +93,13 @@ TEST_CASE ("Plugin state survives a host save / load cycle", "[vst3]")
     juce::ScopedJuceInitialiser_GUI juce;
     auto a = loadPlugin (48000.0, 256);
     auto b = loadPlugin (48000.0, 256);
-    auto* prm = findParameter (*a, "31-band 400 Hz");
+    auto* prm = findParameter (*a, "Band 7 Gain");
     REQUIRE (prm != nullptr);
     prm->setValueNotifyingHost (0.25f);
     juce::MemoryBlock state;
     a->getStateInformation (state);
     b->setStateInformation (state.getData(), (int) state.getSize());
-    auto* restored = findParameter (*b, "31-band 400 Hz");
+    auto* restored = findParameter (*b, "Band 7 Gain");
     REQUIRE (restored != nullptr);
     CHECK (std::abs (restored->getValue() - 0.25f) < 1.0e-3f);
 }

@@ -80,10 +80,12 @@ std::vector<BandSettings> importBands (const Settings& s)
         b.gainDb = a.boost ? a.rangeDb : 0.0;
         b.rangeDb = -a.rangeDb;
         b.detection = a.relative ? BandDetection::Relative : BandDetection::Fixed;
-        double t = a.boost ? a.thresholdDb - 0.5 * (knee + kKneeDb) : a.thresholdDb + 0.5 * (knee - kKneeDb); // same half-way point
+        // The level where the old band was half way (its knee depended on the sensitivity) is where the new one is.
+        double half = a.boost ? a.thresholdDb - 0.5 * knee : a.thresholdDb + 0.5 * knee;
         if (a.relative && ! a.focused)
-            t *= 2.0; // the wide detector read about half the contrast
-        b.thresholdDb = a.relative ? std::clamp (t, 0.0, 24.0) : t + kFullScaleSineDb;
+            half *= 2.0; // the wide detector read about half the contrast
+        const double t = half - 0.5 * kKneeDb;
+        b.thresholdDb = a.relative ? std::clamp (t, -24.0, 24.0) : t + kFullScaleSineDb;
         b.attackMs = a.attackMs;
         b.releaseMs = a.releaseMs;
         b.sidechain = a.sidechain;
