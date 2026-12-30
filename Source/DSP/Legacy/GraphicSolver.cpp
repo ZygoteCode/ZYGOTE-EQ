@@ -1,8 +1,8 @@
-#include "DSP/ZPBA/GraphicSolver.h"
+#include "DSP/Legacy/GraphicSolver.h"
 
 #include "DSP/Filters/BiquadDesign.h"
 
-namespace zygote::eq::dsp
+namespace zygote::eq::dsp::legacy
 {
 const char* bandModeName (BandMode mode) noexcept
 {
@@ -386,4 +386,4 @@ bool solveLinearSystem (std::array<std::array<double, kMaxBands>, kMaxBands>& a,
     return true;
 }
 
-} // namespace zygote::eq::dsp
+} // namespace zygote::eq::dsp::legacy

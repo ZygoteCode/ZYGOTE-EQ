@@ -200,7 +200,9 @@ TEST_CASE ("Character in the processor: Clean leaves the output bit-exact, Warm 
     auto render = [] (CharacterMode m, double drive, float amplitude) {
         EqProcessor eq;
         EqParameters p;
-        p.gains[(size_t) static_cast<int> (LayoutId::Third31)][18] = 4.0;
+        p.bands[0].used = true;
+        p.bands[0].frequency = 1250.0;
+        p.bands[0].gainDb = 4.0;
         p.character = m;
         p.driveDb = drive;
         eq.setParameters (p);

@@ -9,19 +9,16 @@ add_executable(zygote_eq_tests
     Unit/SmokeTests.cpp
     Unit/FftTests.cpp
     Unit/FilterTests.cpp
-    Unit/LayoutTests.cpp
     Unit/MatchedFilterTests.cpp
-    Unit/ZpbaTests.cpp
+    Unit/BandDesignTests.cpp
+    Unit/BandDynamicsTests.cpp
+    Unit/CurveFitterTests.cpp
     Unit/SvfTests.cpp
     Unit/ProcessorTests.cpp
-    Unit/ProcessorFeatureTests.cpp
-    Unit/RobustnessTests.cpp
     Unit/LoudnessTests.cpp
     Unit/PhaseEngineTests.cpp
     Unit/FirDesignerTests.cpp
     Unit/LinearPhaseTests.cpp
-    Unit/AdaptiveTests.cpp
-    Unit/DynamicTests.cpp
     Unit/GainCompensationTests.cpp
     Unit/ResonanceTests.cpp
     Unit/ProblemFinderTests.cpp

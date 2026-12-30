@@ -1,7 +1,6 @@
 #pragma once
 
 #include "DSP/Core/Fft.h"
-#include "DSP/ZPBA/BandLayout.h"
 
 #include <array>
 #include <complex>
@@ -22,10 +21,8 @@ namespace zygote::eq::dsp
 
     Match curve: both spectra are smoothed in power over a window of W octaves, D = 10 log10 of
     their ratio, D minus its mean over [low, high] (level-neutral), limited to +-range, multiplied
-    by the amount and faded to 0 dB over 1/3 octave outside [low, high]. Sliders: the curve at the
-    band centres of a layout, smoothed over at least the layout's band spacing (a narrower detail
-    cannot be represented by the sliders and would alias); ZPBA (Precision mode) then realises
-    exactly these values at the centres. */
+    by the amount and faded to 0 dB over 1/3 octave outside [low, high]. fitCurve (Bands/CurveFitter.h)
+    turns it into free bands. */
 class SpectrumMatcher
 {
 public:
@@ -85,8 +82,6 @@ public:
     static Spectrum matchCurve (const Spectrum& reference, const Spectrum& source, const Settings& s) noexcept;
     /** A per-band curve at frequency f (linear interpolation on the log axis, flat outside). */
     static double curveAt (const Spectrum& curve, double f) noexcept;
-    /** Slider values (dB) for a layout. */
-    static void slidersFor (const Spectrum& reference, const Spectrum& source, Settings s, LayoutId layout, double* sliders) noexcept;
 };
 
 } // namespace zygote::eq::dsp

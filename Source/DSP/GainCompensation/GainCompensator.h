@@ -1,7 +1,7 @@
 #pragma once
 
 #include "DSP/Filters/Biquad.h"
-#include "DSP/ZPBA/EqDesign.h"
+#include "DSP/Bands/EqDesign.h"
 
 #include <array>
 
@@ -14,8 +14,8 @@ namespace zygote::eq::dsp
 
         dL = 10 log10( sum_b w_b |H_b|^2 / sum_b w_b ),   compensation = -dL
 
-    over the 31 one-third-octave bands from 20 Hz to 20 kHz, |H_b|^2 averaged at three points per band
-    from the exact EqDesign response, and weights
+    over the 31 one-third-octave bands from 20 Hz to 20 kHz, |H_b|^2 averaged at eight points per band
+    from EqDesign::programmePower (static bands), and weights
       Curve mode:   w_b = W_b S_b, S_b = band power of a reference spectrum with density f^-1.5
                     (about -4.5 dB/octave) and a 60 Hz second-order high-pass (research proposal E);
       Program mode: w_b = W_b P_b, P_b = long-term power of the *input* in band b (one-third-octave
@@ -42,7 +42,7 @@ public:
     [[nodiscard]] bool analysing() const noexcept { return mode == Mode::Program; }
     void setMode (Mode m, bool kWeighted) noexcept;
 
-    /** Recomputes |H_b|^2 for a new design (cheap: 93 magnitude evaluations of the cascade). */
+    /** Recomputes |H_b|^2 for a new design (248 evaluations of the cascade). */
     void setDesign (const EqDesign& design) noexcept;
 
     /** Program mode: feeds the mono input (one sample). Cheap no-op in the other modes. */

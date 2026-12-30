@@ -1,9 +1,9 @@
-#include "DSP/ZPBA/BandLayout.h"
+#include "DSP/Legacy/BandLayout.h"
 
 #include <algorithm>
 #include <cmath>
 
-namespace zygote::eq::dsp
+namespace zygote::eq::dsp::legacy
 {
 namespace
 {
@@ -71,4 +71,4 @@ const char* layoutName (LayoutId id) noexcept
     return "31 Bands (1/3 oct)";
 }
 
-} // namespace zygote::eq::dsp
+} // namespace zygote::eq::dsp::legacy

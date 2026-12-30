@@ -1,11 +1,11 @@
 #pragma once
 
 #include "DSP/Filters/Biquad.h"
-#include "DSP/ZPBA/BandLayout.h"
+#include "DSP/Legacy/BandLayout.h"
 
 #include <array>
 
-namespace zygote::eq::dsp
+namespace zygote::eq::dsp::legacy
 {
 /** Band behaviours of the graphic section (docs/MATHEMATICAL_MODEL.md section 3).
 
@@ -82,4 +82,4 @@ private:
     Returns false if the matrix is numerically singular. a and b are overwritten. */
 bool solveLinearSystem (std::array<std::array<double, kMaxBands>, kMaxBands>& a, std::array<double, kMaxBands>& b, int n) noexcept;
 
-} // namespace zygote::eq::dsp
+} // namespace zygote::eq::dsp::legacy

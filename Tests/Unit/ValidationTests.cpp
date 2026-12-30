@@ -3,6 +3,7 @@
 
 #include "DSP/EqProcessor.h"
 #include "Support/AllocationCounter.h"
+#include "Support/EqTestTools.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -11,6 +12,7 @@
 #include <vector>
 
 using namespace zygote::eq::dsp;
+using namespace zygote::eq::test;
 
 namespace
 {
@@ -43,23 +45,8 @@ double thdN (const std::vector<float>& y, size_t from, size_t length, double f0,
 
 EqParameters vocalCurve (PhaseMode phase)
 {
-    EqParameters p;
-    p.layout = LayoutId::Third31;
-    p.mode = BandMode::Precision;
+    auto p = vocalSetting();
     p.phase = phase;
-    p.linearQuality = LinearQuality::High;
-    p.hpOn = true;
-    p.hpFreq = 35.0;
-    p.hpSlope = 12;
-    const auto& bl = bandLayout (LayoutId::Third31);
-    for (int b = 0; b < 31; ++b)
-    {
-        const double lf = std::log2 (bl.centreHz[(size_t) b]);
-        p.gains[2][(size_t) b] = 2.0 * std::exp (-0.5 * std::pow ((lf - std::log2 (160.0)) / 0.5, 2.0))
-                                 - 3.5 * std::exp (-0.5 * std::pow ((lf - std::log2 (350.0)) / 0.45, 2.0))
-                                 + 4.0 * std::exp (-0.5 * std::pow ((lf - std::log2 (3500.0)) / 0.6, 2.0))
-                                 + 3.0 * std::exp (-0.5 * std::pow ((lf - std::log2 (12000.0)) / 0.5, 2.0));
-    }
     return p;
 }
 
@@ -69,10 +56,9 @@ std::vector<float> runSine (EqProcessor& eq, double f0, double amplitude, double
     std::vector<float> l ((size_t) total), r ((size_t) total);
     for (int i = 0; i < total; ++i)
         l[(size_t) i] = r[(size_t) i] = (float) (amplitude * std::sin (kTwoPi * f0 * i / fs));
-    GraphicSolver service;
     for (int s = 0; s < total; s += 480)
     {
-        eq.serviceLinearPhase (eq.getParameters(), service);
+        eq.serviceLinearPhase (eq.getParameters());
         float* ch[2] = { l.data() + s, r.data() + s };
         eq.process (ch, 2, std::min (480, total - s));
     }
@@ -101,25 +87,21 @@ TEST_CASE ("The equalizer adds no distortion: THD+N at the float noise floor", "
     CHECK (true);
 }
 
-TEST_CASE ("An adaptive band in its knee keeps distortion low on a steady tone", "[validation][thd]")
+TEST_CASE ("A dynamic band in its knee keeps distortion low on a steady tone", "[validation][thd]")
 {
     constexpr double fs = 48000.0;
-    EqParameters p; // flat graphic curve
-    p.adaptive[0].enabled = true;
-    p.adaptive[0].relative = false;
-    p.adaptive[0].frequency = 1000.0;
-    p.adaptive[0].q = 2.0;
-    p.adaptive[0].thresholdDb = -24.0;
-    p.adaptive[0].rangeDb = 9.0;
+    auto p = setting ({ band (BandShape::Bell, 1000.0, 0.0, 2.0) });
+    p.bands[0].rangeDb = -9.0;
+    p.bands[0].detection = BandDetection::Fixed;
+    p.bands[0].thresholdDb = -24.0;
     EqProcessor eq;
     eq.setParameters (p);
     eq.prepare (fs, 480, 2);
-    // Band level about -21 dBFS: 3 dB into the 6 dB knee, where the gain law is steepest.
-    const double amplitude = std::sqrt (2.0) * std::pow (10.0, -21.0 / 20.0);
-    const auto y = runSine (eq, 1000.0, amplitude, fs, 3);
+    // Band level -21 dB: 3 dB into the 6 dB knee, where the gain law is steepest.
+    const auto y = runSine (eq, 1000.0, std::pow (10.0, -21.0 / 20.0), fs, 3);
     const double d = thdN (y, 96000, 48000, 1000.0, fs);
-    const double gain = eq.getBlockTelemetry().adaptiveGainDb[0];
-    UNSCOPED_INFO ("adaptive band in its knee: gain " << gain << " dB, THD+N " << d << " dB");
+    const double gain = eq.getBlockTelemetry().bandGainDb[0];
+    UNSCOPED_INFO ("dynamic band in its knee: gain " << gain << " dB, THD+N " << d << " dB");
     CHECK (gain < -2.0);
     CHECK (gain > -7.0);
     CHECK (d < -60.0);
@@ -131,7 +113,6 @@ TEST_CASE ("Chaos: every parameter at random, random blocks, rate changes, inval
     std::uniform_real_distribution<double> u (0.0, 1.0);
     auto pick = [&] (int n) { return std::min (n - 1, (int) (u (rng) * n)); };
     EqProcessor eq;
-    GraphicSolver service;
     std::vector<float> l (2048), r (2048);
     EqParameters p;
     long long blocks = 0, switches = 0;
@@ -147,31 +128,34 @@ TEST_CASE ("Chaos: every parameter at random, random blocks, rate changes, inval
             const int n = 1 + pick (2048);
             // Each group of parameters changes with its own probability per block.
             if (u (rng) < 0.3)
-                for (auto& g : p.gains[(size_t) pick (kNumLayouts)])
-                    g = (u (rng) * 2.0 - 1.0) * kMaxSliderDb;
+            {
+                auto& b = p.bands[(size_t) pick (kNumBands)];
+                b.frequency = 10.0 * std::pow (3000.0, u (rng));
+                b.gainDb = (u (rng) * 2.0 - 1.0) * 18.0;
+                b.q = 0.1 * std::pow (400.0, u (rng));
+            }
             if (u (rng) < 0.05)
             {
-                p.layout = static_cast<LayoutId> (pick (kNumLayouts));
-                p.mode = static_cast<BandMode> (pick (kNumBandModes));
-                p.stereo = static_cast<StereoMode> (pick (kNumStereoModes));
-                p.hpOn = u (rng) < 0.5;
-                p.lpOn = u (rng) < 0.5;
-                p.hpSlope = 6 * (1 + pick (8));
-                p.lpSlope = 6 * (1 + pick (8));
+                auto& b = p.bands[(size_t) pick (kNumBands)];
+                b.used = u (rng) < 0.6;
+                b.on = u (rng) < 0.8;
+                b.shape = static_cast<BandShape> (pick (kNumBandShapes));
+                b.slope = 6 * (1 + pick (16));
+                b.placement = static_cast<StereoMode> (pick (kNumStereoModes));
+                p.model = static_cast<GainModel> (pick (kNumGainModels));
             }
             if (u (rng) < 0.1)
             {
-                p.hpFreq = 10.0 * std::pow (100.0, u (rng));
-                p.lpFreq = 1000.0 * std::pow (22.0, u (rng));
-                p.scale = 2.0 * u (rng);
-                p.width = 0.5 + 1.5 * u (rng);
+                p.scale = 1.5 * u (rng);
                 p.inputGainDb = 24.0 * u (rng) - 12.0;
                 p.outputGainDb = 24.0 * u (rng) - 12.0;
+                p.character = static_cast<CharacterMode> (pick (kNumCharacterModes));
+                p.driveDb = 24.0 * u (rng);
             }
             if (u (rng) < 0.02)
             {
                 const auto before = p.phase;
-                p.phase = u (rng) < 0.5 ? PhaseMode::Linear : PhaseMode::Minimum;
+                p.phase = u (rng) < 0.33 ? PhaseMode::Linear : (u (rng) < 0.5 ? PhaseMode::Natural : PhaseMode::Minimum);
                 p.linearQuality = static_cast<LinearQuality> (pick (kNumLinearQualities));
                 switches += p.phase != before ? 1 : 0;
             }
@@ -182,22 +166,19 @@ TEST_CASE ("Chaos: every parameter at random, random blocks, rate changes, inval
                 p.bypass = u (rng) < 0.1;
             }
             if (u (rng) < 0.1)
-                for (auto& a : p.adaptive)
+                for (auto& b : p.bands)
                 {
-                    a.enabled = u (rng) < 0.5;
-                    a.frequency = 20.0 * std::pow (1000.0, u (rng));
-                    a.q = 0.5 * std::pow (40.0, u (rng));
-                    a.thresholdDb = 84.0 * u (rng) - 60.0;
-                    a.rangeDb = 24.0 * u (rng);
-                    a.boost = u (rng) < 0.5;
-                    a.relative = u (rng) < 0.5;
-                    a.attackMs = 0.5 * std::pow (200.0, u (rng));
-                    a.releaseMs = 10.0 * std::pow (200.0, u (rng));
-                    a.sensitivity = 0.25 * std::pow (16.0, u (rng));
+                    b.rangeDb = u (rng) < 0.3 ? 36.0 * u (rng) - 18.0 : 0.0;
+                    b.detection = static_cast<BandDetection> (pick (kNumBandDetections));
+                    b.thresholdDb = 84.0 * u (rng) - 60.0;
+                    b.attackMs = 0.5 * std::pow (200.0, u (rng));
+                    b.releaseMs = 10.0 * std::pow (200.0, u (rng));
+                    b.sidechain = u (rng) < 0.2;
                 }
-            eq.serviceLinearPhase (eq.getParameters(), service); // service-thread work, outside the count
-            const bool listen = u (rng) < 0.05;
-            const double listenHz = 20.0 * std::pow (1000.0, u (rng)), listenQ = 0.5 + 10.0 * u (rng);
+            eq.serviceLinearPhase (eq.getParameters()); // service-thread work, outside the count
+            Listening listen;
+            if (u (rng) < 0.05)
+                listen = { static_cast<Listening::Mode> (pick (4)), pick (kNumBands), 20.0 * std::pow (1000.0, u (rng)), 0.5 + 10.0 * u (rng) };
 
             // Signal: noise, a loud tone, silence, or a burst with invalid samples.
             const int kind = pick (4);
@@ -217,14 +198,14 @@ TEST_CASE ("Chaos: every parameter at random, random blocks, rate changes, inval
             {
                 zygote::eq::test::ScopedAllocationCounter counter;
                 eq.setParameters (p);
-                eq.setAudition (listen, listenHz, listenQ);
+                eq.setListening (listen);
                 eq.process (ch, 2, n);
                 allocations += (long long) counter.allocations();
             }
             bool ok = true; // one assertion per block (millions of per-sample assertions slow the run down)
             for (int i = 0; i < n; ++i)
                 ok = ok && std::isfinite (l[(size_t) i]) && std::isfinite (r[(size_t) i])
-                     && std::abs (l[(size_t) i]) < 1.0e4f; // bounded: no instability (gains up to +90 dB are reachable)
+                     && std::abs (l[(size_t) i]) < 1.0e9f; // bounded: no instability (32 bands of +27 dB can pile up)
             allOk = allOk && ok;
             if (! ok)
                 break;

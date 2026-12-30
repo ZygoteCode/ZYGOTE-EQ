@@ -211,13 +211,4 @@ double SpectrumMatcher::curveAt (const Spectrum& curve, double f) noexcept
     return curve[(std::size_t) i] + t * (curve[(std::size_t) i + 1] - curve[(std::size_t) i]);
 }
 
-void SpectrumMatcher::slidersFor (const Spectrum& reference, const Spectrum& source, Settings s, LayoutId layout, double* sliders) noexcept
-{
-    const auto& l = bandLayout (layout);
-    s.smoothingOctaves = std::max (s.smoothingOctaves, l.octavesPerBand);
-    const auto curve = matchCurve (reference, source, s);
-    for (int b = 0; b < l.numBands; ++b)
-        sliders[b] = std::clamp (curveAt (curve, l.centreHz[(std::size_t) b]), -kMaxSliderDb, kMaxSliderDb);
-}
-
 } // namespace zygote::eq::dsp

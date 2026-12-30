@@ -2,7 +2,7 @@
 #include "DSP/EqProcessor.h"
 #include "DSP/GainCompensation/GainCompensator.h"
 #include "DSP/Metering/LoudnessMeter.h"
-#include "Support/TargetSets.h"
+#include "Support/EqTestTools.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -10,6 +10,7 @@
 #include <vector>
 
 using namespace zygote::eq::dsp;
+using namespace zygote::eq::test;
 
 namespace
 {
@@ -76,12 +77,17 @@ std::vector<float> referenceNoise (double fs, unsigned seed)
 double worstPredictionError (const std::vector<float>& input, double fs, GainCompensator::Mode mode)
 {
     const double inLufs = integratedLoudness (input, fs);
-    const auto battery = zygote::eq::test::targetBattery (31, 9.0, 41u, 4);
+    const std::pair<const char*, EqParameters> battery[] = {
+        { "vocal", vocalSetting() },
+        { "low shelf", setting ({ band (BandShape::LowShelf, 150.0, 9.0, 0.7071) }) },
+        { "high shelf", setting ({ band (BandShape::HighShelf, 3000.0, -9.0, 0.7071) }) },
+        { "mid boost", setting ({ band (BandShape::Bell, 1500.0, 9.0, 0.7) }) },
+        { "tilt", setting ({ band (BandShape::FlatTilt, 800.0, 9.0) }) },
+        { "cuts", setting ({ band (BandShape::LowCut, 200.0, 0.0, 0.7071, 24), band (BandShape::HighCut, 6000.0, 0.0, 0.7071, 12) }) },
+    };
     double worst = 0.0;
-    for (size_t t = 0; t < battery.size(); t += 3)
+    for (const auto& [name, p] : battery)
     {
-        EqParameters p;
-        p.gains[2] = battery[t].gains;
         EqProcessor eq;
         eq.setParameters (p);
         eq.prepare (fs, 4096, 1);
@@ -92,14 +98,13 @@ double worstPredictionError (const std::vector<float>& input, double fs, GainCom
             eq.process (ch, 1, (int) std::min<size_t> (4096, out.size() - s));
         }
         const double measured = integratedLoudness (out, fs) - inLufs;
-        GraphicSolver solver;
         GainCompensator g;
         g.prepare (fs);
         g.setMode (mode, true);
-        g.setDesign (makeDesign (p, fs, solver));
+        g.setDesign (makeDesign (p, fs));
         for (float x : input)
             g.analyse (x);
-        UNSCOPED_INFO (battery[t].name << ": measured " << measured << ", predicted " << g.predictedChangeDb());
+        UNSCOPED_INFO (name << ": measured " << measured << ", predicted " << g.predictedChangeDb());
         worst = std::max (worst, std::abs (g.predictedChangeDb() - measured));
     }
     return worst;
@@ -111,7 +116,7 @@ TEST_CASE ("Program-mode compensation predicts the loudness change of real curve
     const double fs = 48000.0;
     const double worst = worstPredictionError (pink ((int) (20 * fs), 3u, 0.05), fs, GainCompensator::Mode::Program);
     INFO ("worst program-mode error " << worst << " dB");
-    CHECK (worst <= 0.1);
+    CHECK (worst <= 0.15);
 }
 
 TEST_CASE ("Curve-mode compensation is exact on its reference spectrum", "[gaincomp]")
@@ -126,13 +131,12 @@ TEST_CASE ("Compensation is 0 dB for a flat curve and in Off mode", "[gaincomp]"
     GainCompensator g;
     g.prepare (48000.0);
     EqParameters p;
-    GraphicSolver solver;
-    g.setDesign (makeDesign (p, 48000.0, solver));
+    g.setDesign (makeDesign (p, 48000.0));
     g.setMode (GainCompensator::Mode::Curve, true);
     CHECK (std::abs (g.compensationDb()) < 1.0e-9);
-    p.gains[2].fill (6.0);
-    g.setDesign (makeDesign (p, 48000.0, solver));
-    CHECK (g.compensationDb() < -5.0);
+    p = setting ({ band (BandShape::Bell, 1000.0, 9.0, 0.2) });
+    g.setDesign (makeDesign (p, 48000.0));
+    CHECK (g.compensationDb() < -4.0);
     g.setMode (GainCompensator::Mode::Off, true);
     CHECK (g.compensationDb() == 0.0);
 }

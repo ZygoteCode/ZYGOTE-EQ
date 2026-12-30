@@ -64,10 +64,6 @@ void LinearPhaseEngine::prepare (double sampleRate, int numChannels)
             c.setSlotEnabled (1, false);
         }
     ir.assign ((std::size_t) nMax, 0.0);
-    const auto points = (std::size_t) (nMax * kFirOversample / 2 + 1);
-    groupMagnitude.assign (points * (std::size_t) kNumStereoModes, 1.0);
-    for (auto* g : { &gridLL, &gridLR, &gridRL, &gridRR })
-        g->assign (points, 0.0);
     slotMatrix = { false, false };
     crossFeeding = false;
     crossFed = 0;
@@ -316,51 +312,91 @@ void LinearPhaseEngine::process (const double* const* in, double* const* wet, do
     }
 }
 
-bool LinearPhaseEngine::sameCurve (const EqParameters& a, const EqParameters& b) noexcept
+int LinearPhaseEngine::checkPoints (const EqDesign& design, int n, std::array<FirDesigner::CheckPoint, FirDesigner::kMaxCheckPoints>& out) const noexcept
 {
-    const bool plain = a.layout == b.layout && a.mode == b.mode && a.activeGains() == b.activeGains() && a.width == b.width && a.scale == b.scale
-                       && a.hpOn == b.hpOn && a.hpFreq == b.hpFreq && a.hpSlope == b.hpSlope && a.lpOn == b.lpOn && a.lpFreq == b.lpFreq
-                       && a.lpSlope == b.lpSlope;
-    if (! plain)
-        return false;
-    const auto layout = (std::size_t) static_cast<int> (a.layout);
-    if (a.routes[layout] != b.routes[layout])
-        return false;
-    // With per-fader placement the stereo mode is part of the response (it places the Global faders).
-    return ! (a.hasRoutedFaders() || b.hasRoutedFaders()) || a.stereo == b.stereo;
+    // The window resolves about fs / N: only the low end and narrow bands can miss their shape. Points every
+    // half octave there, one on every such band, and held points around them so a correction stays local.
+    const double resolution = fs / n, top = 0.45 * fs;
+    const double lowLimit = std::min (60.0 * resolution, 0.5 * top);
+    int count = 0;
+    auto add = [&] (double hz, bool held) {
+        if (count < (int) out.size() && hz >= 8.0 && hz < top)
+            out[(std::size_t) count++] = { hz, 0.0, held };
+    };
+    double f = 10.0;
+    for (; f < lowLimit; f *= 1.41421356237)
+        add (f, false);
+    add (f, true);
+    for (const auto& b : design.bands)
+    {
+        if (b.count == 0 || b.placement != StereoMode::Stereo)
+            continue;
+        const double q = design.resolved.q[(std::size_t) (&b - design.bands.data())];
+        const double width = b.hz / std::max (q, 0.5);
+        if (b.hz >= lowLimit && width > 14.0 * resolution)
+            continue;
+        const double around = std::exp2 (std::clamp (1.5 / q, 0.12, 0.6));
+        add (b.hz / around, b.hz / around > lowLimit);
+        add (b.hz, false);
+        add (b.hz * around, b.hz * around > lowLimit);
+    }
+    std::sort (out.begin(), out.begin() + count, [] (const auto& a, const auto& b) { return a.hz < b.hz; });
+    // Points closer than 1/24 octave: the free one stays.
+    int kept = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        const auto p = out[(std::size_t) i];
+        if (kept > 0 && p.hz < out[(std::size_t) kept - 1].hz * 1.03)
+        {
+            if (out[(std::size_t) kept - 1].held)
+                out[(std::size_t) kept - 1] = p;
+            continue;
+        }
+        out[(std::size_t) kept++] = p;
+    }
+    for (int i = 0; i < kept; ++i)
+    {
+        auto& p = out[(std::size_t) i];
+        p.targetDb = design.magnitudeDb (p.hz, StereoMode::Stereo, true);
+        p.held = p.held || p.targetDb < -36.0; // deep in a cut there is nothing to correct
+    }
+    return kept;
 }
 
-void LinearPhaseEngine::load (int slot, const EqParameters& p, GraphicSolver& solver, int code) noexcept
+void LinearPhaseEngine::load (int slot, const EqParameters& p, int code) noexcept
 {
-    if (channels > 1 && p.hasRoutedFaders())
+    const auto design = makeDesign (p, fs);
+    const auto q = qualityOf (code);
+    const int n = firLength (fs, q);
+    auto& designer = designers[(std::size_t) static_cast<int> (q)];
+    if (! designer.isPrepared() || designer.size() != n)
+        designer.prepare (log2Of (n), kFirOversample); // first use of this quality (service thread or prepare time)
+    if (channels > 1 && p.hasPlacedBands())
     {
-        loadMatrix (slot, p, solver, code);
+        loadMatrix (slot, design, designer, code);
         return;
     }
     slotMatrix[(std::size_t) slot] = false;
-    const auto design = makeDesign (p, fs, solver);
-    const auto q = qualityOf (code);
-    const int qi = static_cast<int> (q);
-    const int n = firLength (fs, q);
-    auto& designer = designers[(std::size_t) qi];
-    if (! designer.isPrepared() || designer.size() != n)
-        designer.prepare (log2Of (n), kFirOversample); // first use of this quality (service thread or prepare time)
-    const auto& bl = bandLayout (p.layout);
+    const int m = designer.gridSize();
+    std::array<FirDesigner::CheckPoint, FirDesigner::kMaxCheckPoints> points;
+    const int count = checkPoints (design, n, points);
     if (naturalOf (code))
     {
-        // Natural phase: the analog prototype, magnitude and phase, delayed by a few samples; corrected at the
-        // fader centres like the linear design (the correction scales the magnitude, the phase stays analog).
-        const int m = designer.gridSize();
-        if (naturalGrid.size() < (std::size_t) (m / 2 + 1))
-            naturalGrid.resize ((std::size_t) (m / 2 + 1)); // first natural design (service thread or prepare time)
+        // Natural phase: the analog prototype, magnitude and phase, delayed by a few samples.
+        if (gridLL.size() < (std::size_t) (m / 2 + 1))
+            gridLL.resize ((std::size_t) (m / 2 + 1));
         for (int k = 0; k <= m / 2; ++k)
-            naturalGrid[(std::size_t) k] = design.analogResponse ((double) k * fs / m);
-        lastWorstCentreDb = (float) designer.designNaturalCorrected (naturalGrid.data(), design, fs, naturalDelay (fs), kFirTaper,
-                                                                    bl.centreHz.data(), bl.numBands, ir.data());
+            gridLL[(std::size_t) k] = design.stageAnalogResponse ((double) k * fs / m, StereoMode::Stereo);
+        lastWorstPointDb = (float) designer.designNaturalCorrected (gridLL.data(), fs, naturalDelay (fs), kFirTaper, points.data(), count, ir.data());
     }
     else
-        // Window method, pre-compensated so the FIR meets the design at the fader centres (never worse).
-        lastWorstCentreDb = (float) designer.designLinearCorrected (design, fs, kFirTaper, bl.centreHz.data(), bl.numBands, ir.data());
+    {
+        if (magnitudeGrid.size() < (std::size_t) (m / 2 + 1))
+            magnitudeGrid.resize ((std::size_t) (m / 2 + 1));
+        for (int k = 0; k <= m / 2; ++k)
+            magnitudeGrid[(std::size_t) k] = design.stageMagnitude ((double) k * fs / m, StereoMode::Stereo, true);
+        lastWorstPointDb = (float) designer.designLinearCorrected (magnitudeGrid.data(), fs, kFirTaper, points.data(), count, ir.data());
+    }
     for (int c = 0; c < channels; ++c)
         conv[(std::size_t) c].setImpulseResponse (slot, ir.data(), n);
 }
@@ -377,7 +413,7 @@ void LinearPhaseEngine::publishRealised (int n, int code) noexcept
         r.hz[(std::size_t) i] = (float) f;
         r.db[(std::size_t) i] = (float) (20.0 * std::log10 (std::max (a, 1.0e-9)));
     }
-    r.worstCentreDb = lastWorstCentreDb;
+    r.worstPointDb = lastWorstPointDb;
     r.quality = code; // quality, + kNaturalBit when natural
     r.valid = true;
     std::lock_guard<std::mutex> lock (realisedLock);
@@ -391,160 +427,71 @@ void LinearPhaseEngine::getRealised (Realised& out) const
     out = realised;
 }
 
-void LinearPhaseEngine::loadMatrix (int slot, const EqParameters& p, GraphicSolver& solver, int code) noexcept
+void LinearPhaseEngine::loadMatrix (int slot, const EqDesign& design, FirDesigner& designer, int code) noexcept
 {
-    const auto q = qualityOf (code);
-    if (naturalOf (code))
-    {
-        loadMatrixNatural (slot, p, solver, q);
-        return;
-    }
-    const int qi = static_cast<int> (q);
-    const int n = firLength (fs, q);
-    auto& designer = designers[(std::size_t) qi];
-    if (! designer.isPrepared() || designer.size() != n)
-        designer.prepare (log2Of (n), kFirOversample);
-    const int m = designer.gridSize(), points = m / 2 + 1;
-    // |H| of every placement group (1 where a group is empty), each solved by ZPBA on its own faders.
-    std::array<bool, kNumStereoModes> present {};
-    present[(std::size_t) static_cast<int> (p.stereo)] = true;
-    for (int b = 0; b < bandLayout (p.layout).numBands; ++b)
-        present[(std::size_t) static_cast<int> (p.routeOf (b))] = true;
-    for (int r = 0; r < kNumStereoModes; ++r)
-    {
-        double* mag = groupMagnitude.data() + (std::size_t) r * (std::size_t) points;
-        if (present[(std::size_t) r])
-            FirDesigner::sampleMagnitude (makeDesign (placementGroup (p, static_cast<StereoMode> (r)), fs, solver), fs, m, mag);
-        else
-            std::fill (mag, mag + points, 1.0);
-    }
-    // The 2 x 2 system per frequency, stages in the order the minimum-phase path runs them: the stereo
-    // mode's group first, then the other placements by index (Stereo, Mid, Side, Left, Right).
-    std::array<int, kNumStereoModes> order {};
-    int count = 0;
-    order[(std::size_t) count++] = static_cast<int> (p.stereo);
-    for (int r = 0; r < kNumStereoModes; ++r)
-        if (r != static_cast<int> (p.stereo) && present[(std::size_t) r])
-            order[(std::size_t) count++] = r;
+    // The 2 x 2 system per frequency, stages in kStageOrder as the cascades run them: T = stage * T. Linear phase:
+    // the stage magnitudes (real); natural phase: the analog responses.
+    using C = std::complex<double>;
+    const bool natural = naturalOf (code);
+    const int m = designer.gridSize(), points = m / 2 + 1, n = designer.size();
+    if (gridLR.size() < (std::size_t) points)
+        for (auto* g : { &gridLL, &gridLR, &gridRL, &gridRR })
+            g->resize ((std::size_t) points);
+    std::array<bool, kNumStereoModes> used {};
+    for (int s = 0; s < kNumStereoModes; ++s)
+        used[(std::size_t) s] = design.uses (kStageOrder[(std::size_t) s]);
+    const C one (1.0, 0.0), zero (0.0, 0.0);
     for (int k = 0; k < points; ++k)
     {
-        double t00 = 1.0, t01 = 0.0, t10 = 0.0, t11 = 1.0;
-        for (int s = 0; s < count; ++s)
+        const double f = (double) k * fs / m;
+        C t00 = one, t01 = zero, t10 = zero, t11 = one;
+        for (int s = 0; s < kNumStereoModes; ++s)
         {
-            const int r = order[(std::size_t) s];
-            const double g = groupMagnitude[(std::size_t) r * (std::size_t) points + (std::size_t) k];
-            double a = g, b = 0.0, c = 0.0, d = g; // Stereo
-            switch (static_cast<StereoMode> (r))
+            if (! used[(std::size_t) s])
+                continue;
+            const auto mode = kStageOrder[(std::size_t) s];
+            const C g = natural ? design.stageAnalogResponse (f, mode) : C (design.stageMagnitude (f, mode, true), 0.0);
+            C a = g, b = zero, c = zero, d = g;
+            switch (mode)
             {
-                case StereoMode::Mid:   a = d = 0.5 * (g + 1.0); b = c = 0.5 * (g - 1.0); break;
-                case StereoMode::Side:  a = d = 0.5 * (1.0 + g); b = c = 0.5 * (1.0 - g); break;
-                case StereoMode::Left:  a = g; b = c = 0.0; d = 1.0; break;
-                case StereoMode::Right: a = 1.0; b = c = 0.0; d = g; break;
+                case StereoMode::Mid:   a = d = 0.5 * (g + one); b = c = 0.5 * (g - one); break;
+                case StereoMode::Side:  a = d = 0.5 * (one + g); b = c = 0.5 * (one - g); break;
+                case StereoMode::Left:  d = one; break;
+                case StereoMode::Right: a = one; break;
                 case StereoMode::Stereo:
-                case StereoMode::Count:
-                default: break;
+                case StereoMode::Count: break;
             }
-            // T = stage * T
-            const double n00 = a * t00 + b * t10, n01 = a * t01 + b * t11;
-            const double n10 = c * t00 + d * t10, n11 = c * t01 + d * t11;
-            t00 = n00; t01 = n01; t10 = n10; t11 = n11;
+            const C n00 = a * t00 + b * t10, n01 = a * t01 + b * t11;
+            const C n10 = c * t00 + d * t10, n11 = c * t01 + d * t11;
+            t00 = n00;
+            t01 = n01;
+            t10 = n10;
+            t11 = n11;
         }
         gridLL[(std::size_t) k] = t00;
         gridLR[(std::size_t) k] = t01; // right input -> left output
         gridRL[(std::size_t) k] = t10; // left input -> right output
         gridRR[(std::size_t) k] = t11;
     }
-    designer.designLinearWindowedFromGrid (gridLL.data(), kFirTaper, ir.data());
-    conv[0].setImpulseResponse (slot, ir.data(), n);
-    designer.designLinearWindowedFromGrid (gridRR.data(), kFirTaper, ir.data());
-    conv[1].setImpulseResponse (slot, ir.data(), n);
-    designer.designLinearWindowedFromGrid (gridLR.data(), kFirTaper, ir.data());
-    cross[0].setImpulseResponse (slot, ir.data(), n);
-    designer.designLinearWindowedFromGrid (gridRL.data(), kFirTaper, ir.data());
-    cross[1].setImpulseResponse (slot, ir.data(), n);
-    slotMatrix[(std::size_t) slot] = true;
-}
-
-void LinearPhaseEngine::loadMatrixNatural (int slot, const EqParameters& p, GraphicSolver& solver, LinearQuality q) noexcept
-{
-    // As loadMatrix, with each placement group's analog response (magnitude and phase) instead of |H|:
-    // the 2 x 2 composition is the same algebra over complex numbers.
-    const int qi = static_cast<int> (q);
-    const int n = firLength (fs, q);
-    auto& designer = designers[(std::size_t) qi];
-    if (! designer.isPrepared() || designer.size() != n)
-        designer.prepare (log2Of (n), kFirOversample);
-    const int m = designer.gridSize(), points = m / 2 + 1;
-    if (cgridLL.size() < (std::size_t) points)
+    const std::pair<const std::vector<C>*, PartitionedConvolver*> parts[] = { { &gridLL, &conv[0] }, { &gridRR, &conv[1] }, { &gridLR, &cross[0] }, { &gridRL, &cross[1] } };
+    for (const auto& [grid, convolver] : parts)
     {
-        groupResponse.resize ((std::size_t) points * (std::size_t) kNumStereoModes);
-        for (auto* g : { &cgridLL, &cgridLR, &cgridRL, &cgridRR })
-            g->resize ((std::size_t) points);
-    }
-    std::array<bool, kNumStereoModes> present {};
-    present[(std::size_t) static_cast<int> (p.stereo)] = true;
-    for (int b = 0; b < bandLayout (p.layout).numBands; ++b)
-        present[(std::size_t) static_cast<int> (p.routeOf (b))] = true;
-    for (int r = 0; r < kNumStereoModes; ++r)
-    {
-        auto* h = groupResponse.data() + (std::size_t) r * (std::size_t) points;
-        if (present[(std::size_t) r])
-        {
-            const auto design = makeDesign (placementGroup (p, static_cast<StereoMode> (r)), fs, solver);
-            for (int k = 0; k < points; ++k)
-                h[k] = design.analogResponse ((double) k * fs / m);
-        }
+        if (natural)
+            designer.designFromComplexGrid (grid->data(), naturalDelay (fs), kFirTaper, ir.data());
         else
-            std::fill (h, h + points, std::complex<double> (1.0, 0.0));
-    }
-    std::array<int, kNumStereoModes> order {};
-    int count = 0;
-    order[(std::size_t) count++] = static_cast<int> (p.stereo);
-    for (int r = 0; r < kNumStereoModes; ++r)
-        if (r != static_cast<int> (p.stereo) && present[(std::size_t) r])
-            order[(std::size_t) count++] = r;
-    using C = std::complex<double>;
-    const C one (1.0, 0.0), zero (0.0, 0.0);
-    for (int k = 0; k < points; ++k)
-    {
-        C t00 = one, t01 = zero, t10 = zero, t11 = one;
-        for (int s = 0; s < count; ++s)
         {
-            const int r = order[(std::size_t) s];
-            const C g = groupResponse[(std::size_t) r * (std::size_t) points + (std::size_t) k];
-            C a = g, b = zero, c = zero, d = g;
-            switch (static_cast<StereoMode> (r))
-            {
-                case StereoMode::Mid:   a = d = 0.5 * (g + one); b = c = 0.5 * (g - one); break;
-                case StereoMode::Side:  a = d = 0.5 * (one + g); b = c = 0.5 * (one - g); break;
-                case StereoMode::Left:  a = g; b = c = zero; d = one; break;
-                case StereoMode::Right: a = one; b = c = zero; d = g; break;
-                case StereoMode::Stereo:
-                case StereoMode::Count:
-                default: break;
-            }
-            const C n00 = a * t00 + b * t10, n01 = a * t01 + b * t11;
-            const C n10 = c * t00 + d * t10, n11 = c * t01 + d * t11;
-            t00 = n00; t01 = n01; t10 = n10; t11 = n11;
+            if (magnitudeGrid.size() < (std::size_t) points)
+                magnitudeGrid.resize ((std::size_t) points);
+            for (int k = 0; k < points; ++k)
+                magnitudeGrid[(std::size_t) k] = (*grid)[(std::size_t) k].real();
+            designer.designLinearWindowed (magnitudeGrid.data(), kFirTaper, ir.data());
         }
-        cgridLL[(std::size_t) k] = t00;
-        cgridLR[(std::size_t) k] = t01;
-        cgridRL[(std::size_t) k] = t10;
-        cgridRR[(std::size_t) k] = t11;
+        convolver->setImpulseResponse (slot, ir.data(), n);
     }
-    const int nd = naturalDelay (fs);
-    designer.designFromComplexGrid (cgridLL.data(), nd, kFirTaper, ir.data());
-    conv[0].setImpulseResponse (slot, ir.data(), n);
-    designer.designFromComplexGrid (cgridRR.data(), nd, kFirTaper, ir.data());
-    conv[1].setImpulseResponse (slot, ir.data(), n);
-    designer.designFromComplexGrid (cgridLR.data(), nd, kFirTaper, ir.data());
-    cross[0].setImpulseResponse (slot, ir.data(), n);
-    designer.designFromComplexGrid (cgridRL.data(), nd, kFirTaper, ir.data());
-    cross[1].setImpulseResponse (slot, ir.data(), n);
     slotMatrix[(std::size_t) slot] = true;
 }
 
-bool LinearPhaseEngine::service (const EqParameters& p, GraphicSolver& solver) noexcept
+bool LinearPhaseEngine::service (const EqParameters& p) noexcept
 {
     const int want = wantedQuality.load (std::memory_order_acquire);
     if (want < 0)
@@ -555,7 +502,7 @@ bool LinearPhaseEngine::service (const EqParameters& p, GraphicSolver& solver) n
     const auto request = requestCounter.load (std::memory_order_acquire);
     if (haveDesigned && request == lastRequestServed && want == lastDesignedQuality && sameCurve (p, lastDesigned))
         return false;
-    load (slot, p, solver, want);
+    load (slot, p, want);
     lastDesigned = p;
     lastDesignedQuality = want;
     lastRequestServed = request;
@@ -569,10 +516,10 @@ bool LinearPhaseEngine::service (const EqParameters& p, GraphicSolver& solver) n
     return true;
 }
 
-void LinearPhaseEngine::designNow (const EqParameters& p, GraphicSolver& solver, LinearQuality quality, bool natural) noexcept
+void LinearPhaseEngine::designNow (const EqParameters& p, LinearQuality quality, bool natural) noexcept
 {
     const int q = codeOf (quality, natural);
-    load (0, p, solver, q);
+    load (0, p, q);
     for (auto& c : conv)
     {
         c.setSlotEnabled (0, true);

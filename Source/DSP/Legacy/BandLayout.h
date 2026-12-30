@@ -3,7 +3,7 @@
 #include <array>
 #include <span>
 
-namespace zygote::eq::dsp
+namespace zygote::eq::dsp::legacy
 {
 /** Graphic band layouts (docs/MATHEMATICAL_MODEL.md section 1).
 
@@ -42,4 +42,4 @@ const char* layoutName (LayoutId id) noexcept;
 /** Exact base-10 one-third-octave centre for grid index k (k = 0 is 1 kHz). */
 double thirdOctaveCentre (int k) noexcept;
 
-} // namespace zygote::eq::dsp
+} // namespace zygote::eq::dsp::legacy

@@ -68,7 +68,7 @@ void GainCompensator::setDesign (const EqDesign& d) noexcept
     for (int b = 0; b < kBands; ++b)
         for (int j = 0; j < kPointsPerBand; ++j)
             pointH[(std::size_t) b][(std::size_t) j] = centre[(std::size_t) b] < 0.45 * fs
-                                                           ? std::pow (10.0, d.magnitudeDb (pointHz[(std::size_t) b][(std::size_t) j], fs) / 10.0)
+                                                           ? d.programmePower (pointHz[(std::size_t) b][(std::size_t) j])
                                                            : 1.0;
 }
 
