@@ -7,11 +7,12 @@ qualità percepita è giustificata.
 
 ## 1. Domande
 
-1. **Precision contro Classic**: la differenza tra la curva disegnata e quella ottenuta (fino a 7 dB in Classic ai centri)
-   si sente su materiale reale con curve tipiche?
+1. **Modelli di guadagno**: con bande vicine, la differenza tra Sum, Proportional ed Exact si sente su materiale reale? Quale
+   si preferisce?
 2. **Fase minima contro lineare**: su batteria, basso e voce con movimenti forti sotto i 200 Hz, il pre-ringing della fase
    lineare o la distorsione di fase della minima si sentono?
-3. **Banda adattiva contro taglio statico** su sibilanze e risonanze: quale si preferisce, a parità di riduzione media?
+3. **Banda dinamica contro taglio statico** su sibilanze e risonanze: quale si preferisce, a parità di riduzione media? La
+   soglia automatica regge il confronto con una regolata a mano?
 4. **Rilevatore e problem finder**: i suggerimenti coincidono con le scelte di un tecnico esperto sullo stesso materiale?
 
 ## 2. Metodo
@@ -40,13 +41,15 @@ Per ogni host (per esempio Reaper, Ableton Live, FL Studio, Studio One, Cubase, 
 | prova | come | atteso |
 |---|---|---|
 | caricamento | traccia mono e stereo, più istanze | nessun errore, interfaccia ridimensionabile |
-| automazione | automatizzare bande, scale, bande adattive | nessun click; l'automazione si rilegge uguale |
+| automazione | automatizzare bande, scala, intervallo dinamico | nessun click; l'automazione si rilegge uguale |
+| grafico | trascinare, rotellina, menu a ruota, finestra a varie grandezze e scale dello schermo | fluido; nessun gesto rubato dall'host |
+| sessioni vecchie | aprire un progetto salvato con la 0.6.0 | stessa curva, come bande libere |
 | compensazione della latenza | fase lineare: render di una traccia con il plugin contro la stessa traccia senza, sommata invertita (null test) a curva piatta | il null va a zero: l'host compensa la latenza riportata; ripetere dopo un cambio di qualità |
 | render offline contro tempo reale | stesso progetto esportato in tempo reale e offline | file identici a impostazioni ferme |
 | salvataggio | salvare e riaprire il progetto, anche con A/B/C e level match | stato identico |
 | sample rate | cambiare la frequenza del progetto (44.1–192 kHz) con il plugin attivo | nessun errore, latenza aggiornata |
 | bypass | bypass del plugin e bypass dell'host | nessun salto di tempo in fase lineare |
-| CPU | 20 istanze a 31 bande, fase minima e lineare | in linea con `MEASUREMENTS.md` §6 |
+| CPU | 20 istanze con sei bande, latenza zero e fase lineare | nessun vuoto; annotare i valori |
 
 **Validatori.** pluginval (Tracktion) e il validatore del VST3 SDK di Steinberg eseguono prove automatiche di
 conformità. Non sono stati eseguiti perché richiedono un download non ancora autorizzato. Comando, una volta scaricato
@@ -72,7 +75,7 @@ zygote_eq_bench render Research/Compare/render_demo_mushra_8k.json <cartella>
 ```
 
 Il file di render indica la sorgente (un WAV; vuota = rumore rosa), l'estratto, la mossa di equalizzazione (una campana,
-o il fader più vicino per i grafici), i plug-in e i modi da confrontare e il tipo di prova. Il renderer applica la mossa
+o il fader più vicino per gli equalizzatori grafici), i plug-in e i modi da confrontare e il tipo di prova. Il renderer applica la mossa
 con ogni plug-in, rimuove la latenza dichiarata, crea un riferimento ideale (la campana analogica applicata a fase zero)
 e, per MUSHRA, le ancore passa-basso a 3.5 e 7 kHz; porta tutto alla stessa loudness integrata BS.1770 (−23 LUFS, abbassati
 insieme se un picco supererebbe −1 dBFS) e scrive WAV a 24 bit con il `manifest.json` che la pagina legge. Nota: la

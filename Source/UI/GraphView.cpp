@@ -86,7 +86,7 @@ void GraphView::start (juce::Component& rootToUse, Graphics wanted)
     gpu = false;
     graphicsInfo = "processor";
     cpuRun = true;
-    software.setThreads (juce::jlimit (1, 6, juce::SystemStats::getNumPhysicalCpus() - 1));
+    useSpareProcessors();
     cpuThread = std::thread ([this] { runCpu(); });
 }
 
@@ -295,8 +295,14 @@ void GraphView::stopCpu()
         cpuThread.join();
 }
 
+void GraphView::useSpareProcessors()
+{
+    software.setThreads (juce::jlimit (1, 6, juce::SystemStats::getNumPhysicalCpus() - 1));
+}
+
 void GraphView::drawNow (int frames, float scale)
 {
+    useSpareProcessors();
     useScale (scale);
     mouse.tick();
     publish();

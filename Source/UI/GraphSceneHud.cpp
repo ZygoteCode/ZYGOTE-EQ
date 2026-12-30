@@ -174,7 +174,7 @@ void GraphScene::drawWheel (double, double dt, const GraphState& s)
     }
 }
 
-void GraphScene::drawMeters (double, double, const GraphState& s)
+void GraphScene::drawMeters (double, double dt, const GraphState& s)
 {
     if (s.meter.isEmpty())
         return;
@@ -226,6 +226,37 @@ void GraphScene::drawMeters (double, double, const GraphState& s)
         d.softLight ({ m.getCentreX(), m.getY() + 15.0f }, 30.0f, high.alpha (0.45f));
     d.text (Font::Small, loudness > -70.0f ? juce::String::charToString (0x2212) + juce::String (std::abs (loudness), 1) : juce::String ("--"), m.getCentreX() + 1.0f, m.getBottom() - 16.0f, kWhite.alpha (0.80f), Align::Centre);
     d.text (Font::Tiny, "LUFS", m.getCentreX() + 1.0f, m.getBottom() - 4.0f, kInk.alpha (0.42f), Align::Centre);
+
+    // With the mouse on it: every reading.
+    ease (meterAlpha, s.hoverPart == Part::Meter && ! s.help && ! s.wheel ? 1.0f : 0.0f, dt, 0.05);
+    if (meterAlpha <= 0.01f)
+        return;
+    const auto& r = processor.getMeters();
+    auto lufs = [] (const std::atomic<float>& v) {
+        const float x = v.load (std::memory_order_relaxed);
+        return x > -70.0f ? juce::String::charToString (0x2212) + juce::String (std::abs (x), 1) : juce::String ("--");
+    };
+    const juce::String minus = juce::String::charToString (0x2212);
+    struct Line
+    {
+        juce::String name, in, out;
+    };
+    const Line lines[] { { "LUFS", "in", "out" }, { "momentary", lufs (r.inMomentary), lufs (r.outMomentary) }, { "short term", lufs (r.inShortTerm), lufs (r.outShortTerm) },
+                         { "integrated", lufs (r.inIntegrated), lufs (r.outIntegrated) }, { "true peak", {}, peakDb > -100.0f ? (peakDb < 0.0f ? minus : juce::String ("+")) + juce::String (std::abs (peakDb), 1) + " dB" : juce::String ("--") },
+                         { "output gain", {}, text::decibels (live.outputGainDb) }, { "auto gain", {}, live.gainComp == GainCompMode::Off ? juce::String ("off") : text::decibels (r.gainCompDb.load (std::memory_order_relaxed)) } };
+    constexpr float kWidth = 196.0f, kRow = 19.0f;
+    const float h = kRow * (float) std::size (lines) + 14.0f, x = m.getX() - kWidth - 10.0f, y0 = std::clamp (s.mouse.y - 0.5f * h, m.getY() + 6.0f, m.getBottom() - h - 6.0f), a = smooth (meterAlpha);
+    out->glass.roundedRect (x, y0, kWidth, h, 11.0f, kGlassTop.alpha (a), kGlassBottom.alpha (a));
+    auto& o = out->overlay;
+    o.roundedFrame (x + 0.5f, y0 + 0.5f, kWidth - 1.0f, h - 1.0f, 10.5f, 1.0f, kWhite.alpha (0.14f * a));
+    for (std::size_t i = 0; i < std::size (lines); ++i)
+    {
+        const float base = y0 + 20.0f + kRow * (float) i;
+        const bool head = i == 0;
+        o.text (Font::Small, lines[i].name, x + 13.0f, base, kInk.alpha ((head ? 0.45f : 0.75f) * a));
+        o.text (Font::Small, lines[i].in, x + 134.0f, base, (head ? kInk.alpha (0.45f) : kWhite.alpha (0.72f)).alpha (a), Align::Right);
+        o.text (Font::Small, lines[i].out, x + kWidth - 13.0f, base, (head ? kInk.alpha (0.45f) : kWhite.alpha (0.96f)).alpha (a), Align::Right);
+    }
 }
 
 void GraphScene::drawPiano (const GraphState& s)

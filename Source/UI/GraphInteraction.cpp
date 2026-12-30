@@ -514,6 +514,8 @@ void GraphInteraction::placeHud()
             float cost = 0.09f * (std::abs (r.getX() - places[i].x) + std::abs (r.getY() - places[i].y)) + 1.2f * (float) i + 0.03f * distance ({ r.getCentreX(), r.getCentreY() }, at);
             if (r.expanded (10.0f).contains (at.x, at.y))
                 cost += 400.0f;
+            if (s.mouseInside && r.contains (s.mouse.x, s.mouse.y))
+                cost += 120.0f; // it does not appear under the mouse
             for (int k = 0; k < kNumBands; ++k)
                 if (k != s.focus && now.bands[(std::size_t) k].used)
                     if (const auto other = nodeAt (k); r.expanded (9.0f).contains (other.x, other.y))
@@ -821,6 +823,13 @@ void GraphInteraction::growRange (double db)
     // The scale of the drag changed: go on from here.
     before = now.bands;
     offX = offY = offQ = 0.0f;
+    changed();
+}
+
+void GraphInteraction::keepSpectrum (bool on)
+{
+    s.showKept = on;
+    s.spectrumKeeps += on ? 1 : 0;
     changed();
 }
 

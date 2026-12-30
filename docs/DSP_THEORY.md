@@ -25,8 +25,8 @@ UREI 527-A dichiarava gli slider precisi entro 1 dB fino a ±5 dB ed entro 1.5 d
 La trasformata bilineare mappa l'intero asse delle frequenze analogiche nell'intervallo 0…Nyquist: ogni filtro
 progettato così ha guadagno forzato a Nyquist (0 dB per una campana), e le campane sopra qualche kHz vengono strette e
 deformate a 44.1/48 kHz ("cramping"). Rimedi: oversampling, progetti con guadagno prescritto a Nyquist (Orfanidis 1997),
-progetti "matched" (Vicanek 2016), approcci di Massberg (2011) per i passa-basso. ZYGOTE EQ usa una campana matched con
-vincolo a Nyquist (`FILTER_DESIGN.md` §2.3).
+progetti "matched" (Vicanek 2016), approcci di Massberg (2011) per i passa-basso. ZYGOTE EQ adatta ogni sezione al
+modulo analogico ai minimi quadrati, esatto in continua e alla frequenza della banda (`FILTER_DESIGN.md` §2.4).
 
 Strutture: in double precisione le forme dirette bastano per filtri fissi, ma in float le sezioni a bassa frequenza
 perdono molto rapporto segnale/rumore (le note riportano 37–61 dB di SNR per una campana a 30 Hz contro 107–109 dB della

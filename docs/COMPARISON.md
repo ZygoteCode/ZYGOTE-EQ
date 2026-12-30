@@ -16,9 +16,9 @@ una decisione del proprietario del progetto.
 | `zygote_eq_bench render <render.json> <cartella>` | stimoli per le prove d'ascolto (`LISTENING_TESTS.md` §4) |
 
 Una **ricetta** (`Research/Compare/recipes/*.json`) dice dove sta il plug-in, come portarlo in uno stato neutro, quali
-modi di elaborazione provare e come impostare una campana (parametrico) o i fader (grafico, con i centri esatti). I
-parametri si impostano per nome: le scelte per etichetta, i numeri cercando per bisezione il valore normalizzato il cui
-testo mostrato vale il numero voluto (anche con testi localizzati, virgola decimale, k e M).
+modi di elaborazione provare e come impostare una campana (parametrico, com'è ZYGOTE EQ dalla 0.7.0) o i fader (grafico, con
+i centri esatti). I parametri si impostano per nome: le scelte per etichetta, i numeri cercando per bisezione il valore
+normalizzato il cui testo mostrato vale il numero voluto (anche con testi localizzati, virgola decimale, k e M).
 
 ## Misure
 
@@ -33,11 +33,11 @@ testo mostrato vale il numero voluto (anche con testi localizzati, virgola decim
 - **Equalizzatori grafici**: risposta ai centri dei fader contro il valore del fader, per una curva liscia, ±6 e ±12 dB
   alternati e ±12 dB casuali; errore massimo e RMS.
 
-## Modi della 0.6.0
+## Modi di ZYGOTE EQ
 
-Le ricette di ZYGOTE EQ provano anche la fase naturale (latenza dichiarata e misurata, forma delle campane vicino a
-Nyquist) e le qualità lineari corte; i modi Character si misurano con THD+N e aliasing (`Tests/Unit/CharacterTests.cpp`
-dà gli stessi numeri senza host). Come per le versioni precedenti, i risultati dei prodotti di terzi restano locali.
+La ricetta prova latenza zero, fase naturale e fase lineare in tutte le lunghezze; Character si misura con THD+N e aliasing
+(`Tests/Unit/CharacterTests.cpp` dà gli stessi numeri senza host). La ricetta è stata riscritta per le bande libere; il
+confronto non è stato rifatto con la 0.7.0. I risultati dei prodotti di terzi restano locali.
 
 ## Limiti
 

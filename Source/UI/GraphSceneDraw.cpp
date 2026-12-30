@@ -295,6 +295,20 @@ void GraphScene::drawSpectrum (const GraphState& s)
             d.line (pts.data(), (int) pts.size(), 1.2f, &c, false);
         }
     }
+    if (s.spectrumKeeps != spectrumKeeps)
+    {
+        spectrumKeeps = s.spectrumKeeps;
+        keptHz = spectrumHz;
+        keptDb = post.levels();
+    }
+    if (s.showKept && keptHz.size() > 1 && keptHz.size() == keptDb.size())
+    {
+        pts2.clear();
+        for (std::size_t i = 0; i < keptHz.size(); ++i)
+            if (const float x = plane.x (keptHz[i]); x >= plane.left && x <= plane.right() && keptHz[i] < 0.5 * sampleRate)
+                pts2.push_back ({ x, std::clamp (plane.ySpectrum (keptDb[i] + tilt * std::log2 (keptHz[i] / 1000.0f)), plane.top, bottom) });
+        d.dashes (pts2.data(), (int) pts2.size(), 1.2f, 5.0f, 4.0f, 0.0f, Rgba { 1.0f, 0.95f, 0.75f, 0.60f });
+    }
     if (s.options.showSidechain)
     {
         build (side.levels(), pts);
@@ -430,8 +444,13 @@ void GraphScene::drawBands (const GraphState& s)
 
 void GraphScene::drawPhase (const GraphState& s)
 {
-    if (! s.options.phase || xs.size() < 2)
+    if (s.options.phaseView == 0 || xs.size() < 2)
         return;
+    if (s.options.phaseView == 2)
+    {
+        drawDelay();
+        return;
+    }
     auto& d = out->scene;
     const bool linear = shownParameters.phase == PhaseMode::Linear, natural = shownParameters.phase == PhaseMode::Natural;
     // -180 .. 180 degrees over the height of the plane.
@@ -455,6 +474,42 @@ void GraphScene::drawPhase (const GraphState& s)
         if (k != 0)
             d.text (Font::Tiny, juce::String (k * 90) + juce::String::charToString (0xb0), plane.right() - 40.0f,
                     plane.middle() - (float) k * 0.5f * 0.5f * (plane.height - 2.0f * GraphPlane::kEdge) + 4.0f, c.alpha (0.8f), Align::Right);
+}
+
+void GraphScene::drawDelay()
+{
+    // Group delay of what plays, in milliseconds, with the latency: 0 on the middle line, its own scale.
+    auto& d = out->scene;
+    const bool linear = shownParameters.phase == PhaseMode::Linear, natural = shownParameters.phase == PhaseMode::Natural;
+    const double latencyMs = 1000.0 * (linear ? (double) LinearPhaseEngine::latencyFor (sampleRate, shownParameters.linearQuality) : (natural ? (double) LinearPhaseEngine::naturalDelay (sampleRate) : 0.0)) / sampleRate;
+    delayMs.resize (xs.size());
+    double most = 0.05;
+    for (std::size_t i = 0; i < xs.size(); ++i)
+    {
+        double ms = 0.0;
+        if (! linear)
+        {
+            const double f1 = hz[i] * 0.9995, f2 = std::min (hz[i] * 1.0005, 0.4999 * sampleRate);
+            const auto h1 = natural ? design.get().analogResponse (f1) : design.get().digitalResponse (f1), h2 = natural ? design.get().analogResponse (f2) : design.get().digitalResponse (f2);
+            if (std::abs (h1) > 1.0e-9 && f2 > f1)
+                ms = -1000.0 * std::arg (h2 / h1) / (kTwoPi * (f2 - f1));
+        }
+        delayMs[i] = (float) (ms + latencyMs);
+        if (plane.contains (xs[i], plane.middle()))
+            most = std::max (most, (double) std::abs (delayMs[i]));
+    }
+    double scale = 0.1;
+    for (const double step : { 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0 })
+        if (scale < most)
+            scale = step;
+    const Rgba c { 0.52f, 0.92f, 0.72f, 0.70f };
+    const float half = 0.5f * (plane.height - 2.0f * GraphPlane::kEdge);
+    pts2.resize (xs.size());
+    for (std::size_t i = 0; i < xs.size(); ++i)
+        pts2[i] = { xs[i], std::clamp (plane.middle() - (float) (delayMs[i] / scale) * half, plane.top, plane.bottom()) };
+    d.line (pts2.data(), (int) pts2.size(), 1.3f, &c, false);
+    for (const int k : { -2, -1, 1, 2 })
+        d.text (Font::Tiny, juce::String (0.5 * k * scale) + " ms", plane.right() - 40.0f, plane.middle() - 0.5f * (float) k * half + 4.0f, c.alpha (0.85f), Align::Right);
 }
 
 void GraphScene::drawTotal (const GraphState&)

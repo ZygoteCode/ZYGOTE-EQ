@@ -4,6 +4,10 @@ Studio del 26 dicembre 2026. È solo ricerca, conti su carta e documentazione: n
 rete è stata addestrata, nessuna misura è stata fatta. Dove serve un numero che ancora non c'è, il testo lo dice e la
 sezione 8 spiega come ottenerlo.
 
+**Nota della 0.7.0.** Lo studio parla dell'equalizzatore a fader della 0.6.0. Con le bande libere le idee restano valide
+leggendo "banda" al posto di "fader"; il difetto dei fader dinamici vicini (§6.1) è corretto: ora ogni banda dinamica è un
+filtro in serie e le bande vicine si sommano in dB (`MATHEMATICAL_MODEL.md` §9.1).
+
 Da dove viene ogni affermazione:
 
 - **[letteratura]** risultato pubblicato, con la fonte in fondo;

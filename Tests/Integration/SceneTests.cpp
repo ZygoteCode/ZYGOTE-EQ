@@ -132,6 +132,43 @@ TEST_CASE ("The drawn curves of mid and side, left and right are the sound of ea
     CHECK (drawing.scene.drawnCurveDb (400.0, first) < drawing.scene.drawnCurveDb (400.0, second) - 4.0);
 }
 
+TEST_CASE ("The drawn group delay is the delay of the sound, latency included", "[scene][one-to-one][delay]")
+{
+    const auto mode = GENERATE (dsp::PhaseMode::Minimum, dsp::PhaseMode::Natural, dsp::PhaseMode::Linear);
+    juce::ScopedJuceInitialiser_GUI juce;
+    TempFolder folder;
+    ZygoteEqProcessor proc;
+    proc.setNonRealtime (true);
+    for (const auto& b : { band (BandShape::LowCut, 60.0, 0.0, 0.7071, 24), band (BandShape::Bell, 900.0, 6.0, 2.0), band (BandShape::HighShelf, 6000.0, -4.0, 0.7071) })
+        proc.getBandModel().add (b);
+    setParam (proc, params::id::phase, params::phaseChoices().indexOf (dsp::phaseModeName (mode)));
+    prepare (proc);
+    juce::AudioBuffer<float> buffer (2, 512);
+    play (proc, buffer, 80, [] (juce::AudioBuffer<float>& b, int) { b.clear(); }, 1);
+    Hand hand (proc);
+    auto o = hand.graph.options();
+    o.phaseView = 2;
+    hand.graph.setOptions (o);
+    Drawing drawing (proc);
+    drawing.settle (hand.state());
+    const auto ir = pluginImpulse (proc, 1 << 16);
+    for (double f = 45.0; f < 15000.0; f *= 1.31)
+    {
+        // Re (sum n h e^-jwn / sum h e^-jwn).
+        std::complex<double> h (0.0, 0.0), nh (0.0, 0.0);
+        const double w = dsp::kTwoPi * f / 48000.0;
+        for (std::size_t n = 0; n < ir.size(); ++n)
+        {
+            const auto e = std::polar ((double) ir[n], -w * (double) n);
+            h += e;
+            nh += (double) n * e;
+        }
+        const double measured = 1000.0 * (nh / h).real() / 48000.0;
+        INFO (dsp::phaseModeName (mode) << " at " << f << " Hz");
+        CHECK (drawing.scene.drawnDelayMs (f) == Approx (measured).margin (0.01).epsilon (0.01));
+    }
+}
+
 TEST_CASE ("A dynamic band is drawn where it is now: the level of a tone moves as the curve says", "[scene][one-to-one][dynamics]")
 {
     juce::ScopedJuceInitialiser_GUI juce;

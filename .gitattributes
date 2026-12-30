@@ -5,3 +5,4 @@
 *.wav binary
 *.zip binary
 *.npy binary
+*.webp binary

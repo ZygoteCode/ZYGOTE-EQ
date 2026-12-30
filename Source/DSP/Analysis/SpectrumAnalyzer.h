@@ -7,7 +7,7 @@
 
 namespace zygote::eq::dsp
 {
-/** Real-time spectrum analyser (docs/ARCHITECTURE.md section 5). Runs on the GUI thread on samples
+/** Real-time spectrum analyser (docs/ARCHITECTURE.md section 7). Runs on the GUI thread on samples
     received from the audio thread; never on the audio thread.
 
     - Hann-windowed FFT of size N = 2^order (1024 .. 32768), hop N / overlap (overlap 2, 4 or 8).

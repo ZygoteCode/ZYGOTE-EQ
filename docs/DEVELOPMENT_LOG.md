@@ -208,8 +208,6 @@ più vicino possibile al meglio disponibile.
   JUCE prima del ripristino esatto: ora ogni valore caricato è finito e nel range.
 - **Brevetti**: una ricerca (non un parere legale) ha portato a non implementare fase mista, multirate e partizioni non
   uniformi prima di una verifica legale.
-- **AddressSanitizer**: libreria DSP e 98 casi di test unitari compilati con `/fsanitize=address`: nessun errore di
-  memoria.
 
 ## 2026-12-22 — Versione 0.6.0
 
@@ -257,3 +255,32 @@ reale accanto al DSP. Solo studio e documentazione.
   Segnato fra i problemi noti nel CHANGELOG e nel manuale, da correggere.
 - **Non fatto**: nessuna implementazione, nessun addestramento, nessuna misura. Il numero che decide il fader per sorgente
   (quanto le sorgenti si coprono nelle bande dei fader) in letteratura non c'è: è la prima misura della Fase 0.
+
+## 2026-12-30 — Solo il grafico (0.7.0)
+
+Richiesta: togliere del tutto fader, manopole e pagine; un solo grafico dinamico, tutto col mouse, alla massima frequenza di
+immagini, animato; la curva disegnata uguale al suono, 1:1.
+
+- **Bande libere.** I fader fissi non si possono "trascinare in frequenza": il motore è stato riscritto con 32 bande libere,
+  dieci forme, 6–96 dB per ottava, posizione e parte dinamica proprie. Il vecchio motore resta in `Source/DSP/Legacy` solo per
+  leggere sessioni e preset.
+- **Sezioni digitali.** Prima prova: campana "matched" a tre punti per tutto; con Q bassi in alto sbagliava fino a 4 dB.
+  Seconda: minimi quadrati sul modulo analogico; 0.02 dB di mediana, ma il valore alla frequenza della banda era vicino, non
+  esatto. Terza, tenuta: gli stessi minimi quadrati con quel valore imposto (moltiplicatore di Lagrange) e un insieme di
+  soluzioni vincolate dove quella libera non è realizzabile.
+- **Bande dinamiche in serie** invece che in parallelo: due campane uguali di guadagni g e d sono una campana di g + d. Il
+  difetto dei fader dinamici vicini sparisce per costruzione.
+- **Uno a uno.** Il primo confronto disegno–suono dava 0.25 dB sulle curve strette: non i filtri, ma la linea spezzata tra un
+  pixel e l'altro. Punti in più dove la curva piega: sotto 0.05 dB ovunque.
+- **Rotellina e punto.** Con Ctrl + rotellina il punto si allontana dal mouse e il passo dopo colpiva il vuoto: il bersaglio
+  resta quello finché il mouse sta fermo.
+- **Vecchie sessioni.** Le scelte erano salvate come "1.0" e venivano lette come predefinite: un layout a 15 bande si apriva a
+  31. Corretto con un test.
+- **Costo dell'immagine.** 242 000 triangoli e 6.9 ms con 32 bande in moto; con linee sfoltite, progetto incrementale e
+  decibel veloci 62 000 e 3.5 ms. Il ritmo del monitor (200 Hz) costa circa 30 % di un core: con il mouse altrove si disegna
+  metà delle immagini, in silenzio nessuna.
+- **Uno sbaglio da non ripetere.** Per fotografare la finestra su un desktop nascosto è stata provata una copia di pixel
+  (BitBlt): ha restituito un pezzo dello schermo vero. Immagine cancellata subito, codice tolto; da allora le immagini si
+  rileggono solo dalla memoria del programma (il proprio framebuffer).
+- **Rimasti fuori apposta**: LEARN delle soglie (il rilevamento automatico non ne ha bisogno), avviso di margine (c'è il picco
+  vero), modo Perceptual (dipendeva dai centri fissi).

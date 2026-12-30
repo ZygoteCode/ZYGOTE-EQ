@@ -10,6 +10,8 @@ namespace
 
     juce::String trimmed (double v, int decimals)
     {
+        if (decimals <= 0)
+            return juce::String ((juce::int64) std::llround (v)); // juce::String prints every digit it has for 0 decimals
         auto s = juce::String (v, decimals);
         if (s.containsChar ('.'))
             s = s.trimCharactersAtEnd ("0").trimCharactersAtEnd (".");

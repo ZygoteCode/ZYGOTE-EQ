@@ -9,7 +9,7 @@ namespace zygote::eq::dsp
 /** Half-band low-pass as two parallel all-pass chains (polyphase IIR), for 2x up- and down-sampling with no
     latency. Coefficients from the closed-form elliptic design (Valenzuela & Constantinides, 1983): for a
     transition band t (fraction of the higher rate: pass band to 0.25 - t/2, stop band from 0.25 + t/2) and
-    `count` all-pass sections. docs/MATHEMATICAL_MODEL.md section 15. */
+    `count` all-pass sections. docs/MATHEMATICAL_MODEL.md section 16. */
 struct HalfBandDesign
 {
     static constexpr int kMaxCoefficients = 12;

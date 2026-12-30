@@ -247,7 +247,7 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     for (int c = numIn; c < getMainBusNumOutputChannels(); ++c)
         buffer.clear (c, 0, numSamples);
 
-    // Optional sidechain (second input bus) for the adaptive bands and the match capture.
+    // Optional sidechain (second input bus) for the dynamic bands and the match capture.
     const float* sidechain[2] = { nullptr, nullptr };
     int sidechainChannels = 0;
     if (getBusCount (true) > 1 && getBus (true, 1) != nullptr && getBus (true, 1)->isEnabled())

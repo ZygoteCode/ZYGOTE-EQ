@@ -91,7 +91,11 @@ float GraphScene::edgeFade (float y) const noexcept
 double GraphScene::drawnCurveDb (double f, StereoMode placement) const noexcept
 {
     const auto p = (std::size_t) static_cast<int> (placement);
-    const auto& c = placedUsed[p] ? placedLive[p] : placedLive[0];
+    return onLine (placedUsed[p] ? placedLive[p] : placedLive[0], f);
+}
+
+double GraphScene::onLine (const std::vector<float>& c, double f) const noexcept
+{
     if (c.empty() || c.size() != hz.size())
         return 0.0;
     const auto it = std::lower_bound (hz.begin(), hz.end(), f);

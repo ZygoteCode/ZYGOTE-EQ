@@ -13,6 +13,16 @@
 
 namespace zygote::eq::test
 {
+namespace
+{
+/** The fields of a line are separated by spaces, so a name has none. */
+std::string key (std::string name)
+{
+    std::replace (name.begin(), name.end(), ' ', '_');
+    return name;
+}
+} // namespace
+
 std::uint64_t hashSamples (const std::vector<float>& left, const std::vector<float>& right)
 {
     std::uint64_t h = 1469598103934665603ull;
@@ -111,12 +121,12 @@ BaselineFile::~BaselineFile()
 
 void BaselineFile::record (const std::string& name, const BaselineEntry& e)
 {
-    entries[name] = e;
+    entries[key (name)] = e;
 }
 
 bool BaselineFile::expected (const std::string& name, BaselineEntry& out) const
 {
-    const auto it = entries.find (name);
+    const auto it = entries.find (key (name));
     if (it == entries.end())
         return false;
     out = it->second;

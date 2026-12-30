@@ -3,18 +3,22 @@
 //
 //   zygote_eq_ui_snapshot <out.png> [width height] [scale] [state]
 //
-// state: birth, death (moments of the animations), plain, node (a dynamic band with its read-out), drag, wheel, add (the menu on the empty graph), help, sketch, browser,
-// piano, assist, match, gpu (drawn by the graphics card in a window on a hidden desktop, with the rate), placed (mid and side), linear, empty, safe (colour-blind palette). The mouse is moved, pressed and
-// turned through the same code as in a host.
+// state: plain, empty, node (a dynamic band with its read-out), drag, wheel (the round menu), add (the menu on the
+// empty graph), help, sketch, browser, piano, assist, meter, phase, delay, placed (mid and side), linear, safe
+// (colour-blind palette), birth, death (moments of the animations), many (32 bands, with the time a picture takes),
+// film (a demonstration, <out.mp4>, needs ffmpeg), gpu and gpu_... (drawn by the graphics card in a window on a
+// hidden desktop, with the rate). The mouse is moved, pressed and turned through the same code as in a host.
 
 #include "PluginEditor/PluginEditor.h"
 #include "PluginProcessor/PluginProcessor.h"
+#include "UI/PresetBrowser.h"
 
 #include "DSP/Filters/BiquadDesign.h"
 
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <thread>
 
 /** HiddenDesktop.cpp: runs this program again, with one more argument, on a desktop nobody sees. */
@@ -23,6 +27,8 @@ int runOnHiddenDesktop (const char* marker, int timeoutSeconds);
 void postMouse (void* window, char kind, int x, int y);
 bool answerForWindow (void* window, void* module);
 double processSeconds();
+/** Film.cpp: the graph played with the mouse, as a film. */
+int makeFilm (zygote::eq::ZygoteEqProcessor& processor, zygote::eq::ZygoteEqEditor& editor, std::function<void (double)> play, const juce::File& out, float scale);
 
 using namespace zygote::eq;
 
@@ -97,7 +103,7 @@ int main (int argc, char** argv)
     ZygoteEqProcessor processor;
     auto& model = processor.getBandModel();
     int dynamicBand = -1;
-    if (state != "empty")
+    if (state != "empty" && state != "film")
     {
         model.add (band (dsp::BandShape::LowCut, 32.0, 0.0, 0.8, 24));
         model.add (band (dsp::BandShape::Bell, 125.0, 3.4, 1.0));
@@ -279,6 +285,13 @@ int main (int argc, char** argv)
         play (0.015);
         editor->graph().drawNow (1, 0.25f);
     }
+    if (state == "film")
+    {
+        const int result = makeFilm (processor, *editor, play, out, scale);
+        processor.editorBeingDeleted (made.get());
+        made.reset();
+        return result;
+    }
     if (state == "node" || state == "drag" || state == "wheel")
     {
         const auto at = mouse.nodeAt (dynamicBand);
@@ -307,6 +320,15 @@ int main (int argc, char** argv)
     }
     if (state == "help")
         mouse.setHelp (true);
+    if (state == "meter")
+        mouse.mouseMove ({ (float) width - 20.0f, 0.4f * (float) height }, none);
+    if (state == "delay" || state == "phase")
+    {
+        auto o = mouse.options();
+        o.phaseView = state == "delay" ? 2 : 1;
+        mouse.setOptions (o);
+        mouse.keepSpectrum (true);
+    }
     if (state == "sketch")
     {
         mouse.setSketchMode (true);
@@ -322,8 +344,12 @@ int main (int argc, char** argv)
     if (state == "browser")
     {
         editor->openPresetBrowser();
-        if (processor.getPresetManager().getPresets().size() > 40)
-            processor.getPresetManager().load (21);
+        for (auto* c : editor->getChildren())
+            if (auto* list = dynamic_cast<ui::PresetBrowser*> (c))
+            {
+                list->setSearchText ("de-ess");
+                list->preview (1);
+            }
     }
     int settle = 40;
     if (state == "birth" || state == "death")

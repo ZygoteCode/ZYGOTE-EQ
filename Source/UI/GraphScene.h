@@ -56,6 +56,8 @@ public:
 
     /** The curve as last drawn (tests, tools): dB at a frequency for a placement, linear between the drawn points. */
     [[nodiscard]] double drawnCurveDb (double frequency, dsp::StereoMode placement = dsp::StereoMode::Stereo) const noexcept;
+    /** The same for the group delay (GraphOptions::phaseView 2), milliseconds. */
+    [[nodiscard]] double drawnDelayMs (double frequency) const noexcept { return onLine (delayMs, frequency); }
     /** The spectrum of the output as last shown, for the message thread (peaks to grab). */
     void copySpectrum (std::vector<float>& frequencies, std::vector<float>& db) const;
 
@@ -96,6 +98,9 @@ private:
     void drawBands (const GraphState& s);
     void drawTotal (const GraphState& s);
     void drawPhase (const GraphState& s);
+    void drawDelay();
+    /** Value of a drawn line (one number per point of hz) at a frequency. */
+    [[nodiscard]] double onLine (const std::vector<float>& line, double frequency) const noexcept;
     void drawNodes (double now, const GraphState& s);
     void drawHandles (const GraphState& s);
     void drawGhost (double now, const GraphState& s);
@@ -161,7 +166,10 @@ private:
     // Meters: input left and right, output left and right.
     std::array<float, 4> meterDb { -120.0f, -120.0f, -120.0f, -120.0f }, meterHold { -120.0f, -120.0f, -120.0f, -120.0f };
     std::array<double, 4> meterHoldAt {};
-    float peakDb = -120.0f, loudness = -120.0f, bypassShade = 0.0f, listenShade = 0.0f;
+    float peakDb = -120.0f, loudness = -120.0f, bypassShade = 0.0f, listenShade = 0.0f, meterAlpha = 0.0f;
+    std::vector<float> keptHz, keptDb; // a spectrum kept to compare
+    int spectrumKeeps = 0;
+    std::vector<float> delayMs;
     int meterResets = 0;
 
     std::array<float, 6> aurora {};

@@ -1,5 +1,5 @@
 # ==============================================================================
-#  ZYGOTE EQ - Professional Graphic Equalizer
+#  ZYGOTE EQ - the equalizer played on the graph
 #  Root build script.
 #
 #  Targets
@@ -11,8 +11,8 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(ZygoteEQ
-    VERSION 0.6.0
-    DESCRIPTION "ZYGOTE EQ - Professional Graphic Equalizer"
+    VERSION 0.7.0
+    DESCRIPTION "ZYGOTE EQ - the equalizer played on the graph"
     LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)

@@ -7,7 +7,7 @@
 
 namespace zygote::eq::dsp::legacy
 {
-/** Band behaviours of the graphic section (docs/MATHEMATICAL_MODEL.md section 3).
+/** Band behaviours of the graphic section (docs/MATHEMATICAL_MODEL.md appendix A).
 
     Classic    constant-Q bells at the nominal bandwidth of the layout, filter gain = slider:
                the traditional graphic EQ, where overlapping bands add up.
@@ -20,7 +20,7 @@ namespace zygote::eq::dsp::legacy
                points between them (target: the monotone interpolation of the sliders, targetCurveDb):
                an in-between point weighs min(1, band width / ERB) (Glasberg and Moore 1990), so
                ripple between centres counts as much as a centre error where the ear resolves it and
-               less where one auditory filter spans several bands (docs/MATHEMATICAL_MODEL.md 3.4). */
+               less where one auditory filter spans several bands (docs/MATHEMATICAL_MODEL.md appendix A.4). */
 enum class BandMode : int
 {
     Classic = 0,

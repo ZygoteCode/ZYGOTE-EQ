@@ -143,7 +143,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     o.tilt = (float) juce::jlimit (0.0, 6.0, number ("tilt", o.tilt));
     o.span = (float) juce::jlimit (48.0, 144.0, number ("span", o.span));
     o.piano = flag ("piano", o.piano);
-    o.phase = flag ("phaseCurve", o.phase);
+    o.phaseView = juce::jlimit (0, 2, (int) number ("phaseView", o.phaseView));
     o.hints = flag ("hints", o.hints);
     o.motion = flag ("motion", o.motion);
     mouse.setOptions (o);
@@ -199,7 +199,11 @@ juce::Image ZygoteEqEditor::drawPicture (int frames, float scale)
     refreshBars();
     updateMatch();
     view.drawNow (frames, scale);
-    return createComponentSnapshot (getLocalBounds(), true, scale);
+    juce::Image image (juce::Image::RGB, juce::roundToInt (scale * (float) getWidth()), juce::roundToInt (scale * (float) getHeight()), true, juce::SoftwareImageType());
+    juce::Graphics g (image);
+    g.addTransform (juce::AffineTransform::scale (scale));
+    paintEntireComponent (g, true);
+    return image;
 }
 
 void ZygoteEqEditor::paint (juce::Graphics&) {}
@@ -347,7 +351,7 @@ void ZygoteEqEditor::setOption (const std::function<void (GraphOptions&)>& chang
     saveUiSetting ("tilt", o.tilt);
     saveUiSetting ("span", o.span);
     saveUiSetting ("piano", o.piano);
-    saveUiSetting ("phaseCurve", o.phase);
+    saveUiSetting ("phaseView", o.phaseView);
     saveUiSetting ("hints", o.hints);
     saveUiSetting ("motion", o.motion);
     refreshBars();
@@ -426,8 +430,13 @@ void ZygoteEqEditor::showAnalyserMenu()
     if (entries.empty())
         others.addItem ("(no other ZYGOTE EQ in this host)", false, false, nullptr);
     m.addSubMenu ("Compare with", others);
+    const bool kept = view.interaction().state().showKept;
+    m.addItem (kept ? "Keep this moment instead" : "Keep this moment to compare", true, false, [this] { view.interaction().keepSpectrum (true); });
+    if (kept)
+        m.addItem ("Forget the kept spectrum", true, false, [this] { view.interaction().keepSpectrum (false); });
     m.addSeparator();
-    flag ("Phase of the curve", o.phase, &GraphOptions::phase);
+    for (const auto& [name, v] : { std::pair { "Phase of the curve", 1 }, { "Group delay", 2 } })
+        m.addItem (name, true, o.phaseView == v, [this, v = v] { setOption ([v] (GraphOptions& x) { x.phaseView = x.phaseView == v ? 0 : v; }); });
     show (m, analyserButton);
 }
 

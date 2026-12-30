@@ -58,6 +58,8 @@ public:
     void setNotice (const juce::String& text, double seconds = 2.2);
     void setDelta (bool on);
     [[nodiscard]] bool isDelta() const noexcept { return s.listening.mode == dsp::Listening::Mode::Delta; }
+    /** Keeps the spectrum of this moment as a dashed line, or takes it away. */
+    void keepSpectrum (bool on);
     void setRange (float db);      // 3, 6, 12, 18 or 30 dB
     void resetView();
     void selectAll();

@@ -473,6 +473,39 @@ TEST_CASE ("The read-out never covers its point and always stays on the graph", 
     }
 }
 
+TEST_CASE ("The read-out of a new band does not appear under the mouse", "[graph]")
+{
+    // The point of a cut sits on its curve, not where the double-click was: the mouse is free of the read-out there.
+    for (const double hz : { 18.0, 30.0, 40.0, 12000.0, 18000.0 })
+        for (const double db : { -10.0, -6.0, -3.0, 2.0, 6.0 })
+        {
+            Bench t;
+            auto& h = *t.hand;
+            const auto at = h.at (hz, db);
+            h.doubleClick (at);
+            h.wait (0.1);
+            REQUIRE (h.count() == 1);
+            INFO (hz << " Hz " << db << " dB, box " << h.state().hudBox.toString() << ", mouse " << at.x << " " << at.y);
+            CHECK (h.state().hud);
+            CHECK_FALSE (h.state().hudBox.contains (at.x, at.y));
+        }
+}
+
+TEST_CASE ("Numbers are written as a person writes them", "[graph]")
+{
+    CHECK (text::hertz (975.024) == "975 Hz");
+    CHECK (text::hertz (97.46) == "97.5 Hz");
+    CHECK (text::hertz (30.0) == "30 Hz");
+    CHECK (text::hertz (2564.2) == "2.56 kHz");
+    CHECK (text::hertz (13512.0) == "13.5 kHz");
+    CHECK (text::milliseconds (12.4) == "12 ms");
+    CHECK (text::milliseconds (0.52) == "0.5 ms");
+    CHECK (text::milliseconds (1500.0) == "1.5 s");
+    CHECK (text::decibels (-32.0354, 0) == "-32 dB");
+    CHECK (text::decibels (-0.2, 0) == "0 dB");
+    CHECK (text::decibels (3.0) == "+3 dB");
+}
+
 TEST_CASE ("Values typed for a point are understood in any order and unit", "[graph]")
 {
     auto parse = [] (const char* s) {

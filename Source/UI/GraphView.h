@@ -91,6 +91,7 @@ private:
     void openField (juce::Rectangle<float> box, const juce::String& text, std::function<void (juce::String)> done);
     void closeField (bool accept);
     void runCpu();
+    void useSpareProcessors();
     void stopCpu();
     void countFrame (double now);
     void grab (int w, int h, float scale, const render::Frame& frame);

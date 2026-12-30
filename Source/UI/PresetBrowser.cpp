@@ -141,6 +141,11 @@ void PresetBrowser::preview (int row)
 {
     if (row < 0 || row >= (int) shown.size())
         return;
+    if (list.getSelectedRow() != row)
+    {
+        list.selectRow (row); // comes back here through selectedRowsChanged
+        return;
+    }
     previewed = shown[(size_t) row];
     manager.load (previewed);
     repaint (detailArea);

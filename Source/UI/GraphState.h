@@ -160,7 +160,8 @@ struct GraphOptions
     float fall = 30.0f;            // dB per second
     float tilt = 4.5f;             // dB per octave that reads as flat
     float span = 96.0f;            // dB of the spectrum scale
-    bool piano = false, phase = false, hints = true, motion = true;
+    bool piano = false, hints = true, motion = true;
+    int phaseView = 0;             // 0 nothing, 1 the phase of the curve, 2 its group delay (latency included)
     bool assist = false;           // resonances and problems found by the detectors
     bool operator== (const GraphOptions&) const = default;
 };
@@ -235,6 +236,8 @@ struct GraphState
     juce::String hint;                            // what the mouse can do here
     float hintY = 0.0f;
     int meterResets = 0;                          // the peak read-out starts again when it changes
+    int spectrumKeeps = 0;                        // the spectrum of this moment is kept, to compare, when it changes
+    bool showKept = false;
     juce::String notice;                          // a short message at the top
     double noticeUntil = 0.0;
     bool help = false;

@@ -8,7 +8,7 @@ The distributed plug-in binary is built with the following third-party software.
 JUCE (https://github.com/juce-framework/JUCE, tag `9.0.7`) is used under the **AGPLv3** option of its dual licence
 (AGPLv3 or the commercial JUCE 9 licence). JUCE vendors further components; the table below is generated from
 `JUCE.spdx.json` of JUCE 9.0.7 (the software bill of materials maintained by the JUCE team). Not every component is
-compiled into ZYGOTE EQ (for example video, OpenGL or LV2 code is unused); the full licence texts are in the JUCE
+compiled into ZYGOTE EQ (for example video, Box2D or LV2 code is unused); the full licence texts are in the JUCE
 source tree at the paths listed in that file.
 
 | Component | Version | Licence (SPDX) |

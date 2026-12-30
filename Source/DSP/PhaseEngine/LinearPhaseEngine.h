@@ -45,7 +45,7 @@ public:
     static constexpr int kMaxChunk = 64;
     static constexpr double kSlotFadeSeconds = 0.030;
     /** Window method (FirDesigner::designLinearWindowed): magnitude grid 2x finer than N, Tukey
-        window with cosine tapers over the outer 25 % (measured, docs/MEASUREMENTS.md section 8). */
+        window with cosine tapers over the outer 25 % (measured, docs/PHASE_BEHAVIOUR.md section 3.1). */
     static constexpr int kFirOversample = 2;
     static constexpr double kFirTaper = 0.25;
 
@@ -56,7 +56,7 @@ public:
     [[nodiscard]] static int latencyFor (double fs, LinearQuality q, bool natural = false) noexcept;
     /** Natural phase (0.6.0): the analog prototype's magnitude and phase, delayed by 64 samples at 44.1-48 kHz
         (the same time at higher rates): measured within 0.003 dB and 0.01 degree of the analog response on
-        ordinary curves (MEASUREMENTS.md). */
+        ordinary curves (docs/PHASE_BEHAVIOUR.md section 3). */
     [[nodiscard]] static int naturalDelay (double fs) noexcept;
     /** A design is a quality plus the natural flag: code = quality + kNaturalBit when natural. */
     static constexpr int kNaturalBit = 8;

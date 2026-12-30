@@ -5,12 +5,70 @@ All notable changes to ZYGOTE EQ are documented in this file. The format follows
 
 ## [Unreleased]
 
-### Known issues
-- **Dynamic faders next to each other** (0.5.0 and 0.6.0): the moving gains are added in parallel without solving the band
-  interaction, so neighbouring bands that act together overshoot. Three adjacent faders cutting 12 dB each give about
-  -27 dB with inverted polarity at the centre one and about -6.5 dB at the outer two (calculated from the formula, not
-  measured yet). Until it is fixed, use small ranges or dynamic faders at least one octave apart. Static faders are not
-  affected.
+## [0.7.0] - 2026-12-30
+
+**The equalizer you play on the graph.** Faders, knobs and parameter pages are gone: there is one graph, drawn by the graphics
+card at the rate of the monitor, and everything is done on it with the mouse. The curve on the screen is the sound: the
+plug-in measures itself against its own picture in the tests, and they agree within 0.05 dB.
+
+### Added
+- **32 free bands** instead of fixed faders: Bell, Low Shelf, High Shelf, Low Cut, High Cut, Notch, Band Pass, Tilt, Flat Tilt
+  and All Pass, 6 to 96 dB per octave, each on Stereo, Mid, Side, Left or Right.
+- **Every gesture on the graph.** Double-click: a new band, whose shape follows the place. Drag: frequency and gain. Wheel:
+  width, or the slope of a cut. Handles on the sides: width. Arrow: dynamic range. Line on the spectrum: threshold.
+  Right-click: a round menu with shapes, placements, dynamics, listening, invert, split, copy; press, move, let go works as one
+  stroke. Pull the curve itself for a new bell; pull a peak of the spectrum and the band is as wide as the peak. Type
+  "2.5k -3 1.4" or "A4" on a point. Box, Ctrl and Shift select; every gesture acts on the selection. Alt + hold listens to the
+  region under the mouse, the middle button to a band. A point dropped outside the window is gone. H shows all of them.
+- **Sketch** (D): draw the curve you want, the bands follow it.
+- **The read-out next to the point**: every value turns with the wheel, drags and takes typing; it finds a place that does not
+  cover points or curves.
+- **Picture by the graphics card** (OpenGL 3.2): light with bloom, glass panels, a colour for every frequency, animated births,
+  removals, presets and undo. Off the message thread, so a busy host window does not stop it. It rests when nothing moves and
+  halves its rate on fast monitors while the mouse is elsewhere. A processor renderer draws the same picture without OpenGL.
+- **Live spectrum**: a fresh measurement for every picture, from three window lengths (clear lows, quick highs); a full-scale sine
+  reads 0 dB at every frequency; highest levels, side-chain, another instance, a kept moment to compare with.
+- **Dynamic bands with nothing to set**: automatic detection acts when a band surges against its own recent level. Relative
+  detection finds what stands out of its surroundings, fixed detection has a threshold in dBFS.
+- **Exact** gain model: the filters are solved so that the curve passes through every point (the band-interaction solver of
+  earlier versions, now for free bands). **Proportional**: wide for small moves, narrow for large ones. **Sum**: each point is its
+  filter.
+- **Delta** (hear only what the equalizer changes), piano keyboard under the graph, zoom and pan, gain range that grows by
+  itself, preset browser beside the graph with live preview, loudness and true peak on the meters.
+- **Assist** marks resonances and problem regions on the graph; a click applies the suggestion as a normal band.
+- Tools: `zygote_eq_host_check` plays the built VST3 in a host with real Windows mouse messages on a hidden desktop;
+  `validate_bands.py` compares the sound with independent formulas; the snapshot tool films a demonstration.
+
+### Changed
+- **Filters.** Every section follows the analog prototype by least squares up to Nyquist and is exact at DC and at the band's own
+  frequency: what you set there is what plays there (within 0.001 dB in 15,696 of 15,720 tested settings; the rest are extreme
+  settings at 20 kHz and above). Median distance from the analog curve over 900 random settings: 0.0001 dB up to 5 kHz, at most
+  0.0075 dB above.
+- **Linear and natural phase**: narrow low bands keep their height, and the graph draws the response measured on the taps that
+  play, for every placement.
+- **Movement**: coefficients glide between control steps; appearing, disappearing and changing shape cross-fade between two
+  chains.
+- **189 factory presets** rewritten as one to six bands each. The de-essers use automatic detection, so there is no threshold to
+  adjust. Preset files use schema 2.
+- Parameters: 11 global ones and 14 for each of the 32 bands, all automatable.
+- Match makes at most eight ordinary bands and listens to the output, so a second pass corrects what is left.
+
+### Fixed
+- **Dynamic bands next to each other** no longer overshoot. Up to 0.6.0 the moving gains were added in parallel: three neighbours
+  cutting 12 dB each gave about -27 dB with inverted polarity. Each band is now a filter in series, so neighbours add up in dB.
+
+### Removed
+- The 10, 15 and 31-band fader layouts, the Classic, Precision, Musical and Perceptual modes, the adaptive and dynamic-fader pages,
+  threshold learning and the headroom estimate.
+
+### Compatibility
+- **Sessions and presets of 0.1 to 0.6 open by themselves** as free bands: pass filters become cuts, the fader curve becomes bells
+  and shelves (largest difference over 24 random curves 0.73 dB, below 0.1 dB in 15 of them), adaptive bands and dynamic faders
+  become dynamic bands.
+- **Automation and MIDI mappings of the old faders have nothing to drive any more.** A project that depends on them should stay on
+  0.6.0, which remains available.
+- The processing engine is new, so a session does not render bit for bit as with 0.6.0.
+- CPU of the new engine has not been benchmarked yet.
 
 ## [0.6.0] - 2026-12-22
 

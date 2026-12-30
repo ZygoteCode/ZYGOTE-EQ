@@ -29,7 +29,7 @@ if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Path $dist | Out-Null
 
 $install = @"
-ZYGOTE EQ $version - professional graphic equalizer
+ZYGOTE EQ $version - the equalizer you play on the graph
 https://github.com/ZygoteCode/ZYGOTE-EQ
 
 VST3 installation (Windows 10/11 x64)
@@ -42,7 +42,14 @@ VST3 installation (Windows 10/11 x64)
 Standalone
 Run "ZYGOTE EQ.exe" and choose the audio device in its settings.
 
+First steps
+Double-click on the graph: a new band. Drag it, turn the wheel for its width, right-click for
+the round menu, drop it outside the window to remove it. H shows all the gestures.
+
 Notes
+- Sessions and presets of versions 0.1 to 0.6 open as free bands with the same curve; automation of
+  the old faders has nothing to drive any more.
+- The picture uses OpenGL 3.2; without it the processor draws it.
 - See the README and CHANGELOG on GitHub for features, measurements and known limitations.
 - The binaries are not code-signed. No Visual C++ redistributable is required.
 - Licence: GNU Affero General Public License v3.0 (LICENSE). The complete corresponding source code

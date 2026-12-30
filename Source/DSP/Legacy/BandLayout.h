@@ -5,7 +5,7 @@
 
 namespace zygote::eq::dsp::legacy
 {
-/** Graphic band layouts (docs/MATHEMATICAL_MODEL.md section 1).
+/** Graphic band layouts (docs/MATHEMATICAL_MODEL.md appendix A.1).
 
     The filters use the exact base-10 mid-band frequencies of IEC 61260-1,
         f_k = 1000 * 10^(k / 10) Hz      (one-third-octave bands, k integer),

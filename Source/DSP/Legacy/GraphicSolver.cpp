@@ -30,7 +30,7 @@ double GraphicSolver::precisionQ (LayoutId layout) noexcept
 double GraphicSolver::musicalQ (LayoutId layout, double gainDb, double width) noexcept
 {
     // Proportional-Q: bandwidth factor 2 at 0 dB falling linearly to 1 at 12 dB and to 0.75 at
-    // 15 dB and beyond, multiplied by Width (0.5 .. 2). docs/MATHEMATICAL_MODEL.md section 3.3.
+    // 15 dB and beyond, multiplied by Width (0.5 .. 2). docs/MATHEMATICAL_MODEL.md appendix A.4.
     const double g = std::min (std::abs (gainDb), 15.0);
     const double factor = std::max (0.75, 2.0 - g / 12.0);
     const double octaves = bandLayout (layout).octavesPerBand * factor * std::clamp (width, 0.5, 2.0);
