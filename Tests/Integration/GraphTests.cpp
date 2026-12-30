@@ -720,7 +720,7 @@ TEST_CASE ("Assist: a resonance is marked on the graph and a click corrects it",
         if (h.state().marks[(std::size_t) i].kind == ui::GraphMark::Kind::Resonance && std::abs (h.state().marks[(std::size_t) i].hz - 1800.0) < 60.0)
             mark = i;
     REQUIRE (mark >= 0);
-    h.click ({ h.plane().x (h.state().marks[(std::size_t) mark].hz), h.plane().top + 26.0f });
+    h.click ({ h.plane().x (h.state().marks[(std::size_t) mark].hz), ui::markY (h.plane(), ui::GraphMark::Kind::Resonance) });
     REQUIRE (h.count() == 1);
     CHECK (h.band (0).frequency == Approx (1800.0).epsilon (0.03));
     CHECK (h.band (0).gainDb < -4.0);

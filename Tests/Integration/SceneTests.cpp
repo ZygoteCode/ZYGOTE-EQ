@@ -325,6 +325,7 @@ TEST_CASE ("The editor opens, draws, remembers its size and preferences, and clo
         editor->openPresetBrowser(); // again: closes
         CHECK_FALSE (editor->isBrowserOpen());
         CHECK (editor->graph().interaction().state().plane.left == 0.0f);
+        proc.editorBeingDeleted (ed.get());
     }
     {
         ZygoteEqProcessor proc;
@@ -336,5 +337,6 @@ TEST_CASE ("The editor opens, draws, remembers its size and preferences, and clo
         CHECK (editor->getHeight() == 780);
         CHECK (editor->graph().interaction().state().colourBlind);
         editor->setPalette (ui::Palette::Standard);
+        proc.editorBeingDeleted (ed.get());
     }
 }

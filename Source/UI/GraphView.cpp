@@ -85,6 +85,7 @@ void GraphView::start (juce::Component& rootToUse, Graphics wanted)
     gpu = false;
     graphicsInfo = "processor";
     cpuRun = true;
+    software.setThreads (juce::jlimit (1, 6, juce::SystemStats::getNumPhysicalCpus() - 1));
     cpuThread = std::thread ([this] { runCpu(); });
 }
 
@@ -188,6 +189,7 @@ void GraphView::renderOpenGL()
     juce::gl::glGetIntegerv (juce::gl::GL_VIEWPORT, view);
     if (view[2] <= 0 || view[3] <= 0 || local.width < 10.0f)
         return;
+    grab (view[2], view[3]);
     {
         const std::lock_guard<std::mutex> guard (sceneLock);
         scene.frame (now, local, p->frame, scale);
@@ -197,30 +199,34 @@ void GraphView::renderOpenGL()
     frameMs = frameMs.load() + 0.05 * (1000.0 * (seconds() - now) - frameMs.load());
     resting = still > 40;
     countFrame (now);
+}
 
+void GraphView::grab (int w, int h)
+{
     std::function<void (juce::Image)> receiver;
     {
         const std::lock_guard<std::mutex> guard (grabLock);
         receiver = std::exchange (grabber, nullptr);
     }
-    if (receiver)
+    if (! receiver)
+        return;
+    // The front buffer: the last complete picture, with the components over the graph.
+    std::vector<std::uint8_t> bytes ((std::size_t) (w * h * 4));
+    juce::gl::glBindFramebuffer (juce::gl::GL_FRAMEBUFFER, context.getFrameBufferID());
+    juce::gl::glReadBuffer (juce::gl::GL_FRONT);
+    juce::gl::glReadPixels (0, 0, w, h, juce::gl::GL_RGBA, juce::gl::GL_UNSIGNED_BYTE, bytes.data());
+    juce::gl::glReadBuffer (juce::gl::GL_BACK);
+    juce::Image image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
     {
-        const int w = view[2], h = view[3];
-        std::vector<std::uint8_t> bytes ((std::size_t) (w * h * 4));
-        juce::gl::glBindFramebuffer (juce::gl::GL_FRAMEBUFFER, context.getFrameBufferID());
-        juce::gl::glReadPixels (0, 0, w, h, juce::gl::GL_RGBA, juce::gl::GL_UNSIGNED_BYTE, bytes.data());
-        juce::Image image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
-        {
-            juce::Image::BitmapData bits (image, juce::Image::BitmapData::writeOnly);
-            for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x)
-                {
-                    const auto* c = bytes.data() + 4 * ((h - 1 - y) * w + x);
-                    bits.setPixelColour (x, y, juce::Colour (c[0], c[1], c[2]));
-                }
-        }
-        receiver (image);
+        juce::Image::BitmapData bits (image, juce::Image::BitmapData::writeOnly);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const auto* c = bytes.data() + 4 * ((h - 1 - y) * w + x);
+                bits.setPixelColour (x, y, juce::Colour (c[0], c[1], c[2]));
+            }
     }
+    receiver (image);
 }
 
 void GraphView::runCpu()
@@ -344,7 +350,7 @@ void GraphView::handleAsyncUpdate()
     if (cpuRun)
     {
         if (auto* peer = getPeer())
-            useScale ((float) (peer->getPlatformScaleFactor() * getApproximateScaleFactorForComponent (this)));
+            useScale (juce::jmin (1.25f, (float) (peer->getPlatformScaleFactor() * getApproximateScaleFactorForComponent (this)))); // not more pixels than it can draw smoothly
         repaint();
     }
 }

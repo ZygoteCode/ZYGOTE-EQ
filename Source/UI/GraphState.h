@@ -182,6 +182,9 @@ struct GraphMark
     dsp::BandSettings suggestion;
 };
 
+/** Findings hang below the line of hints; resonances and problems on two levels. */
+[[nodiscard]] inline float markY (const GraphPlane& plane, GraphMark::Kind kind) noexcept { return plane.top + (kind == GraphMark::Kind::Resonance ? 48.0f : 72.0f); }
+
 /** Everything the picture needs from the message thread. Copied whole, under a short lock. */
 struct GraphState
 {

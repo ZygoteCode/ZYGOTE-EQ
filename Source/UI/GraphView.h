@@ -42,11 +42,11 @@ public:
     [[nodiscard]] bool isUsingGpu() const noexcept { return gpu; }
     [[nodiscard]] juce::String getGraphicsInfo() const;
     /** Pictures per second over the last second (0 while the picture rests). */
-    [[nodiscard]] double framesPerSecond() const noexcept { return shownRate.load(); }
+    [[nodiscard]] double framesPerSecond() const noexcept { return resting.load() ? 0.0 : shownRate.load(); }
 
     /** Milliseconds of processor time one picture takes on the thread that draws. */
     [[nodiscard]] double millisecondsPerFrame() const noexcept { return frameMs.load(); }
-    /** Tests, tools: the next picture of the graphics card (without the components over it) goes to receiver, on the thread that draws. */
+    /** Tests, tools: the last complete picture of the graphics card goes to receiver, on the thread that draws. */
     void grabNext (std::function<void (juce::Image)> receiver);
 
     /** Tests, tools: advances the picture by some frames of 1/60 s and draws the last one with the processor. */
@@ -92,6 +92,7 @@ private:
     void runCpu();
     void stopCpu();
     void countFrame (double now);
+    void grab (int w, int h);
     [[nodiscard]] static GraphInteraction::Mods modsOf (const juce::MouseEvent& e) noexcept;
     [[nodiscard]] static double seconds() noexcept { return juce::Time::getMillisecondCounterHiRes() * 0.001; }
 

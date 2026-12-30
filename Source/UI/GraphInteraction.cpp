@@ -282,7 +282,7 @@ GraphInteraction::Hit GraphInteraction::hitTest (Pt p) const
     for (std::size_t i = 0; i < s.marks.size(); ++i)
         if (s.marks[i].kind != GraphMark::Kind::Peak)
         {
-            const float x = s.plane.x (s.marks[i].hz), top = s.plane.top + 26.0f + (s.marks[i].kind == GraphMark::Kind::Resonance ? 0.0f : 24.0f);
+            const float x = s.plane.x (s.marks[i].hz), top = markY (s.plane, s.marks[i].kind);
             if (std::abs (p.x - x) < 11.0f && std::abs (p.y - top) < 11.0f)
                 return { Part::Peak, -1, (int) i };
         }

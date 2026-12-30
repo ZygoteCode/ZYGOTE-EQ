@@ -337,13 +337,13 @@ void GraphScene::glide (double now, double dt, const GraphState& s)
                 a.slope = w.slope;
                 a.placement = w.placement;
             }
-            const double keep = held ? 0.0 : std::exp (-dt / 0.045);
+            const double rest = held ? 0.0 : std::exp (-dt / 0.045);
             auto log = [&] (double& value, double target) {
-                const double d = std::log (value / target) * keep;
+                const double d = std::log (value / target) * rest;
                 value = std::abs (d) < 2.0e-4 ? target : target * std::exp (d);
             };
             auto lin = [&] (double& value, double target) {
-                const double d = (value - target) * keep;
+                const double d = (value - target) * rest;
                 value = std::abs (d) < 2.0e-3 ? target : target + d;
             };
             log (a.frequency, w.frequency);
@@ -450,11 +450,11 @@ void GraphScene::computeSamples (bool fir)
     {
         const auto level = [&] (double f) {
             const double sine = std::sin (kPi * std::min (f / sampleRate, 0.5)), s2 = sine * sine;
-            double power = 1.0;
-            for (const auto& b : design.bands)
+            double power1 = 1.0;
+            for (const auto& b : design.get().bands)
                 if (b.count > 0)
-                    power *= fir ? b.analogPower (f) : b.digitalPower (s2);
-            return std::max (-60.0, 10.0 * std::log10 (std::max (power, 1.0e-12)));
+                    power1 *= fir ? b.analogPower (f) : b.digitalPower (s2);
+            return std::max (-60.0, fastPowerDb (power1));
         };
         const auto count = points.size();
         std::vector<double> y (count);
@@ -502,6 +502,33 @@ void GraphScene::computeSamples (bool fir)
         const double sine = std::sin (kPi * std::min (f / sampleRate, 0.5));
         halfSine.push_back (sine * sine);
     }
+}
+
+void GraphScene::thin (const std::vector<float>& x, const std::vector<float>& y, int first, int last, float tolerance, float longest, std::vector<int>& kept)
+{
+    kept.clear();
+    kept.push_back (first);
+    int from = first;
+    float low = -1.0e9f, high = 1.0e9f; // the slopes that still pass every point since from
+    for (int i = first + 1; i <= last; ++i)
+    {
+        float dx = x[(std::size_t) i] - x[(std::size_t) from], slope = dx > 1.0e-4f ? (y[(std::size_t) i] - y[(std::size_t) from]) / dx : 0.0f;
+        if (i - 1 > from && (slope < low || slope > high || dx > longest))
+        {
+            from = i - 1;
+            kept.push_back (from);
+            low = -1.0e9f;
+            high = 1.0e9f;
+            dx = x[(std::size_t) i] - x[(std::size_t) from];
+        }
+        if (dx > 1.0e-4f)
+        {
+            low = std::max (low, (y[(std::size_t) i] - tolerance - y[(std::size_t) from]) / dx);
+            high = std::min (high, (y[(std::size_t) i] + tolerance - y[(std::size_t) from]) / dx);
+        }
+    }
+    if (last > first)
+        kept.push_back (last);
 }
 
 void GraphScene::computeCorrection (bool fir)
@@ -586,7 +613,7 @@ void GraphScene::computeCurves()
         s = v.present ? v.shown : BandSettings {};
         s.on = v.present && (v.active > 0.0f || v.shown.on);
     }
-    design = makeDesign (shownParameters, sampleRate);
+    design.update (shownParameters, sampleRate);
     computeSamples (fir);
     const auto n = xs.size();
 
@@ -604,21 +631,30 @@ void GraphScene::computeCurves()
             placedUsed[(std::size_t) static_cast<int> (middleSide ? StereoMode::Side : StereoMode::Right)] = true;
         }
     }
+    std::array<std::vector<double>, (std::size_t) kNumStereoModes> product; // the bands at rest multiply; the others add in dB
     for (int p = 0; p < kNumStereoModes; ++p)
     {
-        placed[(std::size_t) p].assign (placedUsed[(std::size_t) p] ? n : 0, 0.0f);
-        placedLive[(std::size_t) p].assign (placedUsed[(std::size_t) p] ? n : 0, 0.0f);
+        const auto size = placedUsed[(std::size_t) p] ? n : 0;
+        placed[(std::size_t) p].assign (size, 0.0f);
+        placedLive[(std::size_t) p].assign (size, 0.0f);
+        product[(std::size_t) p].assign (size, 1.0);
     }
 
-    auto curveOf = [&] (const BandDesign& d, bool analog, std::vector<float>& to) {
-        to.resize (n);
+    auto powerOf = [&] (const BandDesign& d, bool analog) {
+        power.resize (n);
         if (d.count == 0)
-        {
-            std::fill (to.begin(), to.end(), 0.0f);
-            return;
-        }
+            std::fill (power.begin(), power.end(), 1.0);
+        else if (analog)
+            for (std::size_t i = 0; i < n; ++i)
+                power[i] = d.analogPower (hz[i]);
+        else
+            for (std::size_t i = 0; i < n; ++i)
+                power[i] = d.digitalPower (halfSine[i]);
+    };
+    auto decibels = [&] (std::vector<float>& to) {
+        to.resize (n);
         for (std::size_t i = 0; i < n; ++i)
-            to[i] = (float) (10.0 * std::log10 (std::max (analog ? d.analogPower (hz[i]) : d.digitalPower (halfSine[i]), 1.0e-12)));
+            to[i] = (float) fastPowerDb (power[i]);
     };
     std::vector<float> other;
     for (int k = 0; k < kNumBands; ++k)
@@ -627,53 +663,69 @@ void GraphScene::computeCurves()
         auto& v = bands[b];
         if (! v.present)
             continue;
-        curveOf (design.bands[b], fir, v.db);
-        if (v.morph < 1.0f)
-        {
-            BandDesign d;
-            auto s = v.before;
-            s.frequency = v.shown.frequency;
-            designBand (s, s.gainDb * shownParameters.scale, s.q, sampleRate, d);
-            curveOf (d, fir, other);
-            const float t = v.morph * v.morph * (3.0f - 2.0f * v.morph);
-            for (std::size_t i = 0; i < n; ++i)
-                v.db[i] = std::max (other[i], -60.0f) + t * (std::max (v.db[i], -60.0f) - std::max (other[i], -60.0f));
-        }
-        // Appearing and disappearing bands grow and shrink; settled ones are drawn exactly.
         const float weight = v.life * v.active;
-        if (weight < 1.0f)
-            for (auto& y : v.db)
-                y *= weight;
-        const bool moves = v.dynamic && v.liveDb != 0.0f;
-        if (moves)
+        const bool rests = v.morph >= 1.0f && weight == 1.0f;
+        const auto hears = [&] (int p) { return placedUsed[(std::size_t) p] && (v.shown.placement == StereoMode::Stereo || static_cast<int> (v.shown.placement) == p); };
+        powerOf (design.get().bands[b], fir);
+        decibels (v.db);
+        if (rests)
         {
-            BandDesign d;
-            designBand (v.shown, v.liveDb, v.shown.q, sampleRate, d);
-            curveOf (d, false, v.delta);
+            for (int p = 0; p < kNumStereoModes; ++p)
+                if (hears (p))
+                    for (std::size_t i = 0; i < n; ++i)
+                        product[(std::size_t) p][i] = std::max (product[(std::size_t) p][i] * power[i], 1.0e-30);
         }
         else
-            v.delta.clear();
+        {
+            // Appearing, disappearing and changing bands: on their way in dB.
+            if (v.morph < 1.0f)
+            {
+                BandDesign d;
+                auto s = v.before;
+                s.frequency = v.shown.frequency;
+                designBand (s, s.gainDb * shownParameters.scale, s.q, sampleRate, d);
+                powerOf (d, fir);
+                decibels (other);
+                const float t = v.morph * v.morph * (3.0f - 2.0f * v.morph);
+                for (std::size_t i = 0; i < n; ++i)
+                    v.db[i] = std::max (other[i], -60.0f) + t * (std::max (v.db[i], -60.0f) - std::max (other[i], -60.0f));
+            }
+            for (auto& y : v.db)
+                y *= weight;
+            for (int p = 0; p < kNumStereoModes; ++p)
+                if (hears (p))
+                    for (std::size_t i = 0; i < n; ++i)
+                        placed[(std::size_t) p][i] += v.db[i];
+        }
+        v.delta.clear();
+        v.reach.clear();
         if (v.dynamic)
         {
             BandDesign d;
-            designBand (v.shown, std::clamp (v.shown.rangeDb * shownParameters.scale, -kMaxBandGainDb, kMaxBandGainDb), v.shown.q, sampleRate, d);
-            curveOf (d, false, v.reach);
-        }
-        else
-            v.reach.clear();
-        for (int p = 0; p < kNumStereoModes; ++p)
-        {
-            if (! placedUsed[(std::size_t) p] || (v.shown.placement != StereoMode::Stereo && static_cast<int> (v.shown.placement) != p))
-                continue;
-            auto& a = placed[(std::size_t) p];
-            auto& l = placedLive[(std::size_t) p];
-            for (std::size_t i = 0; i < n; ++i)
+            if (v.liveDb != 0.0f)
             {
-                a[i] += v.db[i];
-                l[i] += v.db[i] + (moves ? v.delta[i] : 0.0f);
+                designBand (v.shown, v.liveDb, v.shown.q, sampleRate, d);
+                powerOf (d, false);
+                decibels (v.delta);
+                for (int p = 0; p < kNumStereoModes; ++p)
+                    if (hears (p))
+                        for (std::size_t i = 0; i < n; ++i)
+                            placedLive[(std::size_t) p][i] += v.delta[i];
             }
+            d = {};
+            designBand (v.shown, std::clamp (v.shown.rangeDb * shownParameters.scale, -kMaxBandGainDb, kMaxBandGainDb), v.shown.q, sampleRate, d);
+            powerOf (d, false);
+            decibels (v.reach);
         }
     }
+    for (int p = 0; p < kNumStereoModes; ++p)
+        if (placedUsed[(std::size_t) p])
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                auto& still = placed[(std::size_t) p][i];
+                still += (float) fastPowerDb (product[(std::size_t) p][i]);
+                placedLive[(std::size_t) p][i] += still;
+            }
     if (firShare > 0.0f)
         for (int p = 0; p < kNumStereoModes; ++p)
         {

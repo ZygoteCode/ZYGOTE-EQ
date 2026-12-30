@@ -234,18 +234,18 @@ void GraphScene::drawPiano (const GraphState& s)
     const float top = plane.bottom() + 22.0f, h = 22.0f, key = plane.pixelsPerOctave() / 12.0f, shown = smooth (reveal);
     static constexpr bool black[12] { false, true, false, true, false, false, true, false, true, false, true, false };
     // The keys that hold a point, and the one under the mouse.
-    std::array<Rgba, 132> lit {};
+    std::array<Rgba, 144> lit {};
     for (auto& c : lit)
         c.a = 0.0f;
     auto noteOf = [] (double f) { return juce::roundToInt (69.0 + 12.0 * std::log2 (f / 440.0)); };
     for (const auto& v : bands)
         if (v.present && v.active > 0.3f)
-            if (const int note = noteOf (v.shown.frequency); note >= 0 && note < 132)
+            if (const int note = noteOf (v.shown.frequency); note >= 0 && note < 144)
                 lit[(std::size_t) note] = colourAt (v.shown.frequency).alpha (v.life);
     const int hover = s.mouseInside && s.mouse.x >= plane.left && s.mouse.x <= plane.right() ? noteOf (plane.hz (s.mouse.x)) : -1;
-    d.rect (plane.left, top, plane.width, h, { 0.80f, 0.84f, 0.92f, 0.62f * shown }, { 0.62f, 0.66f, 0.75f, 0.62f * shown });
+    d.rect (plane.left, top, plane.width, h, { 0.84f, 0.88f, 0.95f, 0.72f * shown }, { 0.68f, 0.72f, 0.80f, 0.72f * shown });
     for (int pass = 0; pass < 2; ++pass)
-        for (int note = 0; note < 132; ++note)
+        for (int note = 0; note < 144; ++note)
         {
             const bool dark = black[note % 12];
             if (dark != (pass == 1))

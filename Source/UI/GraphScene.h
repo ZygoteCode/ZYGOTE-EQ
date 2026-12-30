@@ -114,6 +114,8 @@ private:
     [[nodiscard]] float curveY (float db) const noexcept; // clamped just outside the plane
     [[nodiscard]] float edgeFade (float y) const noexcept; // a curve that leaves the plane fades
     [[nodiscard]] render::Rgba colourAt (double frequency) const noexcept { return frequencyColour (frequency, colourBlind); }
+    /** The points of x, y between first and last that a line needs to stay within tolerance pixels of all of them. */
+    static void thin (const std::vector<float>& x, const std::vector<float>& y, int first, int last, float tolerance, float longest, std::vector<int>& kept);
     void burst (render::Pt at, render::Rgba colour);
     /** value -> target; true while it moves. */
     bool ease (float& value, float target, double dt, double tau) noexcept;
@@ -130,7 +132,7 @@ private:
     bool planeKnown = false;
     std::array<BandView, (std::size_t) dsp::kNumBands> bands;
     dsp::EqParameters live, shownParameters;
-    dsp::EqDesign design;
+    dsp::DesignFollower design;
     bool curvesDirty = true;
 
     // Sample points of the curves: every two pixels, more where the curve bends, and exactly on every band.
@@ -177,9 +179,11 @@ private:
     std::vector<Wave> waves;
     juce::Random random { 20261230 };
 
+    std::vector<double> power;
+    std::vector<int> keep;
     std::vector<render::Pt> pts, pts2;
     std::vector<render::Rgba> tints, tints2;
-    std::vector<float> ys;
+    std::vector<float> ys, heights;
 };
 
 /** A small picture of a shape (menu, read-out). */

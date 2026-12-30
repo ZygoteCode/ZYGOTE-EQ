@@ -177,19 +177,46 @@ void DrawList::line (const Pt* p, int n, float width, const Rgba* colours, bool 
     }
 }
 
-void DrawList::glow (const Pt* p, int n, float radius, const Rgba* colours, bool perPoint)
+void DrawList::glow (const Pt* p, int n, float radius, const Rgba* colours, bool perPoint, bool upright)
 {
     if (n < 2)
         return;
-    normals (p, n, false);
+    if (upright)
+        normal.assign ((std::size_t) n, { 0.0f, 1.0f });
+    else
+        normals (p, n, false);
+    // On the inside of a bend tighter than the radius a ribbon would fold over itself and burn a star: there it narrows.
+    reach.assign ((std::size_t) n, radius);
+    if (! upright)
+    {
+        for (int i = 1; i + 1 < n; ++i)
+        {
+            const float ax = p[i].x - p[i - 1].x, ay = p[i].y - p[i - 1].y, bx = p[i + 1].x - p[i].x, by = p[i + 1].y - p[i].y;
+            const float la = std::sqrt (ax * ax + ay * ay), lb = std::sqrt (bx * bx + by * by);
+            if (la < 1.0e-4f || lb < 1.0e-4f)
+                continue;
+            const float turn = std::abs (std::atan2 (ax * by - ay * bx, ax * bx + ay * by));
+            if (turn > 1.0e-4f)
+                reach[(std::size_t) i] = std::min (radius, 0.85f * 0.5f * (la + lb) / turn);
+        }
+        auto spread = [&] (int i, int from) {
+            const float dx = p[i].x - p[from].x, dy = p[i].y - p[from].y;
+            reach[(std::size_t) i] = std::min (reach[(std::size_t) i], reach[(std::size_t) from] + 0.7f * std::sqrt (dx * dx + dy * dy));
+        };
+        for (int i = 1; i < n; ++i)
+            spread (i, i - 1);
+        for (int i = n - 1; --i >= 0;)
+            spread (i, i + 1);
+    }
     const auto first = (std::uint32_t) vertices.size();
     const float u0 = atlas.profileU (0.0f), u1 = atlas.profileU (1.0f), v = atlas.profileV();
     for (int i = 0; i < n; ++i)
     {
         const auto& c = perPoint ? colours[i] : colours[0];
         const auto& m = normal[(std::size_t) i];
-        add (p[i].x + m.x * radius, p[i].y + m.y * radius, u0, v, c, true);
-        add (p[i].x - m.x * radius, p[i].y - m.y * radius, u1, v, c, true);
+        const float r = std::max (1.5f * pixel, reach[(std::size_t) i]);
+        add (p[i].x + m.x * r, p[i].y + m.y * r, u0, v, c, true);
+        add (p[i].x - m.x * r, p[i].y - m.y * r, u1, v, c, true);
     }
     for (int i = 0; i < n - 1; ++i)
     {

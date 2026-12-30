@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 namespace zygote::eq::render
 {
@@ -37,7 +38,25 @@ namespace
     float shoulder (float c) noexcept { return c <= 0.8f ? c : 0.8f + 0.2f * std::tanh ((c - 0.8f) / 0.2f); }
 } // namespace
 
+template <typename Work>
+void SoftwareRenderer::rows (int count, Work&& work) const
+{
+    const int parts = std::clamp (threads, 1, std::max (1, count / 16));
+    std::vector<std::thread> helpers;
+    for (int i = 1; i < parts; ++i)
+        helpers.emplace_back ([&work, i, parts, count] { work (count * i / parts, count * (i + 1) / parts); });
+    work (0, count / parts);
+    for (auto& t : helpers)
+        t.join();
+}
+
 void SoftwareRenderer::raster (const DrawList& list, float scale, bool glass, float glassTint)
+{
+    if (! list.getIndices().empty())
+        rows (h, [&] (int top, int bottom) { rasterRows (list, scale, glass, glassTint, top, bottom); });
+}
+
+void SoftwareRenderer::rasterRows (const DrawList& list, float scale, bool glass, float glassTint, int top, int bottom)
 {
     const auto& atlas = list.getAtlas();
     const int size = atlas.width();
@@ -79,7 +98,7 @@ void SoftwareRenderer::raster (const DrawList& list, float scale, bool glass, fl
             area = -area;
         }
         const int x0 = std::max (0, (int) (std::min ({ X[0], X[1], X[2] }) >> 4)), x1 = std::min (w - 1, (int) (std::max ({ X[0], X[1], X[2] }) >> 4));
-        const int y0 = std::max (0, (int) (std::min ({ Y[0], Y[1], Y[2] }) >> 4)), y1 = std::min (h - 1, (int) (std::max ({ Y[0], Y[1], Y[2] }) >> 4));
+        const int y0 = std::max (top, (int) (std::min ({ Y[0], Y[1], Y[2] }) >> 4)), y1 = std::min (bottom - 1, (int) (std::max ({ Y[0], Y[1], Y[2] }) >> 4));
         if (x0 > x1 || y0 > y1)
             continue;
         std::int64_t dx[3], dy[3], bias[3], row[3];
@@ -145,28 +164,30 @@ void SoftwareRenderer::blurScene()
         to.h = std::max (1, (fh + 1) / 2);
         to.rgb.resize ((std::size_t) (3 * to.w * to.h));
         const float sx = (float) fw / (float) to.w, sy = (float) fh / (float) to.h;
-        for (int y = 0; y < to.h; ++y)
-            for (int x = 0; x < to.w; ++x)
-            {
-                const float cx = ((float) x + 0.5f) * sx, cy = ((float) y + 0.5f) * sy;
-                Rgb s {};
-                for (const auto& [ox, oy, k] : { std::tuple { -1.0f, -1.0f, 0.25f }, { 1.0f, -1.0f, 0.25f }, { -1.0f, 1.0f, 0.25f }, { 1.0f, 1.0f, 0.25f } })
+        rows (to.h, [&] (int top, int bottom) {
+            for (int y = top; y < bottom; ++y)
+                for (int x = 0; x < to.w; ++x)
                 {
-                    const auto t = sample (*from, fw, fh, cx + ox, cy + oy);
-                    s.r += k * t.r;
-                    s.g += k * t.g;
-                    s.b += k * t.b;
+                    const float cx = ((float) x + 0.5f) * sx, cy = ((float) y + 0.5f) * sy;
+                    Rgb s {};
+                    for (const auto& [ox, oy, k] : { std::tuple { -1.0f, -1.0f, 0.25f }, { 1.0f, -1.0f, 0.25f }, { -1.0f, 1.0f, 0.25f }, { 1.0f, 1.0f, 0.25f } })
+                    {
+                        const auto t = sample (*from, fw, fh, cx + ox, cy + oy);
+                        s.r += k * t.r;
+                        s.g += k * t.g;
+                        s.b += k * t.b;
+                    }
+                    if (l == 0)
+                    {
+                        const float k = 0.35f + 1.1f * smooth (std::max ({ s.r, s.g, s.b }), 0.45f, 1.25f);
+                        s = { s.r * k, s.g * k, s.b * k };
+                    }
+                    float* o = to.rgb.data() + 3 * (y * to.w + x);
+                    o[0] = s.r;
+                    o[1] = s.g;
+                    o[2] = s.b;
                 }
-                if (l == 0)
-                {
-                    const float k = 0.35f + 1.1f * smooth (std::max ({ s.r, s.g, s.b }), 0.45f, 1.25f);
-                    s = { s.r * k, s.g * k, s.b * k };
-                }
-                float* o = to.rgb.data() + 3 * (y * to.w + x);
-                o[0] = s.r;
-                o[1] = s.g;
-                o[2] = s.b;
-            }
+        });
         from = &to.rgb;
         fw = to.w;
         fh = to.h;
@@ -176,51 +197,61 @@ void SoftwareRenderer::blurScene()
         auto& to = levels[(std::size_t) l];
         const auto& small = levels[(std::size_t) l + 1];
         const float sx = (float) small.w / (float) to.w, sy = (float) small.h / (float) to.h;
-        for (int y = 0; y < to.h; ++y)
-            for (int x = 0; x < to.w; ++x)
-            {
-                const auto t = sample (small.rgb, small.w, small.h, ((float) x + 0.5f) * sx, ((float) y + 0.5f) * sy);
-                float* o = to.rgb.data() + 3 * (y * to.w + x);
-                o[0] = 0.5f * o[0] + 0.5f * t.r;
-                o[1] = 0.5f * o[1] + 0.5f * t.g;
-                o[2] = 0.5f * o[2] + 0.5f * t.b;
-            }
+        rows (to.h, [&] (int top, int bottom) {
+            for (int y = top; y < bottom; ++y)
+                for (int x = 0; x < to.w; ++x)
+                {
+                    const auto t = sample (small.rgb, small.w, small.h, ((float) x + 0.5f) * sx, ((float) y + 0.5f) * sy);
+                    float* o = to.rgb.data() + 3 * (y * to.w + x);
+                    o[0] = 0.5f * o[0] + 0.5f * t.r;
+                    o[1] = 0.5f * o[1] + 0.5f * t.g;
+                    o[2] = 0.5f * o[2] + 0.5f * t.b;
+                }
+        });
     }
 }
 
 void SoftwareRenderer::render (juce::Image& image, float scale, const Frame& frame)
 {
+    jassert (image.getFormat() == juce::Image::RGB);
     w = image.getWidth();
     h = image.getHeight();
     colour.assign ((std::size_t) (3 * w * h), 0.0f);
     raster (frame.scene, scale, false, 0.0f);
     blurScene();
     const auto& blur = levels[0];
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x)
-        {
-            const auto b = sample (blur.rgb, blur.w, blur.h, ((float) x + 0.5f) * (float) blur.w / (float) w, ((float) y + 0.5f) * (float) blur.h / (float) h);
-            const float nx = ((float) x + 0.5f) / (float) w * 2.0f - 1.0f, ny = ((float) y + 0.5f) / (float) h * 2.0f - 1.0f;
-            const float shade = 1.0f - frame.vignette * smooth (0.5f * (nx * nx + ny * ny), 0.25f, 1.1f);
-            float* o = colour.data() + 3 * (y * w + x);
-            o[0] = shoulder ((o[0] + frame.bloom * b.r) * shade);
-            o[1] = shoulder ((o[1] + frame.bloom * b.g) * shade);
-            o[2] = shoulder ((o[2] + frame.bloom * b.b) * shade);
-        }
+    rows (h, [&] (int top, int bottom) {
+        for (int y = top; y < bottom; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const auto b = sample (blur.rgb, blur.w, blur.h, ((float) x + 0.5f) * (float) blur.w / (float) w, ((float) y + 0.5f) * (float) blur.h / (float) h);
+                const float nx = ((float) x + 0.5f) / (float) w * 2.0f - 1.0f, ny = ((float) y + 0.5f) / (float) h * 2.0f - 1.0f;
+                const float shade = 1.0f - frame.vignette * smooth (0.5f * (nx * nx + ny * ny), 0.25f, 1.1f);
+                float* o = colour.data() + 3 * (y * w + x);
+                o[0] = shoulder ((o[0] + frame.bloom * b.r) * shade);
+                o[1] = shoulder ((o[1] + frame.bloom * b.g) * shade);
+                o[2] = shoulder ((o[2] + frame.bloom * b.b) * shade);
+            }
+    });
     raster (frame.glass, scale, true, frame.glassTint);
     raster (frame.overlay, scale, false, 0.0f);
 
     juce::Image::BitmapData bits (image, juce::Image::BitmapData::writeOnly);
-    std::uint32_t noise = 0x9e3779b9u;
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x)
-        {
-            const float* o = colour.data() + 3 * (y * w + x);
-            noise = noise * 1664525u + 1013904223u;
-            const float d = (float) (noise >> 24) / 255.0f - 0.5f; // dither: no steps in the dark gradients
-            auto byte = [d] (float c) { return (std::uint8_t) std::clamp ((int) std::lround (c * 255.0f + d), 0, 255); };
-            bits.setPixelColour (x, y, juce::Colour (byte (o[0]), byte (o[1]), byte (o[2])));
-        }
+    rows (h, [&] (int top, int bottom) {
+            for (int y = top; y < bottom; ++y)
+            {
+                std::uint32_t noise = 0x9e3779b9u * (std::uint32_t) (y + 1); // dither: no steps in the dark gradients
+                auto* line = bits.getLinePointer (y);
+                for (int x = 0; x < w; ++x)
+                {
+                    const float* o = colour.data() + 3 * (y * w + x);
+                    noise = noise * 1664525u + 1013904223u;
+                    const float d = (float) (noise >> 24) / 255.0f - 0.5f;
+                    auto byte = [d] (float c) { return (std::uint8_t) std::clamp ((int) (c * 255.0f + d + 0.5f), 0, 255); };
+                    reinterpret_cast<juce::PixelRGB*> (line + x * bits.pixelStride)->set (juce::PixelARGB (255, byte (o[0]), byte (o[1]), byte (o[2])));
+                }
+            }
+    });
 }
 
 } // namespace zygote::eq::render

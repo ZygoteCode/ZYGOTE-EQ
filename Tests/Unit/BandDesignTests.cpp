@@ -360,3 +360,37 @@ TEST_CASE ("Where the point is missed (diagnostic)", "[.misses]")
         out += k + ": " + std::to_string (v.first) + " worst " + std::to_string (v.second) + "\n";
     WARN (out);
 }
+
+TEST_CASE ("The design that follows a moving setting equals a fresh one, bit for bit", "[bands]")
+{
+    std::mt19937 rng (8);
+    DesignFollower follower;
+    auto p = randomSetting (rng, 20, true);
+    for (int step = 0; step < 60; ++step)
+    {
+        // One band moves, now and then everything, the model or the rate changes.
+        auto& b = p.bands[rng() % 20];
+        b.gainDb = std::uniform_real_distribution<double> (-12.0, 12.0) (rng);
+        b.frequency *= std::uniform_real_distribution<double> (0.9, 1.1) (rng);
+        if (step % 13 == 7)
+            p = randomSetting (rng, 20, true);
+        if (step % 11 == 5)
+            p.model = static_cast<GainModel> (step % kNumGainModels);
+        if (step % 17 == 3)
+            b.on = ! b.on;
+        const double fs = step < 40 ? 48000.0 : 96000.0;
+        const auto& moving = follower.update (p, fs);
+        const auto fresh = makeDesign (p, fs);
+        for (double f = 25.0; f < 20000.0; f *= 1.7)
+            for (const auto m : { StereoMode::Stereo, StereoMode::Side })
+                REQUIRE (moving.magnitudeDb (f, m) == fresh.magnitudeDb (f, m));
+    }
+}
+
+TEST_CASE ("The fast decibels are decibels", "[bands]")
+{
+    for (double x = 1.0e-29; x < 1.0e12; x *= 1.00731)
+        REQUIRE (std::abs (fastPowerDb (x) - 10.0 * std::log10 (x)) < 1.0e-6);
+    CHECK (fastPowerDb (1.0) == Catch::Approx (0.0).margin (1.0e-7));
+    CHECK (fastPowerDb (0.0) == Catch::Approx (-300.0).margin (1.0e-6));
+}

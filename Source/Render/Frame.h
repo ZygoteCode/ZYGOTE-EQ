@@ -23,7 +23,7 @@ struct Frame
     DrawList scene, glass, overlay;
     float bloom = 1.0f;     // strength of the light around bright parts
     float vignette = 0.35f; // darkening towards the corners
-    float glassTint = 0.72f;
+    float glassTint = 0.80f; // how much of a glass panel is its own colour
 };
 
 } // namespace zygote::eq::render

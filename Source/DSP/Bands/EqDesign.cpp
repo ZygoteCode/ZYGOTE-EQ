@@ -234,6 +234,29 @@ EqDesign makeDesign (const EqParameters& p, double fs) noexcept
     return d;
 }
 
+const EqDesign& DesignFollower::update (const EqParameters& p, double fs) noexcept
+{
+    design.sampleRate = fs;
+    design.resolved = resolveBands (p);
+    for (int k = 0; k < kNumBands; ++k)
+    {
+        const auto b = (std::size_t) k;
+        const auto& s = p.bands[b];
+        const double g = design.resolved.gainDb[b], q = design.resolved.q[b];
+        renewed[b] = madeRate != fs || ! sameStatic (made[b], s) || (s.active() && (madeGain[b] != g || madeQ[b] != q));
+        if (! renewed[b])
+            continue;
+        made[b] = s;
+        madeGain[b] = g;
+        madeQ[b] = q;
+        design.bands[b] = {};
+        if (s.active())
+            designBand (s, g, q, fs, design.bands[b]);
+    }
+    madeRate = fs;
+    return design;
+}
+
 double EqDesign::bandMagnitudeDb (int band, double f, bool analog) const noexcept
 {
     const auto& b = bands[(std::size_t) band];

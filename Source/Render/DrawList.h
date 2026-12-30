@@ -74,8 +74,9 @@ public:
         const Pt p[2] { a, b };
         line (p, 2, width, &c, false, light);
     }
-    /** A soft band of light (Gaussian profile) around a line. */
-    void glow (const Pt* p, int n, float radius, const Rgba* colours, bool perPoint);
+    /** A soft band of light (Gaussian profile) around a line. upright: it spreads up and down only, so the teeth of
+        a jagged curve do not overlap themselves. */
+    void glow (const Pt* p, int n, float radius, const Rgba* colours, bool perPoint, bool upright = false);
     void dashes (const Pt* p, int n, float width, float on, float off, float phase, Rgba c);
     /** Fill between a curve and another one with the same x values. */
     void between (const Pt* p, const float* otherY, int n, const Rgba* atCurve, const Rgba* atOther, bool light = false);
@@ -129,6 +130,7 @@ private:
     std::vector<std::uint32_t> indices;
     std::vector<Pt> scratch, normal;
     std::vector<Rgba> tint;
+    std::vector<float> reach;
 };
 
 } // namespace zygote::eq::render

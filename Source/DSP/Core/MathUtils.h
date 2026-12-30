@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 /*  Numeric conventions (docs/MATHEMATICAL_MODEL.md, section 0)
@@ -23,6 +25,19 @@ inline constexpr double kDbToNeper    = 0.11512925464970228420; // ln(10) / 20
 [[nodiscard]] inline double powerToDb (double power) noexcept
 {
     return 10.0 * std::log10 (std::max (power, kMinPower));
+}
+
+/** 10 log10 (power) within 1e-6 dB, about four times faster than std::log10: for curves of thousands of points.
+    Below 1e-30: -300 dB. */
+[[nodiscard]] inline double fastPowerDb (double power) noexcept
+{
+    const auto bits = std::bit_cast<std::uint64_t> (power > 1.0e-30 ? power : 1.0e-30);
+    const double exponent = (double) ((int) ((bits >> 52) & 0x7ff) - 1023);
+    const double m = std::bit_cast<double> ((bits & 0x000fffffffffffffull) | 0x3ff0000000000000ull); // 1 .. 2
+    // ln m = ln sqrt 2 + 2 atanh t, |t| < 0.172
+    const double t = (m - std::numbers::sqrt2) / (m + std::numbers::sqrt2), t2 = t * t;
+    const double ln = 0.5 * std::numbers::ln2 + 2.0 * t * (1.0 + t2 * (1.0 / 3.0 + t2 * (1.0 / 5.0 + t2 * (1.0 / 7.0 + t2 / 9.0))));
+    return (10.0 / std::numbers::ln10) * (exponent * std::numbers::ln2 + ln);
 }
 
 [[nodiscard]] inline double amplitudeToDb (double amplitude) noexcept

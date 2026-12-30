@@ -265,7 +265,7 @@ void GraphScene::drawSpectrum (const GraphState& s)
             tints2 = tints;
             for (auto& c : tints2)
                 c = c.alpha (glow);
-            d.glow (p.data(), n, 9.0f, tints2.data(), true);
+            d.glow (p.data(), n, 9.0f, tints2.data(), true, true);
         }
         d.line (p.data(), n, thickness, tints.data(), true);
     };
@@ -327,10 +327,6 @@ void GraphScene::drawBands (const GraphState& s)
     if (n < 2)
         return;
     const float zero = plane.y (0.0), shown = smooth (reveal);
-    pts.resize ((std::size_t) n);
-    ys.assign ((std::size_t) n, zero);
-    tints.resize ((std::size_t) n);
-    tints2.resize ((std::size_t) n);
     for (int pass = 0; pass < 2; ++pass)
         for (int k = 0; k < kNumBands; ++k)
         {
@@ -342,59 +338,74 @@ void GraphScene::drawBands (const GraphState& s)
             const auto c = colourAt (v.shown.frequency);
             const float alpha = (0.115f + 0.125f * v.select + 0.075f * v.hover) * v.life * (0.35f + 0.65f * v.active) * shown;
             int first = n, last = -1;
+            heights.resize ((std::size_t) n);
             for (int i = 0; i < n; ++i)
             {
                 const auto j = (std::size_t) i;
-                const float db = v.db[j] + (v.delta.empty() ? 0.0f : v.delta[j]);
-                const float y = curveY (db), high = std::abs (y - zero);
-                pts[j] = { xs[j], y };
-                if (high > 0.35f)
+                heights[j] = curveY (v.db[j] + (v.delta.empty() ? 0.0f : v.delta[j]));
+                if (std::abs (heights[j] - zero) > 0.35f)
                 {
                     first = std::min (first, i);
-                    last = std::max (last, i);
+                    last = i;
                 }
-                const float t = std::clamp (high / 26.0f, 0.0f, 1.0f);
-                tints[j] = c.alpha (alpha * (0.35f + 0.65f * t));
-                tints2[j] = c.alpha (alpha * 0.16f * t);
             }
             first = std::max (0, first - 1);
             last = std::min (n - 1, last + 1);
-            if (last <= first)
-                continue;
-            const int m = last - first + 1;
-            d.between (pts.data() + first, ys.data() + first, m, tints.data() + first, tints2.data() + first);
-            for (int i = first; i <= last; ++i)
+            if (last > first)
             {
-                const auto j = (std::size_t) i;
-                const float t = std::clamp (std::abs (pts[j].y - zero) / 5.0f, 0.0f, 1.0f);
-                tints[j] = c.mix ({ 1.0f, 1.0f, 1.0f, 1.0f }, 0.25f * strength).alpha ((0.26f + 0.52f * strength) * v.life * (0.35f + 0.65f * v.active) * t * edgeFade (pts[j].y) * shown);
+                thin (xs, heights, first, last, 0.10f, 14.0f, keep);
+                const auto m = keep.size();
+                pts.resize (m);
+                ys.assign (m, zero);
+                tints.resize (m);
+                tints2.resize (m);
+                for (std::size_t i = 0; i < m; ++i)
+                {
+                    const auto j = (std::size_t) keep[i];
+                    const float t = std::clamp (std::abs (heights[j] - zero) / 26.0f, 0.0f, 1.0f);
+                    pts[i] = { xs[j], heights[j] };
+                    tints[i] = c.alpha (alpha * (0.35f + 0.65f * t));
+                    tints2[i] = c.alpha (alpha * 0.16f * t);
+                }
+                d.between (pts.data(), ys.data(), (int) m, tints.data(), tints2.data());
+                for (std::size_t i = 0; i < m; ++i)
+                {
+                    const float t = std::clamp (std::abs (pts[i].y - zero) / 5.0f, 0.0f, 1.0f);
+                    tints[i] = c.mix ({ 1.0f, 1.0f, 1.0f, 1.0f }, 0.25f * strength).alpha ((0.26f + 0.52f * strength) * v.life * (0.35f + 0.65f * v.active) * t * edgeFade (pts[i].y) * shown);
+                }
+                d.line (pts.data(), (int) m, 1.0f + 0.4f * strength, tints.data(), true);
             }
-            d.line (pts.data() + first, m, 1.0f + 0.4f * strength, tints.data() + first, true);
 
             // Dynamic bands: where the curve can go.
             if (! v.reach.empty() && (strength > 0.01f || v.liveDb != 0.0f))
             {
                 const float a = std::max (strength, 0.35f) * v.life * v.active * shown;
-                pts2.resize ((std::size_t) n);
-                ys.resize ((std::size_t) n);
-                for (int i = 0; i < n; ++i)
-                {
-                    const auto j = (std::size_t) i;
-                    pts2[j] = { xs[j], curveY (v.db[j] + v.reach[j]) };
-                    ys[j] = curveY (v.db[j]);
-                    const float t = std::clamp (std::abs (pts2[j].y - ys[j]) / 18.0f, 0.0f, 1.0f);
-                    tints[j] = c.alpha (0.17f * a * t);
-                    tints2[j] = c.alpha (0.03f * a * t);
-                }
-                d.between (pts2.data(), ys.data(), n, tints.data(), tints2.data());
                 int from = 0, to = n - 1;
-                while (from < n && std::abs (v.reach[(std::size_t) from]) < 0.12f)
+                while (from < n - 1 && std::abs (v.reach[(std::size_t) from]) < 0.12f)
                     ++from;
                 while (to > from && std::abs (v.reach[(std::size_t) to]) < 0.12f)
                     --to;
-                if (to - from > 2)
-                    d.dashes (pts2.data() + from, to - from + 1, 1.0f, 4.0f, 4.0f, (float) std::fmod (lastNow * 10.0, 8.0), c.alpha (0.60f * a));
-                std::fill (ys.begin(), ys.end(), zero);
+                if (to - from < 3)
+                    continue;
+                for (int i = from; i <= to; ++i)
+                    heights[(std::size_t) i] = curveY (v.db[(std::size_t) i] + v.reach[(std::size_t) i]);
+                thin (xs, heights, from, to, 0.10f, 8.0f, keep);
+                const auto m = keep.size();
+                pts2.resize (m);
+                ys.resize (m);
+                tints.resize (m);
+                tints2.resize (m);
+                for (std::size_t i = 0; i < m; ++i)
+                {
+                    const auto j = (std::size_t) keep[i];
+                    pts2[i] = { xs[j], heights[j] };
+                    ys[i] = curveY (v.db[j]);
+                    const float t = std::clamp (std::abs (pts2[i].y - ys[i]) / 18.0f, 0.0f, 1.0f);
+                    tints[i] = c.alpha (0.17f * a * t);
+                    tints2[i] = c.alpha (0.03f * a * t);
+                }
+                d.between (pts2.data(), ys.data(), (int) m, tints.data(), tints2.data());
+                d.dashes (pts2.data(), (int) m, 1.0f, 4.0f, 4.0f, (float) std::fmod (lastNow * 10.0, 8.0), c.alpha (0.60f * a));
             }
         }
 
@@ -429,7 +440,7 @@ void GraphScene::drawPhase (const GraphState& s)
     double last = 0.0;
     for (std::size_t i = 0; i < xs.size(); ++i)
     {
-        const double a = linear ? 0.0 : std::arg (natural ? design.analogResponse (hz[i]) : design.digitalResponse (hz[i])) * 180.0 / kPi;
+        const double a = linear ? 0.0 : std::arg (natural ? design.get().analogResponse (hz[i]) : design.get().digitalResponse (hz[i])) * 180.0 / kPi;
         if (! pts2.empty() && std::abs (a - last) > 180.0)
         {
             d.line (pts2.data(), (int) pts2.size(), 1.3f, &c, false);
@@ -454,11 +465,8 @@ void GraphScene::drawTotal (const GraphState&)
         return;
     const float head = plane.left + smooth (reveal) * (plane.width + 90.0f), zero = plane.y (0.0);
     const float dim = 1.0f - 0.62f * bypassShade;
-    pts.resize ((std::size_t) n);
-    pts2.resize ((std::size_t) n);
-    tints.resize ((std::size_t) n);
-    tints2.resize ((std::size_t) n);
     const bool pairs = placedUsed[1] || placedUsed[2] || placedUsed[3] || placedUsed[4];
+    heights.resize ((std::size_t) n);
     for (int p = kNumStereoModes - 1; p >= 0; --p)
     {
         if (! placedUsed[(std::size_t) p] || (pairs && p == 0))
@@ -467,30 +475,41 @@ void GraphScene::drawTotal (const GraphState&)
         const auto& still = placed[(std::size_t) p];
         const auto mode = static_cast<StereoMode> (p);
         const bool secondary = mode == StereoMode::Side || mode == StereoMode::Right;
-        for (int i = 0; i < n; ++i)
-        {
-            const auto j = (std::size_t) i;
-            const float y = curveY (now[j]);
-            pts[j] = { xs[j], y };
-            const float a = std::clamp ((head - xs[j]) / 90.0f, 0.0f, 1.0f) * edgeFade (y) * dim;
-            // White heat with the colour of the place; further from 0 dB, more colour.
-            const float colour = secondary ? 1.0f : 0.30f + 0.30f * std::clamp (std::abs (y - zero) / 90.0f, 0.0f, 1.0f);
-            const auto base = pairs ? placementColour (mode, colourBlind) : Rgba { 1.0f, 1.0f, 1.0f, 1.0f }.mix (colourAt (hz[j]), colour);
-            tints[j] = base.bright (1.10f).alpha (a * (secondary ? 0.85f : 1.0f));
-            tints2[j] = (pairs ? base : colourAt (hz[j])).alpha ((pairs ? (secondary ? 0.16f : 0.22f) : 0.34f) * a);
-        }
-        d.glow (pts.data(), n, 17.0f, tints2.data(), true);
+        auto outline = [&] (const std::vector<float>& db, std::vector<Pt>& to) {
+            for (int i = 0; i < n; ++i)
+                heights[(std::size_t) i] = curveY (db[(std::size_t) i]);
+            thin (xs, heights, 0, n - 1, 0.04f, 7.0f, keep);
+            to.resize (keep.size());
+            for (std::size_t i = 0; i < keep.size(); ++i)
+                to[i] = { xs[(std::size_t) keep[i]], heights[(std::size_t) keep[i]] };
+        };
         if (dynamicNow)
         {
-            for (int i = 0; i < n; ++i)
-                pts2[(std::size_t) i] = { xs[(std::size_t) i], curveY (still[(std::size_t) i]) };
+            outline (still, pts2);
             const auto c = kInk.alpha (0.36f * dim);
-            d.line (pts2.data(), n, 1.0f, &c, false);
+            d.line (pts2.data(), (int) pts2.size(), 1.0f, &c, false);
         }
-        d.line (pts.data(), n, secondary ? 1.9f : 2.5f, tints.data(), true);
+        outline (now, pts);
+        const auto m = pts.size();
+        tints.resize (m);
+        tints2.resize (m);
+        for (std::size_t i = 0; i < m; ++i)
+        {
+            const float y = pts[i].y, away = std::abs (y - zero);
+            const float a = std::clamp ((head - pts[i].x) / 90.0f, 0.0f, 1.0f) * edgeFade (y) * dim;
+            // White heat with the colour of the place; further from 0 dB, more colour.
+            const float colour = secondary ? 1.0f : 0.30f + 0.30f * std::clamp (away / 90.0f, 0.0f, 1.0f);
+            const float works = 0.42f + 0.58f * smooth (away / 46.0f); // where it changes nothing it stays quiet
+            const auto place = colourAt (hz[(std::size_t) keep[i]]);
+            const auto base = pairs ? placementColour (mode, colourBlind) : Rgba { 1.0f, 1.0f, 1.0f, 1.0f }.mix (place, colour);
+            tints[i] = base.bright (0.62f + 0.48f * works).alpha (a * (secondary ? 0.85f : 1.0f));
+            tints2[i] = (pairs ? base : place).alpha ((pairs ? (secondary ? 0.16f : 0.22f) : 0.34f) * a * works);
+        }
+        d.glow (pts.data(), (int) m, 17.0f, tints2.data(), true);
+        d.line (pts.data(), (int) m, secondary ? 1.9f : 2.5f, tints.data(), true);
         if (pairs)
         {
-            const auto j = (std::size_t) (n - 1);
+            const auto j = m - 1;
             d.text (Font::Tiny, stereoModeName (mode), pts[j].x - 34.0f, std::clamp (pts[j].y + (secondary ? 17.0f : -9.0f), plane.top + 12.0f, plane.bottom() - 6.0f), placementColour (mode, colourBlind).alpha (0.9f * dim), Align::Right);
         }
     }
@@ -520,7 +539,7 @@ void GraphScene::drawNodes (double now, const GraphState& s)
             if (s.removing && s.held[(std::size_t) k])
                 c = { 1.0f, 0.30f, 0.28f, 1.0f };
             // Light around it, a dark halo that separates it from the curves, the glass, its reflections.
-            d.softLight (at, r * (3.6f + 1.6f * strength), c.alpha ((0.28f + 0.38f * strength) * bright * shown));
+            d.softLight (at, r * (3.6f + 1.4f * strength), c.alpha ((0.24f + 0.24f * strength) * bright * shown));
             d.disc ({ at.x, at.y + 1.0f }, r + 2.4f, { 0.01f, 0.012f, 0.02f, 0.72f * shown }, { 0.01f, 0.012f, 0.02f, 0.10f * shown });
             const auto core = v.active > 0.5f ? c.mix ({ 1.0f, 1.0f, 1.0f, 1.0f }, 0.30f + 0.20f * strength).bright (1.12f) : Rgba { 0.20f, 0.22f, 0.27f, 1.0f };
             const auto rim = v.active > 0.5f ? c.bright (0.52f) : Rgba { 0.10f, 0.11f, 0.14f, 1.0f };
@@ -705,7 +724,7 @@ void GraphScene::drawMarks (double now, const GraphState& s)
             d.rectSides (x0, plane.top, mid - x0, plane.height, tone.alpha (0.0f), tone.alpha (0.05f + 0.07f * hot));
             d.rectSides (mid, plane.top, x1 - mid, plane.height, tone.alpha (0.05f + 0.07f * hot), tone.alpha (0.0f));
         }
-        const float top = plane.top + 26.0f + (resonance ? 0.0f : 24.0f);
+        const float top = markY (plane, m.kind);
         d.line ({ x, top + 8.0f }, { x, y }, 1.0f + 0.6f * hot, tone.alpha ((0.30f + 0.35f * hot) * strength));
         d.softLight ({ x, y }, 20.0f + 10.0f * beat, tone.alpha ((0.40f + 0.4f * hot) * strength));
         d.softLight ({ x, top }, 18.0f + 14.0f * hot, tone.alpha (0.45f + 0.4f * hot));

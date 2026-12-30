@@ -14,6 +14,10 @@ set_target_properties(zygote_eq_perf PROPERTIES FOLDER "ZYGOTE EQ")
 if (ZYGOTE_EQ_HAS_PLUGIN)
     add_executable(zygote_eq_ui_snapshot UISnapshot/Main.cpp UISnapshot/HiddenDesktop.cpp)
     target_link_libraries(zygote_eq_ui_snapshot PRIVATE zygote_eq_plugin_shared)
+    if (MSVC) # symbols, for the stack it prints when something goes wrong
+        target_compile_options(zygote_eq_ui_snapshot PRIVATE /Zi)
+        target_link_options(zygote_eq_ui_snapshot PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+    endif()
     set_target_properties(zygote_eq_ui_snapshot PROPERTIES FOLDER "ZYGOTE EQ")
 
     # zygote_eq_bench: comparative measurement of VST3 equalizers through one JUCE host (docs/COMPARISON.md).

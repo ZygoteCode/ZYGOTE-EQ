@@ -3,7 +3,7 @@
 //
 //   zygote_eq_ui_snapshot <out.png> [width height] [scale] [state]
 //
-// state: plain, node (a dynamic band with its read-out), drag, wheel, add (the menu on the empty graph), help, sketch, browser,
+// state: birth, death (moments of the animations), plain, node (a dynamic band with its read-out), drag, wheel, add (the menu on the empty graph), help, sketch, browser,
 // piano, assist, match, gpu (drawn by the graphics card in a window on a hidden desktop, with the rate), placed (mid and side), linear, empty, safe (colour-blind palette). The mouse is moved, pressed and
 // turned through the same code as in a host.
 
@@ -81,8 +81,15 @@ int main (int argc, char** argv)
     const bool gpu = state.startsWith ("gpu");
     if (gpu && argc < 7)
         return runOnHiddenDesktop ("hidden", 40);
+    juce::SystemStats::setApplicationCrashHandler ([] (void*) {
+        std::printf ("CRASH\n%s\n", juce::SystemStats::getStackBacktrace().toRawUTF8());
+        std::fflush (stdout);
+        std::_Exit (99);
+    });
     juce::ScopedJuceInitialiser_GUI juceInit;
-    presets::PresetManager::setRootDirectoryOverride (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("zygote_eq_snapshot"));
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("zygote_eq_snapshot_" + state);
+    folder.deleteRecursively();
+    presets::PresetManager::setRootDirectoryOverride (folder);
     ZygoteEqProcessor processor;
     auto& model = processor.getBandModel();
     int dynamicBand = -1;
@@ -132,6 +139,9 @@ int main (int argc, char** argv)
         }
     };
 
+    if (state == "many")
+        for (int k = processor.getBandModel().numUsed(); k < dsp::kNumBands; ++k)
+            model.add (band (static_cast<dsp::BandShape> (k % 3), 25.0 * std::pow (1.23, k), k % 2 == 0 ? 3.0 : -3.0, 1.0 + 0.2 * k, 12 + 12 * (k % 8)));
     std::unique_ptr<juce::AudioProcessorEditor> made (processor.createEditorAndMakeActive());
     auto* editor = dynamic_cast<ZygoteEqEditor*> (made.get());
     editor->setSize (width, height);
@@ -153,6 +163,40 @@ int main (int argc, char** argv)
         });
         juce::Image grabbed;
         double rate = 0.0, ms = 0.0;
+        // gpu_many: two more plug-ins with their editors, one of them opened and closed and resized all the time.
+        std::vector<std::unique_ptr<ZygoteEqProcessor>> others;
+        std::vector<std::unique_ptr<juce::AudioProcessorEditor>> windows;
+        struct Stress final : juce::Timer
+        {
+            std::function<void()> work;
+            void timerCallback() override { work(); }
+        } stress;
+        if (state == "gpu_many")
+        {
+            for (int i = 0; i < 2; ++i)
+            {
+                others.push_back (std::make_unique<ZygoteEqProcessor>());
+                others.back()->getBandModel().add (band (dsp::BandShape::Bell, 500.0 + 2000.0 * i, 5.0, 1.0));
+                others.back()->prepareToPlay (fs, block);
+                windows.emplace_back (others.back()->createEditorAndMakeActive());
+                windows.back()->addToDesktop (0);
+                windows.back()->setVisible (true);
+            }
+            stress.work = [&, step = 0]() mutable {
+                ++step;
+                if (step % 4 == 0)
+                    windows[0]->setSize (900 + 60 * (step % 11), 500 + 30 * (step % 7));
+                if (step % 9 == 0)
+                {
+                    others[1]->editorBeingDeleted (windows[1].get()); // as a host does
+                    windows[1].reset();
+                    windows[1].reset (others[1]->createEditorAndMakeActive());
+                    windows[1]->addToDesktop (0);
+                    windows[1]->setVisible (true);
+                }
+            };
+            stress.startTimer (70);
+        }
         juce::Timer::callAfterDelay (1500, [&] {
             const auto at = editor->graph().interaction().nodeAt (std::max (0, dynamicBand));
             editor->graph().interaction().mouseMove (at, {});
@@ -167,6 +211,11 @@ int main (int argc, char** argv)
         std::printf ("%s | %.0f pictures per second, %.2f ms each | gpu %d\n", editor->graph().getGraphicsInfo().toRawUTF8(), rate, ms, (int) editor->graph().isUsingGpu());
         run = false;
         audio.join();
+        stress.stopTimer();
+        for (std::size_t i = 0; i < windows.size(); ++i)
+            others[i]->editorBeingDeleted (windows[i].get());
+        windows.clear();
+        processor.editorBeingDeleted (made.get());
         made.reset();
         if (grabbed.isNull())
             return 4;
@@ -239,17 +288,58 @@ int main (int argc, char** argv)
     if (state == "empty" || state == "plain" || state == "linear")
         mouse.mouseMove ({ plane.x (900.0), plane.y (0.05 + (state == "empty" ? 0.0 : mouse.state().plane.db (plane.middle()))) }, none);
     if (state == "browser")
+    {
         editor->openPresetBrowser();
-    for (int i = 0; i < 40; ++i)
+        if (processor.getPresetManager().getPresets().size() > 40)
+            processor.getPresetManager().load (21);
+    }
+    int settle = 40;
+    if (state == "birth" || state == "death")
+    {
+        // A moment of the animation: a new band 0.12 s after it appeared, a removed one 0.10 s after it went.
+        const Pt at { plane.x (900.0), plane.y (6.0) };
+        if (state == "birth")
+            mouse.mouseDoubleClick (at, {});
+        else
+        {
+            mouse.select (2);
+            mouse.removeSelection();
+        }
+        settle = 5;
+    }
+    for (int i = 0; i < settle; ++i)
     {
         play (0.015);
         editor->graph().drawNow (1, 0.25f);
     }
-    const auto image = editor->drawPicture (30, scale);
-    std::printf ("%s\n", editor->graph().getGraphicsInfo().toRawUTF8());
+    const auto image = editor->drawPicture (settle == 40 ? 30 : 2, scale);
+    if (state == "many")
+    {
+        // Every band on the move: what one picture costs on the thread that draws.
+        ui::GraphScene scene (processor);
+        render::Atlas atlas;
+        atlas.build (1.0f);
+        render::Frame frame (atlas);
+        double now = 1.0;
+        for (int i = 0; i < 30; ++i)
+            scene.frame (now += 0.005, mouse.state(), frame, 1.0f);
+        double total = 0.0, worst = 0.0;
+        for (int i = 0; i < 200; ++i)
+        {
+            for (int k = 0; k < dsp::kNumBands; ++k)
+                model.set (k, params::Field::Gain, 6.0 * std::sin (0.05 * i + k));
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            scene.frame (now += 0.005, mouse.state(), frame, 1.0f);
+            const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            total += ms;
+            worst = std::max (worst, ms);
+        }
+        std::printf ("32 bands moving: %.2f ms a picture, worst %.2f ms, %d triangles\n", total / 200.0, worst, (int) frame.scene.getIndices().size() / 3);
+    }
     out.deleteFile();
     juce::FileOutputStream stream (out);
     const bool ok = juce::PNGImageFormat().writeImageToStream (image, stream);
+    processor.editorBeingDeleted (made.get());
     made.reset();
     return ok ? 0 : 1;
 }

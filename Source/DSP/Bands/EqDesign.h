@@ -53,6 +53,24 @@ struct EqDesign
 
 [[nodiscard]] EqDesign makeDesign (const EqParameters& p, double fs) noexcept;
 
+/** The design of a setting that moves (the graph): the same result as makeDesign, but only the bands that changed
+    since the last call are designed again. */
+class DesignFollower
+{
+public:
+    const EqDesign& update (const EqParameters& p, double fs) noexcept;
+    /** The band was designed again in the last update. */
+    [[nodiscard]] bool changed (int band) const noexcept { return renewed[(std::size_t) band]; }
+    [[nodiscard]] const EqDesign& get() const noexcept { return design; }
+
+private:
+    EqDesign design;
+    std::array<BandSettings, kNumBands> made {};
+    std::array<double, kNumBands> madeGain {}, madeQ {};
+    std::array<bool, kNumBands> renewed {};
+    double madeRate = 0.0;
+};
+
 /** Order of the stages of a stereo setting, in every phase mode. */
 inline constexpr std::array<StereoMode, kNumStereoModes> kStageOrder { StereoMode::Stereo, StereoMode::Left, StereoMode::Right, StereoMode::Mid,
                                                                        StereoMode::Side };
