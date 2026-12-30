@@ -128,6 +128,7 @@ public:
     [[nodiscard]] bool phaseTargetReady() const noexcept;
     /** Linear and natural phase: what the last designed FIR really does (any thread but the audio thread). */
     void getLinearRealised (LinearPhaseEngine::Realised& out) const { linear.getRealised (out); }
+    [[nodiscard]] std::uint32_t linearRealisedVersion() const noexcept { return linear.realisedVersion(); }
 
 private:
     static constexpr int kMaxSections = kNumBands * kMaxBandSections;

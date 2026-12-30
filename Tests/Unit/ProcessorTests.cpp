@@ -30,7 +30,7 @@ TEST_CASE ("No band, or bands at rest, are a bit-exact pass-through", "[processo
     }
 }
 
-TEST_CASE ("The audio path realises exactly the displayed design", "[processor]")
+TEST_CASE ("The audio path realises exactly the displayed design", "[processor][one-to-one]")
 {
     std::mt19937 rng (5);
     for (int n = 0; n < 12; ++n)
@@ -50,9 +50,31 @@ TEST_CASE ("The audio path realises exactly the displayed design", "[processor]"
         {
             const double shown = d.magnitudeDb (f);
             if (shown > -60.0)
-                CHECK (responseDb (ir, f, fs) == Approx (shown).margin (0.02));
+                CHECK (responseDb (ir, f, fs) == Approx (shown).margin (0.002));
         }
     }
+}
+
+TEST_CASE ("Zero latency: the phase of the analog filter, nothing shifted or inverted", "[processor][one-to-one]")
+{
+    const double fs = 48000.0;
+    double worst = 0.0, at = 0.0;
+    for (const auto& p : { vocalSetting(), setting ({ band (BandShape::Bell, 3000.0, 9.0, 1.0), band (BandShape::Bell, 8000.0, -9.0, 1.4) }),
+                           setting ({ band (BandShape::HighShelf, 6000.0, 8.0, 0.7071), band (BandShape::LowShelf, 200.0, -8.0, 0.7071) }) })
+    {
+        const auto d = makeDesign (p, fs);
+        for (double f = 100.0; f <= 10000.0; f *= 1.1)
+        {
+            const double e = std::abs (std::arg (d.digitalResponse (f) / d.analogResponse (f))) * 180.0 / kPi;
+            if (e > worst)
+            {
+                worst = e;
+                at = f;
+            }
+        }
+    }
+    INFO ("largest phase difference from the analog filters up to 10 kHz: " << worst << " degrees at " << at << " Hz");
+    CHECK (worst < 6.0);
 }
 
 TEST_CASE ("Placements act on their part of the signal, in every phase mode", "[processor][placement]")

@@ -47,8 +47,8 @@ namespace
                  2.0 * (d0 - d2 * k2) * inv, (d2 * k2 - d1 * k + d0) * inv };
     }
 
-    /** Solves an n x n system (n <= 4) in place, partial pivoting. */
-    bool solveSmall (double (&a)[4][4], double (&b)[4], int n) noexcept
+    /** Solves an n x n system (n <= 5) in place, partial pivoting. */
+    bool solveSmall (double (&a)[5][5], double (&b)[5], int n) noexcept
     {
         for (int c = 0; c < n; ++c)
         {
@@ -154,6 +154,15 @@ namespace
             }
             m0 = (a.n0 / a.d0) * (a.n0 / a.d0);
             nyquistPower = a.magnitudeSquared (0.5 * fs / hz);
+            // At the band's own frequency the response is exact, not fitted: what the graph shows there is what plays.
+            anchored = hz < pts.top;
+            if (anchored)
+            {
+                const double x0 = tanHalfSquared (hz, fs) / t0, power = a.magnitudeSquared (1.0);
+                anchor = { x0, x0 * x0, -power * x0, -power * x0 * x0 };
+                anchorValue = power - m0;
+                anchorPower = power;
+            }
             const auto blt = bilinear (a, hz, fr, t0);
             prior = { blt.n[1], blt.n[2], blt.d[1], blt.d[2] };
             // No resonance sharper than about 1.4 times the section's own (or Q 1.1 for flat ones).
@@ -177,12 +186,16 @@ namespace
                 if (! setDenominator (t, w))
                     break;
             }
+            land (t);
             if (feasible (t))
                 return ratio (t);
 
             // Constrained candidates: the second-order term of the denominator held at fractions of the bilinear one.
             Unknowns best = prior;
-            double bestError = worstRatio (prior);
+            land (best);
+            if (! feasible (best))
+                best = prior;
+            double bestError = worstRatio (best);
             Gram g0;
             accumulate (first, g0);
             for (double c : { 6.0, 3.0, 1.5, 0.8, 0.4, 0.2, 0.1, 0.05, 0.025, 0.01, 0.003, 0.0 })
@@ -208,6 +221,7 @@ namespace
                         g = {};
                         accumulate (next, g);
                     }
+                    land (u);
                     if (! feasible (u))
                         continue;
                     const double e = worstRatio (u);
@@ -277,14 +291,15 @@ namespace
                     g.a[r][c] = g.a[c][r];
         }
 
-        /** Least squares over the unknowns in `mask`, the others held at `fixed`; each column scaled to unit norm. */
+        /** Least squares over the unknowns in `mask`, the others held at `fixed`, with the response at the band's
+            frequency held exactly (a Lagrange multiplier); each column scaled to unit norm. */
         Unknowns leastSquares (const Gram& g, unsigned mask, const Unknowns& fixed) const noexcept
         {
             int col[4], n = 0;
             for (int c = 0; c < 4; ++c)
                 if ((mask >> c) & 1u)
                     col[n++] = c;
-            double a[4][4] {}, b[4] {}, s[4] {};
+            double a[5][5] {}, b[5] {}, s[4] {};
             for (int i = 0; i < n; ++i)
                 s[i] = g.a[col[i]][col[i]] > 0.0 ? 1.0 / std::sqrt (g.a[col[i]][col[i]]) : 1.0;
             for (int i = 0; i < n; ++i)
@@ -297,12 +312,39 @@ namespace
                 for (int j = 0; j < n; ++j)
                     a[i][j] = g.a[col[i]][col[j]] * s[i] * s[j] + (i == j ? kLambda : 0.0);
             }
+            int size = n;
+            if (anchored)
+            {
+                double y = anchorValue, largest = 0.0;
+                for (int c = 0; c < 4; ++c)
+                    if (! ((mask >> c) & 1u))
+                        y -= anchor[(std::size_t) c] * fixed[(std::size_t) c];
+                for (int i = 0; i < n; ++i)
+                    largest = std::max (largest, std::abs (anchor[(std::size_t) col[i]] * s[i]));
+                if (largest > 0.0)
+                {
+                    for (int i = 0; i < n; ++i)
+                        a[i][n] = a[n][i] = anchor[(std::size_t) col[i]] * s[i] / largest;
+                    b[n] = y / largest;
+                    ++size;
+                }
+            }
             Unknowns t = fixed;
-            if (! solveSmall (a, b, n))
+            if (! solveSmall (a, b, size))
                 return prior;
             for (int i = 0; i < n; ++i)
                 t[(std::size_t) col[i]] = b[i] * s[i];
             return t;
+        }
+
+        /** Rounding in the solve leaves the anchor exact to about 1e-9; scaling the numerator would move DC, so the
+            last bit goes into b1 (it exists in every section fitted here). */
+        void land (Unknowns& t) const noexcept
+        {
+            if (! anchored)
+                return;
+            const double x0 = anchor[0];
+            t[0] = (anchorPower * (1.0 + x0 * (t[2] + x0 * t[3])) - m0) / x0 - x0 * t[1];
         }
 
         /** Largest ratio between the fitted and the wanted power at the points (1 = exact). */
@@ -326,7 +368,9 @@ namespace
         std::array<double, kMaxPoints> x {}, m {};
         int count = 0;
         double m0 = 1.0, nyquistPower = 1.0, t0 = 1.0, boundN = -1.2, boundD = -1.2;
-        Unknowns prior {};
+        bool anchored = false;
+        double anchorValue = 0.0, anchorPower = 1.0;
+        Unknowns prior {}, anchor {};
     };
 
     /** Double zero at DC kept; the denominator matched at Nyquist and fitted below it. */
@@ -359,16 +403,41 @@ namespace
         r1 += lambda * s11 * prior1;
         s00 *= 1.0 + lambda;
         s11 *= 1.0 + lambda;
-        const double det = s00 * s11 - s01 * s01;
-        double c0 = det > 0.0 ? (r0 * s11 - r1 * s01) / det : prior0, c1 = det > 0.0 ? (r1 * s00 - r0 * s01) / det : prior1;
-        if (! (c0 > 1.0e-6 * prior0) || ! std::isfinite (c0 + c1))
+        const double qd = std::sqrt (d2) / d1, c2 = 1.0 / atNyquist;
+        const double sharpest = std::min (-2.0 + 0.5 / (qd * qd), -1.2);
+        double c0 = prior0, c1 = prior1;
+        if (hz < pts.top)
         {
-            c0 = 1.0e-3 * prior0;
-            c1 = (r1 - s01 * c0) / s11;
+            // Exact at the band's own frequency: c0 + c1 X0 = y0 leaves one unknown, c0.
+            const double x0 = tanHalfSquared (hz, fs) / t0;
+            const double y0 = x0 * x0 * (gain / a.magnitudeSquared (1.0) - c2);
+            // minimise s00 c0^2 + 2 s01 c0 c1 + s11 c1^2 - 2 r0 c0 - 2 r1 c1 with c1 = (y0 - c0) / X0
+            const double u = -1.0 / x0, v = y0 / x0;
+            const double den = s00 + 2.0 * s01 * u + s11 * u * u;
+            c0 = den > 0.0 ? (r0 + r1 * u - s01 * v - s11 * u * v) / den : prior0;
+            // Inside the region of stable sections without extra resonance: c1 >= sharpest sqrt(c0 c2), c0 > 0.
+            auto valid = [&] (double c) { return c > 1.0e-6 * prior0 && v + u * c >= sharpest * std::sqrt (c * c2); };
+            if (! valid (c0))
+            {
+                double lo = 1.0e-6 * prior0, hi = std::max (y0, lo);
+                c0 = std::clamp (c0, lo * 1.01, hi);
+                for (int i = 0; i < 60 && ! valid (c0); ++i)
+                    c0 = 0.5 * (c0 + lo * 1.01); // a smaller c0 always raises c1
+            }
+            c1 = v + u * c0;
         }
-        const double qd = std::sqrt (d2) / d1;
-        const double c2 = 1.0 / atNyquist;
-        c1 = std::max (c1, std::min (-2.0 + 0.5 / (qd * qd), -1.2) * std::sqrt (c0 * c2));
+        else
+        {
+            const double det = s00 * s11 - s01 * s01;
+            c0 = det > 0.0 ? (r0 * s11 - r1 * s01) / det : prior0;
+            c1 = det > 0.0 ? (r1 * s00 - r0 * s01) / det : prior1;
+            if (! (c0 > 1.0e-6 * prior0) || ! std::isfinite (c0 + c1))
+            {
+                c0 = 1.0e-3 * prior0;
+                c1 = (r1 - s01 * c0) / s11;
+            }
+            c1 = std::max (c1, sharpest * std::sqrt (c0 * c2));
+        }
         PowerRatio p;
         p.n = { 0.0, 0.0, gain };
         p.d = { c0, c1, c2 };
@@ -424,7 +493,7 @@ namespace
     {
         const double fp = hz * a.d0 / a.d1;
         const double fz = a.n0 > 0.0 && a.n1 > 0.0 ? hz * a.n0 / a.n1 : fp;
-        const double fm = std::clamp (std::sqrt (fp * fz), 1.0, 0.40 * fs);
+        const double fm = std::clamp (std::sqrt (fp * fz), 1.0, 0.4925 * fs);
         const double t0 = tanHalfSquared (fm, fs);
         const double m0 = (a.n0 / a.d0) * (a.n0 / a.d0), m1 = a.magnitudeSquared (fm / hz), mn = a.magnitudeSquared (0.5 * fs / hz);
         if (! (std::abs (m1 - mn) > 1.0e-12 * (m1 + mn)))

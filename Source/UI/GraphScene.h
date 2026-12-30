@@ -1,0 +1,188 @@
+#pragma once
+
+#include "DSP/Analysis/LiveSpectrum.h"
+#include "PluginProcessor/PluginProcessor.h"
+#include "Render/Frame.h"
+#include "UI/GraphState.h"
+
+#include <memory>
+#include <mutex>
+#include <vector>
+
+namespace zygote::eq::ui
+{
+/** A value on a spring: arrives fast, may swing a little. */
+struct Spring
+{
+    float x = 0.0f, v = 0.0f;
+    /** True while it moves. hertz: speed; damping 1: no overshoot. */
+    bool step (float target, double dt, float hertz, float damping) noexcept
+    {
+        const float w = 6.2831853f * hertz;
+        for (double left = std::min (dt, 0.1); left > 0.0; left -= 0.004)
+        {
+            const auto h = (float) std::min (left, 0.004);
+            v += h * (w * w * (target - x) - 2.0f * damping * w * v);
+            x += h * v;
+        }
+        if (std::abs (target - x) < 1.0e-3f && std::abs (v) < 1.0e-2f)
+        {
+            x = target;
+            v = 0.0f;
+            return false;
+        }
+        return true;
+    }
+};
+
+/** The moving picture of the equalizer (docs/GRAPH_EQ.md). One call of frame() per screen refresh, on the
+    thread that draws: it reads the parameters and the meters directly (atomics), so the picture never waits for
+    the message thread, and glides everything that changed towards its new place.
+
+    The curve is not an illustration: it is computed from the filters that play (EqDesign for the zero-latency
+    cascades, the measured taps for the linear and natural phase FIRs) plus what the dynamic bands do at this
+    moment. When nothing moves, what is drawn is exactly the response of the audio path. */
+class GraphScene
+{
+public:
+    explicit GraphScene (ZygoteEqProcessor& processor);
+
+    /** now: seconds, monotonic. */
+    void frame (double now, const GraphState& state, render::Frame& out, float scale);
+    /** Something still moved in the last picture: the next one will differ. */
+    [[nodiscard]] bool isMoving() const noexcept { return moving; }
+    /** Something changed since the last picture (parameters, audio): cheap, called while the picture rests. */
+    [[nodiscard]] bool hasNews() noexcept;
+
+    /** The curve as last drawn (tests, tools): dB at a frequency for a placement, linear between the drawn points. */
+    [[nodiscard]] double drawnCurveDb (double frequency, dsp::StereoMode placement = dsp::StereoMode::Stereo) const noexcept;
+    /** The spectrum of the output as last shown, for the message thread (peaks to grab). */
+    void copySpectrum (std::vector<float>& frequencies, std::vector<float>& db) const;
+
+private:
+    struct BandView
+    {
+        bool present = false, dying = false; // present: drawn (also while it disappears)
+        dsp::BandSettings shown;             // gliding values
+        dsp::BandSettings before;            // the shape it had before the last change of structure
+        float morph = 1.0f;                  // 0: before .. 1: shown
+        float life = 0.0f;                   // 0 absent .. 1 there
+        float hover = 0.0f, select = 0.0f, active = 1.0f, focus = 0.0f, handles = 0.0f;
+        Spring size;
+        float liveDb = 0.0f, levelDb = -120.0f, thresholdDb = -120.0f;
+        double bornAt = -10.0;
+        std::vector<float> db, delta, reach; // static curve, what the dynamics add now, the curve at full range
+        bool dynamic = false;
+    };
+    struct Spark
+    {
+        float x, y, vx, vy, age, life, size;
+        render::Rgba colour;
+    };
+    struct Wave
+    {
+        float x, y, age, size;
+        render::Rgba colour;
+    };
+
+    void readAudio (double now, double dt, const GraphState& s);
+    void glide (double now, double dt, const GraphState& s);
+    void computeCurves();
+    void computeSamples();
+    void computeCorrection (bool fir);
+    void drawBackground (double dt, const GraphState& s);
+    void drawGrid (const GraphState& s);
+    void drawSpectrum (const GraphState& s);
+    void drawBands (const GraphState& s);
+    void drawTotal (const GraphState& s);
+    void drawPhase (const GraphState& s);
+    void drawNodes (double now, const GraphState& s);
+    void drawHandles (const GraphState& s);
+    void drawGhost (double now, const GraphState& s);
+    void drawMarks (double now, const GraphState& s);
+    void drawSketch (const GraphState& s);
+    void drawHud (double dt, const GraphState& s);
+    void drawWheel (double now, double dt, const GraphState& s);
+    void drawMeters (double now, double dt, const GraphState& s);
+    void drawPiano (const GraphState& s);
+    void drawTexts (double now, double dt, const GraphState& s);
+    void drawHelp (double dt, const GraphState& s);
+    void drawEffects (double dt);
+
+    [[nodiscard]] double pointDb (const BandView& v) const noexcept; // height of the point
+    [[nodiscard]] render::Pt nodeAt (int band) const noexcept;
+    [[nodiscard]] float curveY (float db) const noexcept; // clamped just outside the plane
+    [[nodiscard]] float edgeFade (float y) const noexcept; // a curve that leaves the plane fades
+    [[nodiscard]] render::Rgba colourAt (double frequency) const noexcept { return frequencyColour (frequency, colourBlind); }
+    void burst (render::Pt at, render::Rgba colour);
+    /** value -> target; true while it moves. */
+    bool ease (float& value, float target, double dt, double tau) noexcept;
+
+    ZygoteEqProcessor& processor;
+    params::ParameterReader reader;
+    render::Frame* out = nullptr;
+
+    double lastNow = 0.0, startedAt = -1.0, sampleRate = 48000.0;
+    float reveal = 0.0f; // the opening
+    bool moving = true, colourBlind = false, motion = true;
+
+    GraphPlane plane; // gliding view
+    bool planeKnown = false;
+    std::array<BandView, (std::size_t) dsp::kNumBands> bands;
+    dsp::EqParameters live, shownParameters;
+    dsp::EqDesign design;
+    bool curvesDirty = true;
+
+    // Sample points of the curves: every two pixels, more around sharp bands, and exactly on every band.
+    std::vector<float> xs;
+    std::vector<double> hz, halfSine; // frequency and sin^2 (w / 2) of every point
+    std::array<std::vector<float>, (std::size_t) dsp::kNumStereoModes> placed, placedLive; // static, and with the dynamics
+    std::array<bool, (std::size_t) dsp::kNumStereoModes> placedUsed {};
+    std::unique_ptr<dsp::LinearPhaseEngine::Realised> realised;
+    std::uint32_t realisedVersion = 0;
+    std::array<std::vector<std::pair<double, float>>, (std::size_t) dsp::kNumStereoModes> correction; // (log f, dB): FIR minus its design
+    bool correctionValid = false;
+    float firShare = 0.0f; // 1: the drawn curve is the measured FIR
+    bool dynamicNow = false;
+
+    // Spectra: every two pixels.
+    dsp::LiveSpectrum pre, post, side;
+    std::vector<float> spectrumHz, fifo;
+    bool heardAudio = false;
+    mutable std::mutex spectrumLock;
+    std::vector<float> sharedHz, sharedDb;
+    double sharedAt = -1.0;
+
+    // Meters: input left and right, output left and right.
+    std::array<float, 4> meterDb { -120.0f, -120.0f, -120.0f, -120.0f }, meterHold { -120.0f, -120.0f, -120.0f, -120.0f };
+    std::array<double, 4> meterHoldAt {};
+    float peakDb = -120.0f, loudness = -120.0f, bypassShade = 0.0f, listenShade = 0.0f;
+    int meterResets = 0;
+
+    std::array<float, 6> aurora {};
+    float hudAlpha = 0.0f, helpAlpha = 0.0f, noticeAlpha = 0.0f, mouseLight = 0.0f, ghostAlpha = 0.0f, previewAlpha = 0.0f, flagAlpha = 0.0f;
+    Spring wheelOpen;
+    render::Pt light { -1000.0f, -1000.0f };
+    // The last read-out, menu, ghost and notice, to fade them out.
+    juce::Rectangle<float> hudBox;
+    std::vector<HudItem> hudItems;
+    std::vector<WheelItem> wheelItems;
+    std::vector<float> wheelHover, markHover;
+    render::Pt wheelAt;
+    juce::String wheelTitle, wheelDetail, noticeText;
+    dsp::BandSettings ghostBand;
+    render::Rgba hudColour;
+
+    std::vector<Spark> sparks;
+    std::vector<Wave> waves;
+    juce::Random random { 20261230 };
+
+    std::vector<render::Pt> pts, pts2;
+    std::vector<render::Rgba> tints, tints2;
+    std::vector<float> ys;
+};
+
+/** A small picture of a shape (menu, read-out). */
+void drawShapeIcon (render::DrawList& list, dsp::BandShape shape, float cx, float cy, float w, float h, float thickness, render::Rgba c);
+
+} // namespace zygote::eq::ui

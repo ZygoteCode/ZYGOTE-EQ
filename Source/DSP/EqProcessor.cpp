@@ -444,8 +444,8 @@ EqParameters EqProcessor::sanitised (const EqParameters& p) const noexcept
     {
         b.frequency = std::clamp (sanitise (b.frequency), kMinBandHz, kMaxBandHz);
         b.gainDb = std::clamp (sanitise (b.gainDb), -kMaxBandGainDb, kMaxBandGainDb);
-        b.q = std::clamp (sanitise (b.q), kMinBandQ, kMaxBandQ);
         b.shape = validEnum (b.shape, kNumBandShapes, BandShape::Bell);
+        b.q = std::clamp (sanitise (b.q), kMinBandQ, maxQFor (b.shape));
         b.slope = effectiveSlope (b.shape, std::clamp (b.slope, 6, kMaxSlope));
         b.placement = validEnum (b.placement, kNumStereoModes, StereoMode::Stereo);
         b.rangeDb = std::clamp (sanitise (b.rangeDb), -kMaxBandGainDb, kMaxBandGainDb);

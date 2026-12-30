@@ -1,5 +1,6 @@
 #include "PluginProcessor/PluginProcessor.h"
 
+#include "Parameters/LegacyState.h"
 #include "PluginEditor/PluginEditor.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -97,12 +98,11 @@ ZygoteEqProcessor::ZygoteEqProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
                           .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)),
       state (*this, &undoManager, "ZYGOTE_EQ_STATE", params::createParameterLayout()),
-      reader (state)
+      reader (state),
+      model (state, undoManager)
 {
     bypassParameter = dynamic_cast<juce::AudioParameterBool*> (state.getParameter (params::id::bypass));
     jassert (bypassParameter != nullptr);
-    for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
-        adaptiveOnRaw[(std::size_t) b] = state.getRawParameterValue (params::adaptiveId (b, params::adaptive::on));
     eq.setParameters (reader.read());
     analyzerPre.prepare (1 << 15);
     analyzerSc.prepare (1 << 15);
@@ -279,9 +279,9 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     {
         // Offline rendering: designs happen here, so the render does not depend on thread timing.
         std::lock_guard<std::mutex> lock (serviceMutex);
-        eq.serviceLinearPhase (groupParameters (p, 0), serviceSolver);
+        eq.serviceLinearPhase (groupParameters (p, 0));
         for (size_t g = 1; g < groups.size() && g - 1 < groupEq.size(); ++g)
-            groupEq[g - 1]->serviceLinearPhase (groupParameters (p, (int) g), serviceSolver);
+            groupEq[g - 1]->serviceLinearPhase (groupParameters (p, (int) g));
     }
     // Surround: every group switches its latency in the same block (when all of them are ready).
     bool gate = eq.phaseTargetReady();
@@ -289,9 +289,8 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         gate = gate && groupEq[g]->phaseTargetReady();
     eq.setSwitchGate (gate || groupEq.empty());
     eq.setParameters (groupParameters (p, 0));
-    eq.setAudition (auditionOn.load (std::memory_order_relaxed), auditionFreq.load (std::memory_order_relaxed),
-                    auditionQ.load (std::memory_order_relaxed));
-    eq.setAdaptiveListen (adaptiveListenBand.load (std::memory_order_relaxed), adaptiveListenDelta.load (std::memory_order_relaxed));
+    const auto listening = getListening();
+    eq.setListening (listening);
     {
         float* mainPointers[2] = { buffer.getWritePointer (mainGroup.channel[0]),
                                    buffer.getWritePointer (mainGroup.count > 1 ? mainGroup.channel[1] : mainGroup.channel[0]) };
@@ -307,72 +306,30 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         float* pointers[2] = { buffer.getWritePointer (grp.channel[0]), buffer.getWritePointer (grp.channel[1]) };
         e.setSwitchGate (gate);
         e.setParameters (groupParameters (p, (int) g));
-        e.setAudition (auditionOn.load (std::memory_order_relaxed), auditionFreq.load (std::memory_order_relaxed),
-                       auditionQ.load (std::memory_order_relaxed));
-        e.setAdaptiveListen (adaptiveListenBand.load (std::memory_order_relaxed), adaptiveListenDelta.load (std::memory_order_relaxed));
+        e.setListening (listening);
         e.setGainCompFollow (true, gcDb); // linked levels: the front pair's gain compensation for every channel
         e.process (pointers, grp.count, numSamples, sidechainChannels > 0 ? sidechain : nullptr, sidechainChannels);
     }
-    collectLearning (numSamples);
     publish (haveCopy ? inputCopy : buffer, buffer, totalChannels, channels, haveCopy ? numSamples : 0, sidechain, sidechainChannels);
 }
 
-void ZygoteEqProcessor::startLearning (int band, double seconds)
+void ZygoteEqProcessor::setListening (const dsp::Listening& l) noexcept
 {
-    learnBand.store (-1);
-    for (auto& bin : learnHistogram)
-        bin.store (0);
-    learnCollected.store (0);
-    learnNeeded.store (juce::jmax (1, (int) (seconds * (getSampleRate() > 0.0 ? getSampleRate() : 48000.0))));
-    learnBand.store (juce::jlimit (-1, dsp::kNumAdaptiveBands - 1, band));
+    listenHz.store (l.frequency);
+    listenQ.store (l.q);
+    listenBand.store (l.band);
+    listenMode.store (static_cast<int> (l.mode));
 }
 
-ZygoteEqProcessor::LearnStatus ZygoteEqProcessor::getLearnStatus() const noexcept
+dsp::Listening ZygoteEqProcessor::getListening() const noexcept
 {
-    LearnStatus s;
-    s.band = learnBand.load();
-    s.progress = juce::jlimit (0.0f, 1.0f, (float) learnCollected.load() / (float) juce::jmax (1, learnNeeded.load()));
-    return s;
-}
-
-double ZygoteEqProcessor::learnedPercentileDb (double fraction) const noexcept
-{
-    std::uint64_t total = 0;
-    for (const auto& bin : learnHistogram)
-        total += bin.load();
-    if (total == 0)
-        return std::numeric_limits<double>::quiet_NaN();
-    const double wanted = juce::jlimit (0.0, 1.0, fraction) * (double) total;
-    std::uint64_t cumulative = 0;
-    for (int i = 0; i < kLearnBins; ++i)
-    {
-        cumulative += learnHistogram[(std::size_t) i].load();
-        if ((double) cumulative >= wanted)
-            return -120.0 + 0.25 * (i + 0.5);
-    }
-    return -120.0 + 0.25 * kLearnBins;
-}
-
-void ZygoteEqProcessor::collectLearning (int numSamples) noexcept
-{
-    // Audio thread: one reading per block (the detector already averages over 5 .. 500 ms), only while
-    // the band is on (an idle band does not detect) and the input is not silent.
     constexpr auto relaxed = std::memory_order_relaxed;
-    const int band = learnBand.load (relaxed);
-    if (band < 0 || band >= dsp::kNumAdaptiveBands)
-        return;
-    const int collected = learnCollected.load (relaxed);
-    if (collected >= learnNeeded.load (relaxed) || adaptiveOnRaw[(std::size_t) band] == nullptr
-        || adaptiveOnRaw[(std::size_t) band]->load (relaxed) < 0.5f)
-        return;
-    const auto& t = eq.getBlockTelemetry();
-    if (t.inputRmsDb < -70.0f)
-        return;
-    const float level = t.adaptiveLevelDb[(std::size_t) band];
-    const int bin = juce::jlimit (0, kLearnBins - 1, (int) std::floor ((level + 120.0f) * 4.0f));
-    auto& slot = learnHistogram[(std::size_t) bin];
-    slot.store (slot.load (relaxed) + 1u, relaxed);
-    learnCollected.store (collected + numSamples, relaxed);
+    dsp::Listening l;
+    l.mode = static_cast<dsp::Listening::Mode> (juce::jlimit (0, 3, listenMode.load (relaxed)));
+    l.band = listenBand.load (relaxed);
+    l.frequency = listenHz.load (relaxed);
+    l.q = listenQ.load (relaxed);
+    return l;
 }
 
 int ZygoteEqProcessor::parameterIndex (const juce::String& parameterId) const
@@ -500,15 +457,14 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
     meters.inputRmsDb.store (t.inputRmsDb, relaxed);
     meters.outputRmsDb.store (t.outputRmsDb, relaxed);
     meters.numChannels.store (juce::jmax (1, numChannels), relaxed);
-    for (int k = 0; k < dsp::kNumAdaptiveBands; ++k)
+    for (int k = 0; k < dsp::kNumBands; ++k)
     {
-        meters.adaptiveGainDb[(std::size_t) k].store (t.adaptiveGainDb[(std::size_t) k], relaxed);
-        meters.adaptiveLevelDb[(std::size_t) k].store (t.adaptiveLevelDb[(std::size_t) k], relaxed);
+        meters.bandGainDb[(std::size_t) k].store (t.bandGainDb[(std::size_t) k], relaxed);
+        meters.bandLevelDb[(std::size_t) k].store (t.bandLevelDb[(std::size_t) k], relaxed);
+        meters.bandThresholdDb[(std::size_t) k].store (t.bandThresholdDb[(std::size_t) k], relaxed);
     }
-    meters.gainCompDb.store (t.gainCompDb, relaxed);
-    for (int k = 0; k < dsp::kMaxBands; ++k)
-        meters.dynamicGainDb[(std::size_t) k].store (t.dynamicGainDb[(std::size_t) k], relaxed);
     meters.dynamicsActive.store (t.dynamicsActive, relaxed);
+    meters.gainCompDb.store (t.gainCompDb, relaxed);
     meters.playingLatency.store (t.latencySamples, relaxed);
     meters.linearPlaying.store (t.linearPlaying, relaxed);
     meters.naturalPlaying.store (t.naturalPlaying, relaxed);
@@ -555,16 +511,13 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
     };
     // The mono mixdowns only when something reads them (display, analysis, capture, masking).
     const bool analysis = resonanceOn.load (relaxed) || problemsOn.load (relaxed);
-    const bool capture = captureSrc.load (relaxed) || captureRef.load (relaxed);
+    const bool captureOutput = captureSrc.load (relaxed);
     const bool masking = MaskingRegistry::instance().watched();
-    if (display || analysis || capture)
+    const bool captureInput = captureRef.load (relaxed) && ! captureRefSidechain.load (relaxed);
+    if (display || captureInput)
         mono (input);
     if (display)
         analyzerPre.push (monoScratch.data(), numSamples);
-    if (resonanceOn.load (relaxed) || problemsOn.load (relaxed))
-        analysisRing.push (monoScratch.data(), numSamples);
-    if (captureSrc.load (relaxed))
-        matchSrcRing.push (monoScratch.data(), numSamples);
     if (captureRef.load (relaxed))
     {
         if (! captureRefSidechain.load (relaxed))
@@ -581,10 +534,15 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
             matchRefRing.push (scMono.data(), numSamples);
         }
     }
-    if (display || masking)
+    if (display || masking || analysis || captureOutput)
         mono (output);
     if (display)
         analyzerPost.push (monoScratch.data(), numSamples);
+    // The detectors and the match hear what comes out: a corrected problem disappears from the list.
+    if (analysis)
+        analysisRing.push (monoScratch.data(), numSamples);
+    if (captureOutput)
+        matchSrcRing.push (monoScratch.data(), numSamples);
     if (masking)
         maskRing.push (monoScratch.data(), numSamples); // what the other instances see of this one
     if (display && sidechainSpectrum.load (relaxed) && sidechainChannels > 0 && (int) scSpectrumMono.size() >= numSamples)
@@ -644,9 +602,9 @@ bool ZygoteEqProcessor::serviceDesigns()
         p.gainComp = dsp::GainCompMode::Program;
         p.gainCompLoudness = true;
     }
-    bool worked = eq.serviceLinearPhase (groupParameters (p, 0), serviceSolver);
+    bool worked = eq.serviceLinearPhase (groupParameters (p, 0));
     for (size_t g = 1; g < groups.size() && g - 1 < groupEq.size(); ++g)
-        worked = groupEq[g - 1]->serviceLinearPhase (groupParameters (p, (int) g), serviceSolver) || worked;
+        worked = groupEq[g - 1]->serviceLinearPhase (groupParameters (p, (int) g)) || worked;
     return worked;
 }
 
@@ -786,29 +744,6 @@ std::vector<dsp::ProblemFinder::Finding> ZygoteEqProcessor::getProblems (double&
     return finder.findings();
 }
 
-void ZygoteEqProcessor::setAudition (bool on, double frequencyHz, double q) noexcept
-{
-    auditionFreq.store (frequencyHz);
-    auditionQ.store (q);
-    auditionOn.store (on);
-}
-
-void ZygoteEqProcessor::setAdaptiveListen (int band, bool delta) noexcept
-{
-    adaptiveListenDelta.store (delta);
-    adaptiveListenBand.store (band >= 0 && band < dsp::kNumAdaptiveBands ? band : -1);
-}
-
-bool ZygoteEqProcessor::getProgrammeBandLevels (std::array<double, dsp::ProblemFinder::kBands>& levelsDb)
-{
-    std::lock_guard<std::mutex> lock (analysisMutex);
-    if (finder.analysedSeconds() < 1.0)
-        return false;
-    (void) finder.findings(); // refreshes the band levels
-    levelsDb = finder.bandLevelsDb();
-    return true;
-}
-
 //==================================================================================================
 void ZygoteEqProcessor::setMatchCapture (bool reference, bool referenceFromSidechain, bool source) noexcept
 {
@@ -866,29 +801,36 @@ void ZygoteEqProcessor::setMatchSettings (const dsp::SpectrumMatcher::Settings& 
     matchSettings = s;
 }
 
-bool ZygoteEqProcessor::applyMatch (const dsp::SpectrumMatcher::Settings& s)
+dsp::CurveFit ZygoteEqProcessor::fitMatch (const dsp::SpectrumMatcher::Settings& s, int maxBands)
+{
+    const auto m = getMatchSpectra();
+    if (! (m.referenceSeconds > 0.0) || ! (m.sourceSeconds > 0.0) || maxBands <= 0)
+        return {};
+    const auto curve = dsp::SpectrumMatcher::matchCurve (m.reference, m.source, s);
+    std::vector<double> hz, db, weight;
+    for (double f = 20.0; f <= 20000.0; f *= std::exp2 (1.0 / 20.0))
+    {
+        hz.push_back (f);
+        db.push_back (dsp::SpectrumMatcher::curveAt (curve, f));
+        weight.push_back (1.0);
+    }
+    dsp::CurveFitSettings fit;
+    fit.maxBands = juce::jmin (maxBands, dsp::kNumBands - model.numUsed());
+    fit.toleranceDb = 0.3;
+    fit.allowCuts = false;
+    fit.maxQ = 6.0;
+    return dsp::fitCurve (hz, db, weight, fit);
+}
+
+int ZygoteEqProcessor::applyMatch (const dsp::SpectrumMatcher::Settings& s, int maxBands)
 {
     JUCE_ASSERT_MESSAGE_THREAD
-    const auto m = getMatchSpectra();
-    if (! (m.referenceSeconds > 0.0) || ! (m.sourceSeconds > 0.0))
-        return false;
-    const auto p = reader.read();
-    std::array<double, dsp::kMaxBands> sliders {};
-    dsp::SpectrumMatcher::slidersFor (m.reference, m.source, s, p.layout, sliders.data());
-    undoManager.beginNewTransaction ("Apply match EQ");
-    auto set = [] (juce::RangedAudioParameter* r, float plainValue) {
-        if (r == nullptr)
-            return;
-        r->beginChangeGesture();
-        r->setValueNotifyingHost (r->convertTo0to1 (plainValue));
-        r->endChangeGesture();
-    };
-    if (p.mode != dsp::BandMode::Precision && p.mode != dsp::BandMode::Perceptual)
-        set (state.getParameter (params::id::mode), (float) static_cast<int> (dsp::BandMode::Precision));
-    const auto& layout = dsp::bandLayout (p.layout);
-    for (int b = 0; b < layout.numBands; ++b)
-        set (state.getParameter (params::bandId (p.layout, b)), (float) sliders[(std::size_t) b]);
-    return true;
+    int added = 0;
+    model.closeUndoStep ({});
+    for (const auto& b : fitMatch (s, maxBands).bands)
+        added += model.add (b) >= 0 ? 1 : 0;
+    model.closeUndoStep ("Match");
+    return added;
 }
 
 //==================================================================================================
@@ -1047,7 +989,7 @@ presets::PresetManager& ZygoteEqProcessor::getPresetManager()
 {
     JUCE_ASSERT_MESSAGE_THREAD
     if (presetManager == nullptr)
-        presetManager = std::make_unique<presets::PresetManager> (state);
+        presetManager = std::make_unique<presets::PresetManager> (state, model);
     return *presetManager;
 }
 
@@ -1133,6 +1075,11 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
     auto match = tree.getChildWithName ("MATCH");
     if (match.isValid())
         tree.removeChild (match, nullptr);
+    if (version < 6)
+    {
+        importLegacyState (tree, abc);
+        return;
+    }
     auto midiTree = tree.getChildWithName ("MIDI");
     if (midiTree.isValid())
         tree.removeChild (midiTree, nullptr);
@@ -1159,7 +1106,7 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
                     child.setProperty ("value", juce::jlimit ((double) range.start, (double) range.end, value), nullptr);
             }
     suppressBlendTracking.store (true);
-    const auto saved = tree.createCopy(); // replaceState() writes the re-normalised values back into 	ree.
+    const auto saved = tree.createCopy(); // replaceState() writes the re-normalised values back into it
     state.replaceState (tree);
     // Exact values: restoring through the normalised value of a parameter with a skewed range (frequency,
     // Q, times) can move it by one ulp, and a reloaded session would render differently in the last bits.
@@ -1178,50 +1125,6 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
             }
         }
 
-    if (version < 2)
-    {
-        // Version 1 had no phase engine, gain compensation or adaptive bands: their defaults apply.
-        for (auto* p : getParameters())
-            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
-            {
-                const auto pid = r->getParameterID();
-                const bool adaptiveParam = pid.length() > 3 && pid[0] == 'a' && juce::CharacterFunctions::isDigit (pid[1]) && pid[2] == '_';
-                if (pid == params::id::phase || pid == params::id::linQuality || pid == params::id::gainComp
-                    || pid == params::id::gainCompWeight || adaptiveParam)
-                    r->setValueNotifyingHost (r->getDefaultValue());
-            }
-    }
-    if (version < 3)
-    {
-        // Version 2 had no stereo route or sidechain source per adaptive band: their defaults apply.
-        for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
-            for (const char* field : { params::adaptive::stereo, params::adaptive::source })
-                if (auto* r = state.getParameter (params::adaptiveId (b, field)))
-                    r->setValueNotifyingHost (r->getDefaultValue());
-    }
-    if (version < 4)
-    {
-        // Before 0.5.0 every adaptive band detected wide: a reloaded session sounds exactly as it did.
-        for (int b = 0; b < dsp::kNumAdaptiveBands; ++b)
-            if (auto* r = state.getParameter (params::adaptiveId (b, params::adaptive::focus)))
-                r->setValueNotifyingHost (0.0f);
-        // No dynamic faders or per-fader placement before 0.5.0: their defaults (off, 0 dB, Global).
-        for (auto* p : getParameters())
-            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
-            {
-                const auto pid = r->getParameterID();
-                const bool placement = pid.length() == 6 && pid[0] == 'r' && juce::CharacterFunctions::isDigit (pid[1]) && pid[3] == '_';
-                if (params::isDynamicParameter (pid) || placement)
-                    r->setValueNotifyingHost (r->getDefaultValue());
-            }
-    }
-    if (version < 5)
-    {
-        // No character before 0.6.0: Clean, 0 dB of drive.
-        for (const char* pid : { params::id::character, params::id::drive })
-            if (auto* r = state.getParameter (pid))
-                r->setValueNotifyingHost (r->getDefaultValue());
-    }
     suppressBlendTracking.store (false);
 
     for (auto& s : slots)
@@ -1277,6 +1180,59 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
             matchSettings = ms;
         }
     }
+    setLatencySamples (latencyForCurrentParameters());
+}
+
+void ZygoteEqProcessor::importLegacyState (const juce::ValueTree& tree, const juce::ValueTree& abc)
+{
+    // A session of the graphic equalizer (0.1.0 to 0.6.0): the same curve as free bands, for the live setting and
+    // for each of the A/B/C slots. The controller map pointed at faders that no longer exist: it starts empty.
+    auto apply = [this] (const std::function<juce::var (const juce::String&)>& read) {
+        const auto g = params::readLegacyGlobals (read);
+        model.changeGlobal (params::id::inputGain, g.inputGainDb);
+        model.changeGlobal (params::id::outputGain, g.outputGainDb);
+        model.changeGlobal (params::id::character, g.character);
+        model.changeGlobal (params::id::drive, g.driveDb);
+        model.changeGlobal (params::id::scale, 1.0);
+        model.changeGlobal (params::id::model, 0.0);
+        model.replaceAll (dsp::legacy::importBands (params::readLegacySettings (read)));
+    };
+    suppressBlendTracking.store (true);
+    for (auto& m : midiMap)
+        m.store (0);
+    for (auto& s : slots)
+        s = {};
+    activeSlot = abc.isValid() ? juce::jlimit (0, kNumSlots - 1, (int) abc.getProperty ("active", 0)) : 0;
+    for (const auto& child : abc)
+    {
+        const int slot = (int) child.getProperty ("index", -1);
+        if (slot < 0 || slot >= kNumSlots || slot == activeSlot)
+            continue;
+        apply ([&child] (const juce::String& pid) {
+            const auto v = child.getProperty (juce::Identifier (pid));
+            return v.isVoid() ? v : juce::var (params::legacyFromNormalised (pid, (double) v));
+        });
+        slots[(std::size_t) slot] = snapshot();
+    }
+    auto live = [&tree] (const juce::String& pid) {
+        const auto child = tree.getChildWithProperty ("id", pid);
+        return child.isValid() ? child.getProperty ("value") : juce::var();
+    };
+    apply (live);
+    // The session settings kept their identifiers and choices.
+    for (const char* pid : { params::id::bypass, params::id::phase, params::id::linQuality, params::id::gainComp, params::id::gainCompWeight })
+    {
+        const auto v = live (pid);
+        auto* p = state.getParameter (pid);
+        model.changeGlobal (pid, v.isVoid() || ! std::isfinite ((double) v) ? (double) p->convertFrom0to1 (p->getDefaultValue()) : (double) v);
+    }
+    slots[(std::size_t) activeSlot] = snapshot();
+    levelMatched.store (abc.isValid() && (bool) abc.getProperty ("levelMatch", false));
+    liveIsBlend.store (false);
+    state.state.setProperty ("presetName", tree.getProperty ("presetName"), nullptr);
+    (void) state.copyState();
+    undoManager.clearUndoHistory();
+    suppressBlendTracking.store (false);
     setLatencySamples (latencyForCurrentParameters());
 }
 

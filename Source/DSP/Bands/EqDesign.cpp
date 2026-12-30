@@ -199,7 +199,8 @@ ResolvedBands resolveBands (const EqParameters& p) noexcept
         const auto& s = p.bands[(std::size_t) b];
         const double g = shapeHasGain (s.shape) ? std::clamp (s.gainDb * scale, -2.0 * kMaxBandGainDb, 2.0 * kMaxBandGainDb) : 0.0;
         r.gainDb[(std::size_t) b] = g;
-        r.q[(std::size_t) b] = p.model == GainModel::Proportional && s.shape == BandShape::Bell ? proportionalQ (s.q, g) : s.q;
+        const double q = std::clamp (s.q, kMinBandQ, maxQFor (s.shape));
+        r.q[(std::size_t) b] = p.model == GainModel::Proportional && s.shape == BandShape::Bell ? proportionalQ (q, g) : q;
     }
     if (p.model != GainModel::Exact)
         return r;

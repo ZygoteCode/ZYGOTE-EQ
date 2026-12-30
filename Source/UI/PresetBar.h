@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Presets/PresetManager.h"
-#include "UI/Theme.h"
+#include "UI/BarButton.h"
 
 namespace zygote::eq::ui
 {
@@ -14,7 +14,6 @@ public:
     PresetBar (presets::PresetManager& manager, juce::AudioProcessorValueTreeState& state);
 
     void resized() override;
-    void paint (juce::Graphics&) override;
 
     /** Opens the browser (search, tags, preview): the editor shows it. */
     std::function<void()> onBrowse;
@@ -34,10 +33,12 @@ private:
     presets::PresetManager& manager;
     juce::AudioProcessorValueTreeState& state;
 
-    juce::TextButton prevButton { "<" }, nextButton { ">" }, nameButton, favButton, saveButton { "SAVE" }, moreButton { "..." };
+    BarButton prevButton { "Previous preset", BarButton::Icon::Previous }, nextButton { "Next preset", BarButton::Icon::Next }, nameButton { "Preset" },
+        favButton { "Favourite", BarButton::Icon::Star }, saveButton { "Save preset", BarButton::Icon::Save }, moreButton { "Preset actions", BarButton::Icon::More };
     std::vector<float> loadedValues;
     juce::String shownName;
     bool modified = false;
+    double wheelSteps = 0.0;
 };
 
 } // namespace zygote::eq::ui

@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <complex>
+#include <memory>
 #include <vector>
 
 using namespace zygote::eq::dsp;
@@ -153,7 +154,7 @@ TEST_CASE ("Linear phase: another quality is a pending switch that changes the l
     CHECK (e.latencySamples() == 0);
 }
 
-TEST_CASE ("Linear phase engine allocates nothing while processing or designing", "[linear][realtime]")
+TEST_CASE ("Linear phase engine allocates nothing while processing", "[linear][realtime]")
 {
     LinearPhaseEngine e;
     e.prepare (kFs, 2);
@@ -163,9 +164,9 @@ TEST_CASE ("Linear phase engine allocates nothing while processing or designing"
     const double* in[2] = { x.data(), x.data() };
     double* wet[2] = { w0.data(), w1.data() };
     double* dry[2] = { d0.data(), d1.data() };
-    zygote::eq::test::ScopedAllocationCounter counter;
     e.setTarget (true, LinearQuality::High);
-    const bool served = e.service (curve (3.0));
+    const bool served = e.service (curve (3.0)); // the service thread may allocate, the audio thread never
+    zygote::eq::test::ScopedAllocationCounter counter;
     for (int i = 0; i < 2000; ++i)
     {
         e.setTarget (true, LinearQuality::High);
@@ -186,7 +187,8 @@ TEST_CASE ("Narrow low bands keep their height: the FIR is corrected where its w
                 LinearPhaseEngine e;
                 e.prepare (kFs, 2);
                 e.designNow (p, LinearQuality::High, natural);
-                LinearPhaseEngine::Realised r;
+                auto realised = std::make_unique<LinearPhaseEngine::Realised>();
+                auto& r = *realised;
                 e.getRealised (r);
                 REQUIRE (r.valid);
                 const auto h = engineResponse (e, e.latencySamples() + 8192);
@@ -194,6 +196,61 @@ TEST_CASE ("Narrow low bands keep their height: the FIR is corrected where its w
                 CHECK (responseDb (h, f0, kFs) == Approx (gain).margin (0.35));
                 CHECK (std::abs (responseDb (h, 2000.0, kFs)) < 0.05); // and the rest of the spectrum stays where it was
             }
+}
+
+TEST_CASE ("What the graph draws in the FIR phases is measured on the taps that play", "[linear][one-to-one]")
+{
+    std::mt19937 rng (12);
+    for (int n = 0; n < 6; ++n)
+    {
+        auto p = randomSetting (rng, 6, n % 2 == 1);
+        for (auto& b : p.bands)
+            b.gainDb *= 0.6;
+        const bool natural = n % 3 == 0;
+        LinearPhaseEngine e;
+        e.prepare (kFs, 2);
+        e.designNow (p, LinearQuality::Low, natural);
+        auto r = std::make_unique<LinearPhaseEngine::Realised>();
+        e.getRealised (*r);
+        REQUIRE (r->valid);
+        CHECK (r->has[0] != p.hasPlacedBands());
+        // The engine's own output for a mid and a side impulse.
+        const int length = e.latencySamples() + 2048;
+        for (auto mode : { StereoMode::Mid, StereoMode::Side })
+        {
+            e.reset();
+            std::vector<double> h ((size_t) length);
+            std::array<double, LinearPhaseEngine::kMaxChunk> in0 {}, in1 {}, w0 {}, w1 {}, d0 {}, d1 {};
+            const double* in[2] = { in0.data(), in1.data() };
+            double* wet[2] = { w0.data(), w1.data() };
+            double* dry[2] = { d0.data(), d1.data() };
+            const double sign = mode == StereoMode::Mid ? 1.0 : -1.0;
+            for (int pos = 0; pos < length; pos += 32)
+            {
+                in0.fill (0.0);
+                in1.fill (0.0);
+                if (pos == 0)
+                {
+                    in0[0] = 1.0;
+                    in1[0] = sign;
+                }
+                e.tick();
+                e.process (in, wet, dry, 2, 32);
+                for (int i = 0; i < 32 && pos + i < length; ++i)
+                    h[(size_t) (pos + i)] = 0.5 * (w0[(size_t) i] + sign * w1[(size_t) i]);
+            }
+            const auto k = (std::size_t) (r->has[0] ? 0 : static_cast<int> (mode));
+            double worst = 0.0;
+            for (int i = 3; i < LinearPhaseEngine::Realised::kPoints; i += 13)
+            {
+                const double f = r->hz[(size_t) i];
+                if (r->db[k][(size_t) i] > -50.0f && f < 23000.0)
+                    worst = std::max (worst, std::abs (responseDb (h, f, kFs) - r->db[k][(size_t) i]));
+            }
+            INFO ("case " << n << (natural ? " natural" : " linear") << (mode == StereoMode::Mid ? " mid" : " side") << " worst " << worst << " dB");
+            CHECK (worst < 0.02);
+        }
+    }
 }
 
 TEST_CASE ("Natural phase: the analog magnitude and phase, delayed by 64 samples at 48 kHz", "[linear][natural]")

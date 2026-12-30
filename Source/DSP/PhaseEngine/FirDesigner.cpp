@@ -98,14 +98,12 @@ double FirDesigner::symmetricAmplitude (const double* ir, int n, double f, doubl
     return acc;
 }
 
-template <typename Design, typename Measure>
-double FirDesigner::correct (double fs, const CheckPoint* points, int numPoints, double* ir, Design&& design, Measure&& measure) noexcept
+/** Position of every bin on the check points: segment index and fraction. */
+void FirDesigner::placeOnGrid (double fs, const CheckPoint* points, int count) noexcept
 {
-    const int count = std::clamp (numPoints, 0, kMaxCheckPoints);
-    double correction[kMaxCheckPoints] {}, logF[kMaxCheckPoints] {};
+    double logF[kMaxCheckPoints] {};
     for (int k = 0; k < count; ++k)
         logF[k] = std::log2 (points[k].hz);
-    // Position of every bin on the points (segment index and fraction), computed once.
     for (int b = 0, j = 0; b <= m / 2; ++b)
     {
         double pos = 0.0;
@@ -123,6 +121,14 @@ double FirDesigner::correct (double fs, const CheckPoint* points, int numPoints,
         }
         gridPosition[(std::size_t) b] = pos;
     }
+}
+
+template <typename Design, typename Measure>
+double FirDesigner::correct (double fs, const CheckPoint* points, int numPoints, double* ir, Design&& design, Measure&& measure) noexcept
+{
+    const int count = std::clamp (numPoints, 0, kMaxCheckPoints);
+    double correction[kMaxCheckPoints] {};
+    placeOnGrid (fs, points, count);
     // Damped fixed-point iteration that never accepts a worse result: the first pass is the plain design
     // (no correction); a pass that does not beat the best so far is undone and the step halved.
     double bestWorst = 1.0e9, step = 0.7;
@@ -189,6 +195,79 @@ double FirDesigner::designNaturalCorrected (const std::complex<double>* grid, do
             designFromComplexGrid (correctedComplex.data(), delay, taper, ir);
         },
         [&] (double hz) { return magnitudeAt (ir, n, hz, fs); });
+}
+
+std::complex<double> FirDesigner::responseAt (const double* ir, int n, double f, double fs, double delay) noexcept
+{
+    const double w = kTwoPi * f / fs;
+    const std::complex<double> step = std::polar (1.0, -w);
+    std::complex<double> phasor = std::polar (1.0, w * delay), acc (0.0, 0.0);
+    for (int i = 0; i < n; ++i)
+    {
+        acc += ir[i] * phasor;
+        phasor *= step;
+        if ((i & 1023) == 1023)
+            phasor = std::polar (1.0, w * (delay - (double) (i + 1)));
+    }
+    return acc;
+}
+
+double FirDesigner::designElement (const std::complex<double>* grid, double fs, bool complex, int delay, double taper, const CheckPoint* points,
+                                   const std::complex<double>* targets, int numPoints, double* ir) noexcept
+{
+    using C = std::complex<double>;
+    if (complex && correctedComplex.size() < (std::size_t) (m / 2 + 1))
+        correctedComplex.resize ((std::size_t) (m / 2 + 1)); // first use (service thread or prepare time)
+    const int count = std::clamp (numPoints, 0, kMaxCheckPoints);
+    placeOnGrid (fs, points, count);
+    C correction[kMaxCheckPoints] {}, best[kMaxCheckPoints] {}, errors[kMaxCheckPoints] {}, bestErrors[kMaxCheckPoints] {};
+    double bestWorst = 1.0e9, step = 0.9;
+    for (int it = 0; it <= kCorrectionIterations; ++it)
+    {
+        for (int b = 0; b <= m / 2; ++b)
+        {
+            C c (0.0, 0.0);
+            if (count > 0 && it > 0)
+            {
+                const double pos = gridPosition[(std::size_t) b];
+                const int j = std::min ((int) pos, count - 1);
+                const double t = pos - (double) j;
+                c = j + 1 < count ? correction[j] + t * (correction[j + 1] - correction[j]) : correction[j];
+            }
+            if (complex)
+                correctedComplex[(std::size_t) b] = grid[b] + c;
+            else
+                corrected[(std::size_t) b] = grid[b].real() + c.real();
+        }
+        if (complex)
+            designFromComplexGrid (correctedComplex.data(), delay, taper, ir);
+        else
+            designLinearWindowed (corrected.data(), taper, ir);
+        double worst = 0.0;
+        for (int k = 0; k < count; ++k)
+        {
+            errors[k] = C (0.0, 0.0);
+            if (points[k].held)
+                continue;
+            errors[k] = targets[k] - (complex ? responseAt (ir, n, points[k].hz, fs, delay) : C (symmetricAmplitude (ir, n, points[k].hz, fs), 0.0));
+            worst = std::max (worst, std::abs (errors[k]));
+        }
+        if (worst < bestWorst)
+        {
+            bestWorst = worst;
+            std::copy (ir, ir + n, bestIr.begin());
+            std::copy (correction, correction + count, best);
+            std::copy (errors, errors + count, bestErrors);
+        }
+        else
+            step *= 0.5;
+        if (bestWorst < 0.002 || step < 0.02)
+            break;
+        for (int k = 0; k < count; ++k)
+            correction[k] = best[k] + step * bestErrors[k];
+    }
+    std::copy (bestIr.begin(), bestIr.begin() + n, ir);
+    return bestWorst;
 }
 
 void FirDesigner::designMixed (const double* magnitude, double alpha, int delay, double* ir) noexcept

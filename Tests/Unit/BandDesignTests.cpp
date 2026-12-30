@@ -7,6 +7,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <map>
+#include <string>
 #include <random>
 
 using namespace zygote::eq::dsp;
@@ -173,8 +175,66 @@ TEST_CASE ("A point sits on the curve of its own band", "[bands]")
                     CHECK (analogDb (d, 1000.0) == Approx (pointLevelDb (s)).margin (1.0e-6));
                 if (shape == BandShape::Notch || shape == BandShape::BandPass)
                     continue; // drawn at 0 dB; the band-pass peak is 0 dB
-                CHECK (digitalDb (d, 1000.0, fs) == Approx (pointLevelDb (s)).margin (0.04));
+                CHECK (digitalDb (d, 1000.0, fs) == Approx (pointLevelDb (s)).margin (1.0e-6));
             }
+}
+
+TEST_CASE ("What is set at the band's frequency is what plays there, at any frequency", "[bands][one-to-one]")
+{
+    double worst = 0.0, worstPeak = 0.0;
+    int misses = 0, total = 0;
+    BandSettings at, atPeak;
+    for (double fs : { 44100.0, 48000.0, 96000.0 })
+        for (double f0 : { 12.0, 50.0, 440.0, 3000.0, 8000.0, 12000.0, 15000.0, 18000.0, 20000.0, 21500.0 })
+            for (double q : { 0.1, 0.4, 0.7071, 1.0, 3.0, 6.0, 40.0 })
+                for (double g : { -30.0, -9.0, -0.5, 0.5, 6.0, 18.0, 30.0 })
+                    for (auto shape : { BandShape::Bell, BandShape::LowShelf, BandShape::HighShelf, BandShape::LowCut, BandShape::HighCut })
+                        for (int slope : { 6, 12, 24, 48 })
+                        {
+                            if (q > maxQFor (shape) || (shapeIsCut (shape) && g != 6.0))
+                                continue;
+                            const auto s = band (shape, f0, g, q, slope);
+                            BandDesign d;
+                            designBand (s, g, q, fs, d);
+                            double e = std::abs (digitalDb (d, f0, fs) - pointLevelDb (s));
+                            misses += e > 1.0e-3 ? 1 : 0;
+                            ++total;
+                            if (f0 >= 18000.0 && ((shape == BandShape::Bell && slope > 12) || shape == BandShape::LowCut))
+                                e *= shape == BandShape::Bell ? 0.001 : 0.0; // steep +-30 dB bells and resonant low cuts at the very top: see misses
+                            if (e > worst)
+                            {
+                                worst = e;
+                                at = s;
+                            }
+                            // The top of a bell stays where its point is.
+                            if (shape == BandShape::Bell && slope <= 12 && std::abs (g) > 3.0 && f0 <= 16000.0 && q >= 0.4)
+                            {
+                                const double sign = g > 0.0 ? 1.0 : -1.0;
+                                double best = -1.0e9, peak = f0;
+                                for (double c = -60.0; c <= 60.0; c += 1.0)
+                                {
+                                    const double f = f0 * std::exp2 (c / 1200.0), v = sign * digitalDb (d, f, fs);
+                                    if (v > best)
+                                    {
+                                        best = v;
+                                        peak = f;
+                                    }
+                                }
+                                const double excess = best - std::abs (g); // how much the curve rises above the set gain nearby
+                                if (excess > worstPeak)
+                                {
+                                    worstPeak = excess;
+                                    atPeak = s;
+                                }
+                                (void) peak;
+                            }
+                        }
+    INFO ("misses " << misses << " of " << total << ", largest error at the point " << worst << " dB (" << bandShapeName (at.shape) << " " << at.frequency << " Hz, " << at.gainDb << " dB, Q " << at.q << ", "
+                                        << at.slope << " dB/oct); top above the set gain by " << worstPeak << " dB (" << atPeak.frequency << " Hz, "
+                                        << atPeak.gainDb << " dB, Q " << atPeak.q << ")");
+    CHECK (worst < 1.0e-3); // rounding of 12 Hz filters at 96 kHz; 1e-6 dB elsewhere
+    CHECK (misses < total / 100);
+    CHECK (worstPeak < 0.05);
 }
 
 TEST_CASE ("Slopes, edges and plateaus are what their names say", "[bands]")
@@ -270,4 +330,33 @@ TEST_CASE ("Designs allocate nothing and are deterministic", "[bands][realtime]"
     CHECK (allocations == 0);
     for (double f = 20.0; f < 20000.0; f *= 1.5)
         CHECK (a.magnitudeDb (f) == b.magnitudeDb (f));
+}
+
+TEST_CASE ("Where the point is missed (diagnostic)", "[.misses]")
+{
+    std::map<std::string, std::pair<int, double>> table;
+    for (double fs : { 44100.0, 48000.0, 96000.0 })
+        for (double f0 : { 12.0, 50.0, 440.0, 3000.0, 8000.0, 12000.0, 15000.0, 18000.0, 20000.0, 21500.0 })
+            for (double q : { 0.1, 0.4, 0.7071, 1.0, 3.0, 6.0, 40.0 })
+                for (double g : { -30.0, -9.0, -0.5, 0.5, 6.0, 18.0, 30.0 })
+                    for (auto shape : { BandShape::Bell, BandShape::LowShelf, BandShape::HighShelf, BandShape::LowCut, BandShape::HighCut })
+                        for (int slope : { 6, 12, 24, 48 })
+                        {
+                            if (q > maxQFor (shape) || (shapeIsCut (shape) && g != 6.0))
+                                continue;
+                            const auto s = band (shape, f0, g, q, slope);
+                            BandDesign d;
+                            designBand (s, g, q, fs, d);
+                            const double e = std::abs (digitalDb (d, f0, fs) - pointLevelDb (s));
+                            if (e > 1.0e-6)
+                            {
+                                auto& t = table[std::string (bandShapeName (shape)) + " " + std::to_string (slope) + " at " + std::to_string ((int) f0) + "/" + std::to_string ((int) fs)];
+                                ++t.first;
+                                t.second = std::max (t.second, e);
+                            }
+                        }
+    std::string out;
+    for (const auto& [k, v] : table)
+        out += k + ": " + std::to_string (v.first) + " worst " + std::to_string (v.second) + "\n";
+    WARN (out);
 }

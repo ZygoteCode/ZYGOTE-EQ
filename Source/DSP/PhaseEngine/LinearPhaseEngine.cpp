@@ -329,7 +329,7 @@ int LinearPhaseEngine::checkPoints (const EqDesign& design, int n, std::array<Fi
     add (f, true);
     for (const auto& b : design.bands)
     {
-        if (b.count == 0 || b.placement != StereoMode::Stereo)
+        if (b.count == 0)
             continue;
         const double q = design.resolved.q[(std::size_t) (&b - design.bands.data())];
         const double width = b.hz / std::max (q, 0.5);
@@ -399,26 +399,90 @@ void LinearPhaseEngine::load (int slot, const EqParameters& p, int code) noexcep
     }
     for (int c = 0; c < channels; ++c)
         conv[(std::size_t) c].setImpulseResponse (slot, ir.data(), n);
+    if (realisedIr.size() < (std::size_t) n * 4)
+        realisedIr.resize ((std::size_t) n * 4);
+    std::copy (ir.begin(), ir.begin() + n, realisedIr.begin());
 }
 
-void LinearPhaseEngine::publishRealised (int n, int code) noexcept
+void LinearPhaseEngine::publishRealised (const EqParameters& p, int n, int code) noexcept
 {
-    Realised r;
-    const double top = 0.49 * fs;
-    for (int i = 0; i < Realised::kPoints; ++i)
+    // Service thread (or prepare time): allocates on first use of a length.
+    if (realisedNext == nullptr)
+        realisedNext = std::make_unique<Realised>();
+    auto& r = *realisedNext;
+    const bool matrix = p.hasPlacedBands() && channels > 1, natural = naturalOf (code);
+    const double latency = natural ? (double) naturalDelay (fs) : 0.5 * n;
+    const int size = 2 * n;
+    if (realisedFft == nullptr || realisedFft->size() != size)
     {
-        const double f = 10.0 * std::pow (top / 10.0, (double) i / (Realised::kPoints - 1));
-        const double a = naturalOf (code) ? FirDesigner::magnitudeAt (ir.data(), n, f, fs)
-                                          : std::abs (FirDesigner::symmetricAmplitude (ir.data(), n, f, fs));
-        r.hz[(std::size_t) i] = (float) f;
-        r.db[(std::size_t) i] = (float) (20.0 * std::log10 (std::max (a, 1.0e-9)));
+        realisedFft = std::make_unique<RealFft> (log2Of (size));
+        realisedBins.assign ((std::size_t) n + 1, {});
     }
+    std::vector<double> padded ((std::size_t) size, 0.0);
+    const double top = 0.4999 * fs;
+    for (int i = 0; i < Realised::kPoints; ++i)
+        r.hz[(std::size_t) i] = (float) (8.0 * std::pow (top / 8.0, (double) i / (Realised::kPoints - 1)));
+    r.has.fill (false);
+    // What a placement hears, as a combination of the matrix elements LL, RR, LR, RL.
+    struct View
+    {
+        StereoMode mode;
+        double w[4];
+    };
+    static constexpr View views[] = { { StereoMode::Stereo, { 1.0, 0.0, 0.0, 0.0 } },
+                                      { StereoMode::Left, { 1.0, 0.0, 0.0, 0.0 } },
+                                      { StereoMode::Right, { 0.0, 1.0, 0.0, 0.0 } },
+                                      { StereoMode::Mid, { 0.5, 0.5, 0.5, 0.5 } },
+                                      { StereoMode::Side, { 0.5, 0.5, -0.5, -0.5 } } };
+    std::vector<double> taps ((std::size_t) n);
+    for (const auto& view : views)
+    {
+        if (matrix == (view.mode == StereoMode::Stereo))
+            continue;
+        const auto k = (std::size_t) static_cast<int> (view.mode);
+        r.has[k] = true;
+        for (int i = 0; i < n; ++i)
+        {
+            double v = 0.0;
+            for (int e = 0; e < (matrix ? 4 : 1); ++e)
+                v += view.w[e] * realisedIr[(std::size_t) (e * n + i)];
+            taps[(std::size_t) i] = v;
+        }
+        std::copy (taps.begin(), taps.end(), padded.begin());
+        realisedFft->forward (padded.data(), realisedBins.data());
+        // The delay removed, the response is smooth between bins half as far apart as the FIR resolves: above the low
+        // end, four-point interpolation; below, the exact sum over the taps.
+        const double binHz = fs / size, exactBelow = 160.0 * binHz;
+        auto at = [&] (double f) {
+            if (f < exactBelow)
+                return std::abs (FirDesigner::responseAt (taps.data(), n, f, fs, latency));
+            const double x = f / binHz;
+            const int j = std::min ((int) x, size / 2 - 2);
+            const double t = x - j;
+            auto bin = [&] (int q) { return realisedBins[(std::size_t) q] * std::polar (1.0, kTwoPi * q * latency / size); };
+            const auto y0 = bin (j - 1), y1 = bin (j), y2 = bin (j + 1), y3 = bin (j + 2);
+            const double c0 = -t * (t - 1.0) * (t - 2.0) / 6.0, c1 = (t + 1.0) * (t - 1.0) * (t - 2.0) / 2.0, c2 = -(t + 1.0) * t * (t - 2.0) / 2.0,
+                         c3 = (t + 1.0) * t * (t - 1.0) / 6.0;
+            return std::abs (c0 * y0 + c1 * y1 + c2 * y2 + c3 * y3);
+        };
+        for (int i = 0; i < Realised::kPoints; ++i)
+            r.db[k][(std::size_t) i] = (float) (20.0 * std::log10 (std::max (at ((double) r.hz[(std::size_t) i]), 1.0e-9)));
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            const auto& s = p.bands[(std::size_t) b];
+            const double f = std::min (s.frequency, top);
+            r.bandDb[k][(std::size_t) b]
+                = s.active() ? (float) (20.0 * std::log10 (std::max (std::abs (FirDesigner::responseAt (taps.data(), n, f, fs, latency)), 1.0e-9))) : 0.0f;
+        }
+    }
+    r.curve = p;
     r.worstPointDb = lastWorstPointDb;
     r.quality = code; // quality, + kNaturalBit when natural
     r.valid = true;
     std::lock_guard<std::mutex> lock (realisedLock);
     r.version = realised.version + 1;
-    realised = r;
+    std::swap (realised, r);
+    realisedCounter.store (realised.version, std::memory_order_release);
 }
 
 void LinearPhaseEngine::getRealised (Realised& out) const
@@ -440,10 +504,9 @@ void LinearPhaseEngine::loadMatrix (int slot, const EqDesign& design, FirDesigne
     std::array<bool, kNumStereoModes> used {};
     for (int s = 0; s < kNumStereoModes; ++s)
         used[(std::size_t) s] = design.uses (kStageOrder[(std::size_t) s]);
-    const C one (1.0, 0.0), zero (0.0, 0.0);
-    for (int k = 0; k < points; ++k)
-    {
-        const double f = (double) k * fs / m;
+    // LL, RR, LR (right input -> left output), RL (left input -> right output) at a frequency.
+    auto compose = [&] (double f, C (&out)[4]) {
+        const C one (1.0, 0.0), zero (0.0, 0.0);
         C t00 = one, t01 = zero, t10 = zero, t11 = one;
         for (int s = 0; s < kNumStereoModes; ++s)
         {
@@ -468,26 +531,43 @@ void LinearPhaseEngine::loadMatrix (int slot, const EqDesign& design, FirDesigne
             t10 = n10;
             t11 = n11;
         }
-        gridLL[(std::size_t) k] = t00;
-        gridLR[(std::size_t) k] = t01; // right input -> left output
-        gridRL[(std::size_t) k] = t10; // left input -> right output
-        gridRR[(std::size_t) k] = t11;
+        out[0] = t00;
+        out[1] = t11;
+        out[2] = t01;
+        out[3] = t10;
+    };
+    for (int k = 0; k < points; ++k)
+    {
+        C t[4];
+        compose ((double) k * fs / m, t);
+        gridLL[(std::size_t) k] = t[0];
+        gridRR[(std::size_t) k] = t[1];
+        gridLR[(std::size_t) k] = t[2];
+        gridRL[(std::size_t) k] = t[3];
     }
+    // Each element corrected where the window would smooth it: the low end and narrow bands of any placement.
+    std::array<FirDesigner::CheckPoint, FirDesigner::kMaxCheckPoints> check;
+    const int count = checkPoints (design, n, check);
+    std::array<C, FirDesigner::kMaxCheckPoints> wanted;
     const std::pair<const std::vector<C>*, PartitionedConvolver*> parts[] = { { &gridLL, &conv[0] }, { &gridRR, &conv[1] }, { &gridLR, &cross[0] }, { &gridRL, &cross[1] } };
+    if (realisedIr.size() < (std::size_t) n * 4)
+        realisedIr.resize ((std::size_t) n * 4);
+    double worst = 0.0;
+    int element = 0;
     for (const auto& [grid, convolver] : parts)
     {
-        if (natural)
-            designer.designFromComplexGrid (grid->data(), naturalDelay (fs), kFirTaper, ir.data());
-        else
+        for (int i = 0; i < count; ++i)
         {
-            if (magnitudeGrid.size() < (std::size_t) points)
-                magnitudeGrid.resize ((std::size_t) points);
-            for (int k = 0; k < points; ++k)
-                magnitudeGrid[(std::size_t) k] = (*grid)[(std::size_t) k].real();
-            designer.designLinearWindowed (magnitudeGrid.data(), kFirTaper, ir.data());
+            C t[4];
+            compose (check[(std::size_t) i].hz, t);
+            wanted[(std::size_t) i] = t[element];
         }
+        worst = std::max (worst, designer.designElement (grid->data(), fs, natural, naturalDelay (fs), kFirTaper, check.data(), wanted.data(), count, ir.data()));
         convolver->setImpulseResponse (slot, ir.data(), n);
+        std::copy (ir.begin(), ir.begin() + n, realisedIr.begin() + (std::ptrdiff_t) element * n);
+        ++element;
     }
+    lastWorstPointDb = (float) (20.0 * std::log10 (1.0 + worst));
     slotMatrix[(std::size_t) slot] = true;
 }
 
@@ -511,8 +591,7 @@ bool LinearPhaseEngine::service (const EqParameters& p) noexcept
     freeSlot.store (-1, std::memory_order_relaxed);
     readySlot.store (slot, std::memory_order_release);
     // After the hand-over, so the audio never waits for it: what the new response really does.
-    if (! slotMatrix[(std::size_t) slot])
-        publishRealised (firLength (fs, qualityOf (want)), want);
+    publishRealised (p, firLength (fs, qualityOf (want)), want);
     return true;
 }
 
@@ -545,8 +624,7 @@ void LinearPhaseEngine::designNow (const EqParameters& p, LinearQuality quality,
     lastDesignedQuality = q;
     lastRequestServed = requestCounter.load();
     haveDesigned = true;
-    if (! slotMatrix[0])
-        publishRealised (firLength (fs, quality), q);
+    publishRealised (p, firLength (fs, quality), q);
     offer (1);
     reset();
 }

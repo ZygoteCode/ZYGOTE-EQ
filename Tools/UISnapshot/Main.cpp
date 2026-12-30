@@ -1,145 +1,255 @@
-// zygote_eq_ui_snapshot - renders the plugin editor off-screen to a PNG after processing a
-// synthetic signal (pink noise, a fixed resonance and a few tones), so the interface can be reviewed
-// without a host.
+// zygote_eq_ui_snapshot - draws the editor off-screen to a PNG after processing a synthetic signal, so the
+// interface can be reviewed (and photographed for the documents) without a host or a window.
 //
-//   zygote_eq_ui_snapshot <out.png> [width height] [layout 10|15|31] [mode classic|precision|musical|perceptual]
-//                         [page graphic|adaptive|analysis|match] [phase minimum|linear] [extra none|listen|draw]
+//   zygote_eq_ui_snapshot <out.png> [width height] [scale] [state]
 //
-// page match: the first half of the run captures a reference (the test signal with less low end and
-// more top), the second half the programme (the test signal itself).
+// state: plain, node (a dynamic band with its read-out), drag, wheel, add (the menu on the empty graph), help, sketch, browser,
+// piano, assist, match, gpu (drawn by the graphics card in a window on a hidden desktop, with the rate), placed (mid and side), linear, empty, safe (colour-blind palette). The mouse is moved, pressed and
+// turned through the same code as in a host.
 
 #include "PluginEditor/PluginEditor.h"
 #include "PluginProcessor/PluginProcessor.h"
 
 #include "DSP/Filters/BiquadDesign.h"
 
+#include <atomic>
 #include <cmath>
+#include <cstdio>
+#include <thread>
+
+/** HiddenDesktop.cpp: runs this program again, with one more argument, on a desktop nobody sees. */
+int runOnHiddenDesktop (const char* marker, int timeoutSeconds);
+
+using namespace zygote::eq;
+
+namespace
+{
+/** Pink noise with a resonance, a bass and a few tones. */
+class Music
+{
+public:
+    explicit Music (double sampleRate) : fs (sampleRate), peak (dsp::design::peakingMatched (2550.0, 14.0, 9.0, sampleRate)) {}
+    float next()
+    {
+        const double white = random.nextDouble() * 2.0 - 1.0;
+        pink[0] = 0.99765 * pink[0] + white * 0.0990460;
+        pink[1] = 0.96300 * pink[1] + white * 0.2965164;
+        pink[2] = 0.57000 * pink[2] + white * 1.0526913;
+        const double t = (double) n++ / fs, beat = std::fmod (t, 0.5);
+        double x = 0.045 * (pink[0] + pink[1] + pink[2] + white * 0.1848);
+        x += 0.16 * std::exp (-9.0 * beat) * std::sin (2.0 * dsp::kPi * 58.0 * t) + 0.05 * std::sin (2.0 * dsp::kPi * 110.0 * t) + 0.035 * std::sin (2.0 * dsp::kPi * 440.0 * t)
+             + 0.022 * std::sin (2.0 * dsp::kPi * 660.0 * t);
+        const double y = peak.b0 * x + z1;
+        z1 = peak.b1 * x - peak.a1 * y + z2;
+        z2 = peak.b2 * x - peak.a2 * y;
+        return (float) (0.8 * y);
+    }
+
+private:
+    double fs;
+    dsp::BiquadCoefficients peak;
+    juce::Random random { 7 };
+    double pink[3] {}, z1 = 0.0, z2 = 0.0;
+    std::int64_t n = 0;
+};
+
+dsp::BandSettings band (dsp::BandShape shape, double f, double g, double q, int slope = 12)
+{
+    dsp::BandSettings b;
+    b.used = true;
+    b.shape = shape;
+    b.frequency = f;
+    b.gainDb = g;
+    b.q = q;
+    b.slope = slope;
+    return b;
+}
+} // namespace
 
 int main (int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::printf ("usage: zygote_eq_ui_snapshot <out.png> [width height] [layout] [mode] [page] [phase]\n");
+        std::printf ("usage: zygote_eq_ui_snapshot <out.png> [width height] [scale] [state]\n");
         return 2;
     }
     const juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]));
-    const int width = argc >= 4 ? std::atoi (argv[2]) : 1280;
-    const int height = argc >= 4 ? std::atoi (argv[3]) : 860;
-    const juce::String layoutArg = argc >= 5 ? argv[4] : "31";
-    const juce::String modeArg = argc >= 6 ? argv[5] : "precision";
-    const juce::String pageArg = argc >= 7 ? argv[6] : "graphic";
-    const juce::String phaseArg = argc >= 8 ? argv[7] : "minimum";
-    const juce::String extraArg = argc >= 9 ? argv[8] : "none";
+    const int width = argc >= 4 ? std::atoi (argv[2]) : 1200, height = argc >= 4 ? std::atoi (argv[3]) : 700;
+    const float scale = argc >= 5 ? (float) std::atof (argv[4]) : 1.0f;
+    const juce::String state = argc >= 6 ? argv[5] : "plain";
 
+    const bool gpu = state.startsWith ("gpu");
+    if (gpu && argc < 7)
+        return runOnHiddenDesktop ("hidden", 40);
     juce::ScopedJuceInitialiser_GUI juceInit;
-    zygote::eq::ZygoteEqProcessor processor;
-    auto& state = processor.getValueTreeState();
-    const int layoutIndex = layoutArg == "10" ? 0 : (layoutArg == "15" ? 1 : 2);
-    const int modeIndex = modeArg == "classic" ? 0 : (modeArg == "musical" ? 2 : (modeArg == "perceptual" ? 3 : 1));
-    auto set = [&state] (const juce::String& id, float value) {
-        if (auto* p = state.getParameter (id))
-            p->setValueNotifyingHost (p->convertTo0to1 (value));
-    };
-    set (zygote::eq::params::id::layout, (float) layoutIndex);
-    set (zygote::eq::params::id::mode, (float) modeIndex);
-    set (zygote::eq::params::id::hpOn, 1.0f);
-    set (zygote::eq::params::id::hpFreq, 35.0f);
-    if (phaseArg == "linear")
-        set (zygote::eq::params::id::phase, 1.0f);
-    // A vocal-style curve: low cut, a little body, less mud, presence and air.
-    const auto layout = static_cast<zygote::eq::dsp::LayoutId> (layoutIndex);
-    const auto& bl = zygote::eq::dsp::bandLayout (layout);
-    for (int b = 0; b < bl.numBands; ++b)
+    presets::PresetManager::setRootDirectoryOverride (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("zygote_eq_snapshot"));
+    ZygoteEqProcessor processor;
+    auto& model = processor.getBandModel();
+    int dynamicBand = -1;
+    if (state != "empty")
     {
-        const double f = bl.centreHz[(size_t) b];
-        const double lf = std::log2 (f);
-        double g = 2.0 * std::exp (-0.5 * std::pow ((lf - std::log2 (160.0)) / 0.5, 2.0))
-                   - 3.5 * std::exp (-0.5 * std::pow ((lf - std::log2 (350.0)) / 0.45, 2.0))
-                   + 4.0 * std::exp (-0.5 * std::pow ((lf - std::log2 (3500.0)) / 0.6, 2.0))
-                   + 3.0 * std::exp (-0.5 * std::pow ((lf - std::log2 (12000.0)) / 0.5, 2.0));
-        set (zygote::eq::params::bandId (layout, b), (float) (std::round (g * 10.0) / 10.0));
+        model.add (band (dsp::BandShape::LowCut, 32.0, 0.0, 0.8, 24));
+        model.add (band (dsp::BandShape::Bell, 125.0, 3.4, 1.0));
+        auto body = band (dsp::BandShape::Bell, 380.0, -4.6, 1.5);
+        if (state == "placed")
+            body.placement = dsp::StereoMode::Side;
+        model.add (body);
+        auto resonance = band (dsp::BandShape::Bell, 2550.0, 1.5, 2.6);
+        resonance.rangeDb = -7.0;
+        resonance.detection = dsp::BandDetection::Fixed;
+        resonance.thresholdDb = -34.0;
+        dynamicBand = model.add (resonance);
+        auto presence = band (dsp::BandShape::Bell, 5400.0, 3.2, 1.2);
+        if (state == "placed")
+            presence.placement = dsp::StereoMode::Mid;
+        model.add (presence);
+        model.add (band (dsp::BandShape::HighShelf, 11000.0, 5.0, 0.7071));
     }
-    namespace a = zygote::eq::params::adaptive;
-    if (pageArg == "adaptive" || pageArg == "analysis")
-    {
-        // Two adaptive bands: one on the resonance of the test signal, one de-essing band.
-        set (zygote::eq::params::adaptiveId (0, a::on), 1.0f);
-        set (zygote::eq::params::adaptiveId (0, a::freq), 2500.0f);
-        set (zygote::eq::params::adaptiveId (0, a::q), 6.0f);
-        set (zygote::eq::params::adaptiveId (0, a::thresh), 3.0f);
-        set (zygote::eq::params::adaptiveId (0, a::range), 9.0f);
-        set (zygote::eq::params::adaptiveId (1, a::on), 1.0f);
-        set (zygote::eq::params::adaptiveId (1, a::freq), 7000.0f);
-        set (zygote::eq::params::adaptiveId (1, a::q), 2.0f);
-        set (zygote::eq::params::adaptiveId (1, a::stereo), 1.0f); // mid
-        processor.setAnalysisEnabled (true, true);
-    }
+    if (state == "linear")
+        model.changeGlobal (params::id::phase, params::phaseChoices().indexOf ("Linear Phase"));
+    processor.getPresetManager();
 
     const double fs = 48000.0;
-    const int block = 480;
+    const int block = 240;
     processor.setPlayConfigDetails (2, 2, fs, block);
+    processor.setEditorOpen (true);
     processor.prepareToPlay (fs, block);
-    std::unique_ptr<juce::AudioProcessorEditor> editorBase (processor.createEditorAndMakeActive());
-    auto* editor = dynamic_cast<zygote::eq::ZygoteEqEditor*> (editorBase.get());
-    if (editor == nullptr)
-        return 1;
-    editor->setSize (width, height);
-    editor->showPage (pageArg == "adaptive" ? 1 : (pageArg == "analysis" ? 2 : (pageArg == "match" ? 3 : 0)));
-    if (extraArg == "listen")
-        processor.setAdaptiveListen (0, true);
-    zygote::eq::dsp::Biquad refLow, refHigh;
-    refLow.setCoefficients (zygote::eq::dsp::design::lowShelfBilinear (120.0, 0.7071, -3.0, fs));
-    refHigh.setCoefficients (zygote::eq::dsp::design::highShelfBilinear (5000.0, 0.7071, 4.0, fs));
-    const bool match = pageArg == "match";
-
+    Music music (fs);
     juce::AudioBuffer<float> buffer (2, block);
     juce::MidiBuffer midi;
-    juce::Random rng (42);
-    zygote::eq::dsp::Biquad resonance;
-    resonance.setCoefficients (zygote::eq::dsp::design::peakingMatched (2500.0, 8.0, 10.0, fs));
-    double b0 = 0, b1 = 0, b2 = 0, ph1 = 0, ph2 = 0;
-    const int blocks = pageArg == "graphic" ? 300 : 1500; // 3 s, or 15 s for the analysis to settle
-    for (int blk = 0; blk < blocks; ++blk)
-    {
-        const bool reference = match && blk < blocks / 2;
-        if (match && (blk == 0 || blk == blocks / 2))
-            processor.setMatchCapture (reference, false, ! reference);
-        for (int i = 0; i < block; ++i)
+    auto play = [&] (double seconds) {
+        for (int i = 0; i < (int) (seconds * fs / block); ++i)
         {
-            // Paul Kellet's economy pink-noise filter on white noise, through a fixed resonance, plus two tones.
-            const double white = rng.nextFloat() * 2.0 - 1.0;
-            b0 = 0.99765 * b0 + white * 0.0990460;
-            b1 = 0.96300 * b1 + white * 0.2965164;
-            b2 = 0.57000 * b2 + white * 1.0526913;
-            double v = resonance.process (0.12 * (b0 + b1 + b2 + white * 0.1848));
-            ph1 += 2.0 * juce::MathConstants<double>::pi * 220.0 / fs;
-            ph2 += 2.0 * juce::MathConstants<double>::pi * 2600.0 / fs;
-            v += 0.05 * std::sin (ph1) + 0.02 * std::sin (ph2);
-            if (reference)
-                v = refHigh.process (refLow.process (v));
-            buffer.setSample (0, i, (float) v);
-            buffer.setSample (1, i, (float) v);
+            for (int n = 0; n < block; ++n)
+            {
+                const float x = music.next();
+                buffer.setSample (0, n, x);
+                buffer.setSample (1, n, 0.93f * x);
+            }
+            processor.processBlock (buffer, midi);
+            if (i % 8 == 0)
+                processor.runServiceOnce();
         }
-        if (blk % 10 == 0)
-            processor.runServiceOnce();
-        processor.processBlock (buffer, midi);
-        if (blk % 3 == 0)
-            editor->refreshFromProcessor();
-    }
-    processor.setMatchCapture (false, false, false);
-    processor.runServiceOnce();
-    if (extraArg == "draw")
-        editor->setDrawMode (true);
-    for (int i = 0; i < 16; ++i) // lets the editor fetch the analysis results
-        editor->refreshFromProcessor();
+    };
 
-    const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+    std::unique_ptr<juce::AudioProcessorEditor> made (processor.createEditorAndMakeActive());
+    auto* editor = dynamic_cast<ZygoteEqEditor*> (made.get());
+    editor->setSize (width, height);
+    if (gpu)
+    {
+        // A host in small: audio on its own thread in real time, a window, the message loop for four seconds.
+        editor->addToDesktop (0);
+        editor->setVisible (true);
+        std::atomic<bool> run { true };
+        std::thread audio ([&] {
+            auto next = std::chrono::steady_clock::now();
+            while (run)
+            {
+                if (state != "gpu_silent")
+                    play (block / fs + 1.0e-6);
+                next += std::chrono::microseconds ((int) (1.0e6 * block / fs));
+                std::this_thread::sleep_until (next);
+            }
+        });
+        juce::Image grabbed;
+        double rate = 0.0, ms = 0.0;
+        juce::Timer::callAfterDelay (1500, [&] {
+            const auto at = editor->graph().interaction().nodeAt (std::max (0, dynamicBand));
+            editor->graph().interaction().mouseMove (at, {});
+        });
+        juce::Timer::callAfterDelay (3300, [&] { editor->graph().grabNext ([&] (juce::Image i) { grabbed = i; }); });
+        juce::Timer::callAfterDelay (4000, [&] {
+            rate = editor->graph().framesPerSecond();
+            ms = editor->graph().millisecondsPerFrame();
+            juce::MessageManager::getInstance()->stopDispatchLoop();
+        });
+        juce::MessageManager::getInstance()->runDispatchLoop();
+        std::printf ("%s | %.0f pictures per second, %.2f ms each | gpu %d\n", editor->graph().getGraphicsInfo().toRawUTF8(), rate, ms, (int) editor->graph().isUsingGpu());
+        run = false;
+        audio.join();
+        made.reset();
+        if (grabbed.isNull())
+            return 4;
+        out.deleteFile();
+        juce::FileOutputStream stream (out);
+        return juce::PNGImageFormat().writeImageToStream (grabbed, stream) ? 0 : 1;
+    }
+    auto& mouse = editor->graph().interaction();
+    using Pt = render::Pt;
+    ui::GraphInteraction::Mods none, left, right;
+    left.left = true;
+    right.right = true;
+    const auto& plane = mouse.state().plane;
+    if (state == "safe")
+        editor->setPalette (ui::Palette::ColourBlindSafe);
+    if (state == "piano")
+    {
+        auto o = mouse.options();
+        o.piano = true;
+        mouse.setOptions (o);
+    }
+    if (state == "assist")
+    {
+        mouse.setAssist (true);
+        play (14.0);
+    }
+    for (int i = 0; i < 120; ++i)
+    {
+        play (0.015);
+        editor->graph().drawNow (1, 0.25f);
+    }
+    if (state == "node" || state == "drag" || state == "wheel")
+    {
+        const auto at = mouse.nodeAt (dynamicBand);
+        mouse.mouseMove (at, none);
+        mouse.mouseDown (at, left);
+        if (state == "drag")
+        {
+            mouse.mouseDrag ({ at.x - 20.0f, at.y - 20.0f }, left);
+            mouse.mouseDrag ({ at.x - 60.0f, at.y - 60.0f }, left);
+        }
+        else
+            mouse.mouseUp (at, left);
+        if (state == "wheel")
+        {
+            mouse.mouseDown (at, right);
+            mouse.mouseUp (at, right);
+            mouse.mouseMove ({ mouse.state().wheelAt.x + 60.0f, mouse.state().wheelAt.y - 46.0f }, none);
+        }
+    }
+    if (state == "add")
+    {
+        const Pt at { plane.x (900.0), plane.y (4.0) };
+        mouse.mouseDown (at, right);
+        mouse.mouseUp (at, right);
+        mouse.mouseMove ({ at.x, at.y - 70.0f }, none);
+    }
+    if (state == "help")
+        mouse.setHelp (true);
+    if (state == "sketch")
+    {
+        mouse.setSketchMode (true);
+        for (int i = 0; i <= 60; ++i)
+        {
+            const float x = plane.x (90.0) + (float) i * (plane.x (9000.0) - plane.x (90.0)) / 60.0f;
+            const Pt p { x, plane.y (5.0 * std::sin (i * 0.12) + 1.5 * std::sin (i * 0.31)) };
+            i == 0 ? mouse.mouseDown (p, left) : mouse.mouseDrag (p, left);
+        }
+    }
+    if (state == "empty" || state == "plain" || state == "linear")
+        mouse.mouseMove ({ plane.x (900.0), plane.y (0.05 + (state == "empty" ? 0.0 : mouse.state().plane.db (plane.middle()))) }, none);
+    if (state == "browser")
+        editor->openPresetBrowser();
+    for (int i = 0; i < 40; ++i)
+    {
+        play (0.015);
+        editor->graph().drawNow (1, 0.25f);
+    }
+    const auto image = editor->drawPicture (30, scale);
+    std::printf ("%s\n", editor->graph().getGraphicsInfo().toRawUTF8());
     out.deleteFile();
     juce::FileOutputStream stream (out);
-    juce::PNGImageFormat png;
-    if (! stream.openedOk() || ! png.writeImageToStream (image, stream))
-        return 1;
-    std::printf ("wrote %s (%dx%d)\n", out.getFullPathName().toRawUTF8(), image.getWidth(), image.getHeight());
-    editorBase.reset();
-    return 0;
+    const bool ok = juce::PNGImageFormat().writeImageToStream (image, stream);
+    made.reset();
+    return ok ? 0 : 1;
 }

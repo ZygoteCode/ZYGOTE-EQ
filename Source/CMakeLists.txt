@@ -21,19 +21,23 @@ target_sources(zygote_eq_plugin_shared INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/PluginProcessor/MaskingRegistry.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PluginEditor/PluginEditor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Parameters/ParameterLayout.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Parameters/ValueText.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Parameters/LegacyState.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Presets/PresetManager.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/UI/ZygoteLookAndFeel.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/UI/Controls.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/UI/Meters.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/UI/PresetBar.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/UI/ResponseDisplay.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/UI/BandSliders.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/UI/AdaptivePanel.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/UI/DynamicsPanel.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/UI/PresetBrowser.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/UI/AnalysisPanel.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/UI/MatchPanel.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Render/Atlas.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Render/DrawList.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Render/GlRenderer.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Render/SoftwareRenderer.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/GraphScene.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/GraphSceneDraw.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/GraphSceneHud.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/GraphInteraction.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/GraphView.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/BarButton.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UI/MorphStrip.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/PresetBar.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/PresetBrowser.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/UI/ZygoteLookAndFeel.cpp"
 )
 
 target_include_directories(zygote_eq_plugin_shared INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -49,6 +53,7 @@ target_compile_definitions(zygote_eq_plugin_shared INTERFACE
 target_link_libraries(zygote_eq_plugin_shared INTERFACE
     zygote_eq_dsp
     juce::juce_audio_utils
+    juce::juce_opengl
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags
 )
@@ -64,7 +69,7 @@ juce_add_plugin(ZygoteEQ
     PLUGIN_CODE                 ZgEq
     PRODUCT_NAME                "ZYGOTE EQ"
     PLUGIN_NAME                 "ZYGOTE EQ"
-    DESCRIPTION                 "Professional graphic equalizer"
+    DESCRIPTION                 "Equalizer played on the graph"
     VERSION                     "${PROJECT_VERSION}"
     FORMATS                     VST3 Standalone
     VST3_CATEGORIES             Fx EQ

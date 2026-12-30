@@ -73,7 +73,18 @@ public:
     double designNaturalCorrected (const std::complex<double>* grid, double fs, int delay, double taper, const CheckPoint* points, int numPoints,
                                    double* ir) noexcept;
 
+    /** Elements of a stereo matrix can be zero or change sign, so their correction is added instead of
+        multiplied: grid + c, c piecewise linear over log frequency through the check points (0 at the held ones).
+        `complex` false: real grid, symmetric FIR (delay n / 2); true: complex grid, delay as in
+        designFromComplexGrid. targets[i]: the wanted response at points[i], the delay removed. Returns the
+        largest remaining error (linear amplitude). */
+    double designElement (const std::complex<double>* grid, double fs, bool complex, int delay, double taper, const CheckPoint* points,
+                          const std::complex<double>* targets, int numPoints, double* ir) noexcept;
+    /** Response of n taps at f with `delay` samples of delay removed. */
+    static std::complex<double> responseAt (const double* ir, int n, double f, double fs, double delay) noexcept;
+
 private:
+    void placeOnGrid (double fs, const CheckPoint* points, int count) noexcept;
     template <typename Design, typename Measure>
     double correct (double fs, const CheckPoint* points, int numPoints, double* ir, Design&& design, Measure&& measure) noexcept;
 

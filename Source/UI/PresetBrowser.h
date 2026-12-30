@@ -13,15 +13,15 @@ namespace zygote::eq::ui
 
     The search matches the name, category, description, use case and source type (every word must
     match); the tags filter by category, by "Favourites" and "User", and by what a preset uses
-    ("Adaptive", "Dynamic", "Linear phase" is not stored in presets, so not offered). A single click
-    previews the preset (it is applied while the browser is open), LOAD or a double-click keeps it,
-    CANCEL (or Escape) puts back every parameter as it was when the browser opened. */
+    ("Dynamic", "Mid/Side"). A single click
+    previews the preset (it is applied while the browser is open), Load or a double-click keeps it,
+    Cancel (or Escape) puts back every parameter as it was when the browser opened. */
 class PresetBrowser final : public juce::Component, private juce::ListBoxModel
 {
 public:
     PresetBrowser (presets::PresetManager& manager, juce::AudioProcessorValueTreeState& state);
 
-    /** Opens on the current values (remembered for CANCEL). */
+    /** Opens on the current values (remembered for Cancel). */
     void open();
     std::function<void()> onClose;
 
@@ -53,7 +53,7 @@ private:
     juce::TextEditor search;
     juce::OwnedArray<juce::TextButton> tagButtons;
     juce::ListBox list { "Presets", this };
-    juce::TextButton loadButton { "LOAD" }, cancelButton { "CANCEL" };
+    juce::TextButton loadButton { "Load" }, cancelButton { "Cancel" };
     std::vector<int> shown;
     std::vector<juce::StringArray> presetTags;
     juce::String activeTag;
@@ -62,7 +62,7 @@ private:
         juce::RangedAudioParameter* parameter = nullptr;
         float normalised = 0.0f, raw = 0.0f;
     };
-    std::vector<Saved> before; // values at open (CANCEL puts them back exactly)
+    std::vector<Saved> before; // values at open (Cancel puts them back exactly)
     juce::String nameBefore;
     int previewed = -1;
     juce::Rectangle<int> detailArea;

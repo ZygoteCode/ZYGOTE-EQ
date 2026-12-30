@@ -37,9 +37,10 @@ struct AnalogSection
         |H|^2 = (b0 + b1 X + b2 X^2) / (1 + a1 X + a2 X^2).
 
     The plain bilinear transform copies the analog coefficients and squeezes the curve towards Nyquist.
-    Here the coefficients are fitted to the true analog |H(f)|^2 instead: b0 is exact (DC), the other four
-    by least squares of the relative error at about 20 frequencies (the features of the section and the top
-    of the band), re-weighted twice by the previous denominator. Any solution with b1 > -2 sqrt(b0 b2) and
+    Here the coefficients are fitted to the true analog |H(f)|^2 instead: exact at DC and at the band's own
+    frequency (what is set there is what plays there), and in between by least squares of the relative error at
+    about 20 frequencies (the features of the section and the top of the band), re-weighted twice by the
+    previous denominator. Any solution with b1 > -2 sqrt(b0 b2) and
     a1 > -2 sqrt(a2) is the squared magnitude of a stable, minimum-phase section; when the free solution
     leaves that region, the best of a small set of constrained solutions is taken. Cuts and rising shelves
     are designed as the exact inverse of the reciprocal section, so a boost and the equal cut cancel.

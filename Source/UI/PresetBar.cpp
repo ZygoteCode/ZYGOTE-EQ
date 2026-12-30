@@ -6,22 +6,29 @@ namespace zygote::eq::ui
 {
 PresetBar::PresetBar (presets::PresetManager& m, juce::AudioProcessorValueTreeState& s) : manager (m), state (s)
 {
-    setTitle ("Preset browser");
+    setTitle ("Presets");
     for (auto* b : { &prevButton, &nextButton, &nameButton, &favButton, &saveButton, &moreButton })
-    {
-        b->setWantsKeyboardFocus (true);
         addAndMakeVisible (b);
-    }
+    nameButton.setBold (true);
+    nameButton.setHasMenu (true);
     prevButton.setTooltip ("Previous preset");
     nextButton.setTooltip ("Next preset");
-    nameButton.setTooltip ("Browse presets by category");
+    nameButton.setTooltip ("Browse the presets; the wheel steps through them");
     favButton.setTooltip ("Add or remove the current preset from favourites");
-    saveButton.setTooltip ("Save the current settings as a user preset");
+    saveButton.setTooltip ("Save the current curve as a user preset");
     moreButton.setTooltip ("Rename, duplicate, delete, show the preset folder");
-    prevButton.setTitle ("Previous preset");
-    nextButton.setTitle ("Next preset");
-    favButton.setTitle ("Favourite");
 
+    nameButton.onStep = [this] (double steps, bool) {
+        wheelSteps += steps;
+        if (std::abs (wheelSteps) >= 1.0)
+        {
+            if (manager.loadNext (wheelSteps > 0.0 ? -1 : 1))
+                snapshotValues();
+            wheelSteps = 0.0;
+            update();
+        }
+    };
+    nameButton.onReset = [this] { if (onBrowse) onBrowse(); };
     prevButton.onClick = [this] { if (manager.loadNext (-1)) snapshotValues(); update(); };
     nextButton.onClick = [this] { if (manager.loadNext (+1)) snapshotValues(); update(); };
     nameButton.onClick = [this] { showPresetMenu(); };
@@ -75,10 +82,10 @@ void PresetBar::update()
         snapshotValues(); // the preset changed elsewhere (host session restore, another instance)
     }
     modified = name.isNotEmpty() && valuesChanged();
-    nameButton.setButtonText ((name.isNotEmpty() ? name : juce::String ("Init (no preset)")) + (modified ? "  *" : ""));
+    nameButton.setText ((name.isNotEmpty() ? name : juce::String ("No preset")) + (modified ? " *" : ""));
     nameButton.setTitle ("Current preset: " + (name.isNotEmpty() ? name : juce::String ("none")) + (modified ? ", modified" : ""));
     const int index = manager.getCurrentIndex();
-    favButton.setButtonText (juce::String (juce::CharPointer_UTF8 (manager.isFavourite (index) ? "\xe2\x98\x85" : "\xe2\x98\x86")));
+    favButton.setIcon (manager.isFavourite (index) ? BarButton::Icon::StarFull : BarButton::Icon::Star);
     favButton.setEnabled (index >= 0);
 }
 
@@ -237,20 +244,13 @@ void PresetBar::showError (const juce::Result& r)
 void PresetBar::resized()
 {
     auto r = getLocalBounds();
-    const int h = r.getHeight();
+    const int h = 28;
     prevButton.setBounds (r.removeFromLeft (h));
-    r.removeFromLeft (4);
-    moreButton.setBounds (r.removeFromRight (h + 6));
-    r.removeFromRight (4);
-    saveButton.setBounds (r.removeFromRight (64));
-    r.removeFromRight (4);
-    nextButton.setBounds (r.removeFromRight (h));
-    r.removeFromRight (4);
+    moreButton.setBounds (r.removeFromRight (h));
+    saveButton.setBounds (r.removeFromRight (h));
     favButton.setBounds (r.removeFromRight (h));
-    r.removeFromRight (4);
+    nextButton.setBounds (r.removeFromRight (h));
     nameButton.setBounds (r);
 }
-
-void PresetBar::paint (juce::Graphics&) {}
 
 } // namespace zygote::eq::ui

@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -97,12 +98,17 @@ public:
     /** Designs and loads a response when one is wanted, a slot is offered and the curve, the quality
         or the request changed. p must be sanitised as by EqProcessor. Returns true if it loaded. */
     bool service (const EqParameters& p) noexcept;
-    /** What the last designed response really does, for the display: amplitude on a log grid, and the largest
-        deviation from the design at the check points (the bands and the low end). */
+    /** What the last designed response really does, for the display (the graph draws this, not the design it came
+        from): the response on a fine log grid and exactly at every band, measured on the taps that play, for the
+        whole signal and for each placement (what the placement hears: the Stereo bands and its own). */
     struct Realised
     {
-        static constexpr int kPoints = 192;
-        std::array<float, kPoints> hz {}, db {};
+        static constexpr int kPoints = 1024;
+        std::array<float, kPoints> hz {};
+        std::array<std::array<float, kPoints>, kNumStereoModes> db {}; // by placement; Stereo when no band is placed
+        std::array<std::array<float, kNumBands>, kNumStereoModes> bandDb {};
+        std::array<bool, kNumStereoModes> has {};
+        EqParameters curve; // the setting it was designed for
         float worstPointDb = 0.0f;
         int quality = -1;
         std::uint32_t version = 0;
@@ -110,6 +116,7 @@ public:
     };
     /** Any thread but the audio thread. */
     void getRealised (Realised& out) const;
+    [[nodiscard]] std::uint32_t realisedVersion() const noexcept { return realisedCounter.load (std::memory_order_acquire); }
 
     /** Synchronous design into slot 0 and immediate playback (prepare time: no audio, no service). */
     void designNow (const EqParameters& p, LinearQuality q, bool natural = false) noexcept;
@@ -136,9 +143,14 @@ private:
     std::vector<double> magnitudeGrid;                                       // service thread scratch
     std::vector<std::complex<double>> gridLL, gridLR, gridRL, gridRR;        // allocated on first use
     float lastWorstPointDb = 0.0f;
-    void publishRealised (int n, int code) noexcept;
+    void publishRealised (const EqParameters& p, int n, int code) noexcept;
+    std::vector<double> realisedIr;             // the four elements of the last design, one after the other
+    std::vector<std::complex<double>> realisedBins;
+    std::unique_ptr<RealFft> realisedFft;
+    std::unique_ptr<Realised> realisedNext;
     mutable std::mutex realisedLock;
     Realised realised;
+    std::atomic<std::uint32_t> realisedCounter { 0 };
     std::array<FirDesigner, kNumLinearQualities> designers;
     std::vector<double> ir;
     std::array<std::array<double, kMaxChunk>, kMaxChannels> out0 {}, out1 {};

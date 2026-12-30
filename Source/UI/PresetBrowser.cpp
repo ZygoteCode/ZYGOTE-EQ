@@ -2,19 +2,23 @@
 
 #include "Parameters/ParameterLayout.h"
 
+#include <algorithm>
+
 namespace zygote::eq::ui
 {
 PresetBrowser::PresetBrowser (presets::PresetManager& m, juce::AudioProcessorValueTreeState& s) : manager (m), state (s)
 {
     setTitle ("Preset browser");
     setWantsKeyboardFocus (true);
-    search.setTextToShowWhenEmpty ("Search presets (name, use, source...)", colours::textMuted);
+    search.setTextToShowWhenEmpty ("Search: name, use, source", colours::textMuted);
+    search.setFont (font (14.0f));
+    search.setIndents (8, 5);
     search.setTitle ("Search presets");
     search.onTextChange = [this] { refilter(); };
     search.onEscapeKey = [this] { cancel(); };
     search.onReturnKey = [this] { commit(); };
     list.setRowHeight (34);
-    list.setColour (juce::ListBox::backgroundColourId, colours::panel);
+    list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     list.setTitle ("Presets");
     loadButton.setTooltip ("Keep the previewed preset (double-click a preset does the same).");
     cancelButton.setTooltip ("Put back every parameter as it was when the browser opened (Escape).");
@@ -48,26 +52,17 @@ juce::StringArray PresetBrowser::tagsOf (int index) const
         tags.add ("User");
     if (manager.isFavourite (index))
         tags.add ("Favourites");
-    // What the preset uses, read from its parameters.
+    // What the preset uses.
     presets::PresetInfo info;
-    juce::var parameters;
+    presets::PresetContent content;
     const auto text = p.factory ? p.json : p.file.loadFileAsString();
-    if (presets::PresetManager::parse (text, info, parameters).wasOk())
+    if (presets::PresetManager::parse (text, info, content).wasOk())
     {
-        bool adaptive = false, dynamic = false;
-        if (auto* o = parameters.getDynamicObject())
-            for (const auto& prop : o->getProperties())
-            {
-                const auto id = prop.name.toString();
-                if (id.startsWith ("a") && id.endsWith ("_on") && (bool) prop.value)
-                    adaptive = true;
-                if (id == params::id::dynOn && (bool) prop.value)
-                    dynamic = true;
-            }
-        if (adaptive)
-            tags.add ("Adaptive");
-        if (dynamic)
+        const auto any = [&content] (auto&& test) { return std::any_of (content.bands.begin(), content.bands.end(), test); };
+        if (any ([] (const dsp::BandSettings& b) { return b.dynamic(); }))
             tags.add ("Dynamic");
+        if (any ([] (const dsp::BandSettings& b) { return b.placement == dsp::StereoMode::Mid || b.placement == dsp::StereoMode::Side; }))
+            tags.add ("Mid/Side");
     }
     return tags;
 }
@@ -84,7 +79,7 @@ void PresetBrowser::rebuildTags()
     }
     all.sortNatural();
     // Fixed order for the special tags, at the front.
-    for (const auto* special : { "Dynamic", "Adaptive", "User", "Favourites" })
+    for (const auto* special : { "Mid/Side", "Dynamic", "User", "Favourites" })
         if (all.contains (special))
         {
             all.removeString (special);
@@ -199,15 +194,15 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int width, int
     if (selected)
     {
         g.setColour (colours::accent.withAlpha (0.22f));
-        g.fillRect (0, 0, width, height);
+        g.fillRoundedRectangle (juce::Rectangle<int> (0, 0, width - 4, height).toFloat().reduced (0.0f, 1.0f), 6.0f);
     }
-    g.setColour (colours::textPrimary);
-    g.setFont (font (14.0f, true));
-    g.drawText (p.name, 10, 2, width - 20, 17, juce::Justification::centredLeft);
+    g.setColour (juce::Colours::white.withAlpha (selected ? 1.0f : 0.90f));
+    g.setFont (font (13.5f, true));
+    g.drawText (p.name, 8, 2, width - 20, 17, juce::Justification::centredLeft);
     g.setColour (colours::textSecondary);
     g.setFont (font (11.5f));
     const auto tags = shown[(size_t) row] < (int) presetTags.size() ? presetTags[(size_t) shown[(size_t) row]].joinIntoString ("  ") : p.category;
-    g.drawText (tags + (p.useCase.isNotEmpty() ? "   |   " + p.useCase : juce::String()), 10, 18, width - 20, 14,
+    g.drawText (tags + (p.useCase.isNotEmpty() ? "   " + juce::String::charToString (0xb7) + "   " + p.useCase : juce::String()), 8, 18, width - 20, 14,
                 juce::Justification::centredLeft);
 }
 
@@ -230,76 +225,78 @@ void PresetBrowser::returnKeyPressed (int row)
 
 void PresetBrowser::paint (juce::Graphics& g)
 {
-    g.fillAll (colours::background.withAlpha (0.96f));
-    drawPanel (g, getLocalBounds().toFloat().reduced (4.0f), 8.0f);
+    const auto r = getLocalBounds();
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xf4191d26), 0.0f, 0.0f, juce::Colour (0xf40f1218), 0.0f, (float) r.getHeight(), false));
+    g.fillRect (r);
+    g.setColour (juce::Colours::white.withAlpha (0.10f));
+    g.fillRect (r.getRight() - 1, 0, 1, r.getHeight());
+    auto head = r.reduced (14, 8).removeFromTop (22);
     g.setColour (colours::textPrimary);
-    g.setFont (displayFont (16.0f));
-    g.drawText ("PRESETS", getLocalBounds().reduced (16, 10).removeFromTop (22), juce::Justification::centredLeft);
+    g.setFont (font (15.0f, true));
+    g.drawText ("Presets", head, juce::Justification::centredLeft);
     g.setFont (font (12.0f));
-    g.setColour (colours::textSecondary);
-    g.drawText (juce::String ((int) shown.size()) + " of " + juce::String ((int) manager.getPresets().size()) + " presets   |   click: preview,  double-click / LOAD: keep,  Escape / CANCEL: undo the preview",
-                getLocalBounds().reduced (16, 10).removeFromTop (22), juce::Justification::centredRight);
+    g.setColour (colours::textMuted);
+    g.drawText (juce::String ((int) shown.size()) + " of " + juce::String ((int) manager.getPresets().size()), head, juce::Justification::centredRight);
     // Details of the previewed (or selected) preset.
     const int row = list.getSelectedRow();
     const int index = previewed >= 0 ? previewed : (row >= 0 && row < (int) shown.size() ? shown[(size_t) row] : -1);
-    if (index >= 0 && index < (int) manager.getPresets().size())
+    auto d = detailArea;
+    g.setColour (juce::Colours::white.withAlpha (0.07f));
+    g.fillRect (d.removeFromTop (1));
+    d.removeFromTop (6);
+    if (index < 0 || index >= (int) manager.getPresets().size())
     {
-        const auto& p = manager.getPresets()[(size_t) index];
-        auto r = detailArea.reduced (10, 8);
-        g.setColour (colours::textPrimary);
-        g.setFont (font (15.0f, true));
-        g.drawText (p.name, r.removeFromTop (22), juce::Justification::centredLeft);
+        g.setColour (colours::textMuted);
         g.setFont (font (12.5f));
-        auto block = [&] (const juce::String& title, const juce::String& text) {
-            if (text.isEmpty())
-                return;
-            g.setColour (colours::textMuted);
-            g.drawText (title.toUpperCase(), r.removeFromTop (16), juce::Justification::centredLeft);
-            g.setColour (colours::textSecondary);
-            const float width = (float) juce::jmax (1, r.getWidth());
-            const int lines = 1 + (int) std::ceil (juce::GlyphArrangement::getStringWidth (font (12.5f), text) / width);
-            const int h = juce::jmin (r.getHeight(), 18 * lines);
-            g.drawFittedText (text, r.removeFromTop (h), juce::Justification::topLeft, 6);
-            r.removeFromTop (4);
-        };
-        block ("Description", p.description);
-        block ("Use", p.useCase);
-        block ("Source", p.sourceType);
-        block ("Expected result", p.expectedResult);
-        block ("Warnings", p.warnings);
+        g.drawFittedText ("Click a preset to hear it and to see its curve. Double-click or Load keeps it, Esc puts everything back.", d, juce::Justification::topLeft, 4);
+        return;
     }
+    const auto& p = manager.getPresets()[(size_t) index];
+    g.setFont (font (12.5f));
+    auto block = [&] (const juce::String& text, juce::Colour c) {
+        if (text.isEmpty() || d.getHeight() < 14)
+            return;
+        g.setColour (c);
+        const float width = (float) juce::jmax (1, d.getWidth());
+        const int lines = juce::jmax (1, (int) std::ceil (1.08f * juce::GlyphArrangement::getStringWidth (font (12.5f), text) / width));
+        const int h = juce::jmin (d.getHeight(), 16 * lines);
+        g.drawFittedText (text, d.removeFromTop (h), juce::Justification::topLeft, juce::jmax (1, h / 16));
+        d.removeFromTop (5);
+    };
+    block (p.description, colours::textPrimary);
+    block (p.expectedResult, colours::textSecondary);
+    block (p.warnings, colours::target);
 }
 
 void PresetBrowser::resized()
 {
-    auto r = getLocalBounds().reduced (16, 10);
-    r.removeFromTop (26);
-    auto top = r.removeFromTop (28);
-    search.setBounds (top.removeFromLeft (juce::jmin (420, top.getWidth() / 2)));
-    r.removeFromTop (6);
+    auto r = getLocalBounds().reduced (14, 8);
+    r.removeFromTop (27);
+    search.setBounds (r.removeFromTop (28));
+    r.removeFromTop (7);
     // Tag chips, wrapped over as many rows as needed.
-    auto chips = r.removeFromTop (26);
+    auto chips = r.removeFromTop (24);
     int x = chips.getX(), y = chips.getY();
     for (auto* b : tagButtons)
     {
-        const int w = juce::jmax (60, (int) juce::GlyphArrangement::getStringWidth (font (12.0f), b->getButtonText()) + 24);
-        if (x + w > r.getRight())
+        const int w = juce::jmax (38, (int) juce::GlyphArrangement::getStringWidth (font (12.0f), b->getButtonText()) + 18);
+        if (x + w > r.getRight() && x > chips.getX())
         {
             x = chips.getX();
-            y += 30;
-            r.removeFromTop (30);
+            y += 27;
+            r.removeFromTop (27);
         }
-        b->setBounds (x, y, w, 24);
-        x += w + 6;
+        b->setBounds (x, y, w, 23);
+        x += w + 5;
     }
     r.removeFromTop (8);
-    auto buttons = r.removeFromBottom (32);
-    cancelButton.setBounds (buttons.removeFromRight (110).reduced (2, 2));
-    buttons.removeFromRight (8);
-    loadButton.setBounds (buttons.removeFromRight (110).reduced (2, 2));
-    r.removeFromBottom (8);
-    detailArea = r.removeFromRight (juce::jmax (260, r.getWidth() / 3));
-    r.removeFromRight (8);
+    auto buttons = r.removeFromBottom (30);
+    cancelButton.setBounds (buttons.removeFromRight (92).reduced (1));
+    buttons.removeFromRight (6);
+    loadButton.setBounds (buttons.removeFromRight (92).reduced (1));
+    r.removeFromBottom (6);
+    detailArea = r.removeFromBottom (juce::jlimit (60, 118, r.getHeight() / 4));
+    r.removeFromBottom (6);
     list.setBounds (r);
 }
 

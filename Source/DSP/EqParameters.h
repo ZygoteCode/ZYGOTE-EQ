@@ -52,6 +52,17 @@ inline constexpr int kMaxSlope = 96;
 /** The slope is a choice for this shape (a flat tilt is a straight line). */
 [[nodiscard]] constexpr bool shapeHasSlope (BandShape s) noexcept { return s != BandShape::FlatTilt; }
 
+/** The sharpest setting that means something for a shape: a resonance of +12 dB on a shelf, +15 dB on a cut. */
+[[nodiscard]] constexpr double maxQFor (BandShape s) noexcept
+{
+    return s == BandShape::LowShelf || s == BandShape::HighShelf || s == BandShape::Tilt ? 4.0 : (shapeIsCut (s) ? 6.0 : kMaxBandQ);
+}
+/** Q matters for this shape and slope (first-order filters have none, a flat tilt is a line). */
+[[nodiscard]] constexpr bool shapeHasQ (BandShape s, int slope) noexcept
+{
+    return s != BandShape::FlatTilt && effectiveSlope (s, slope) > 6;
+}
+
 /** Which part of a stereo signal a band acts on. Mono inputs are always processed. */
 enum class StereoMode : int
 {

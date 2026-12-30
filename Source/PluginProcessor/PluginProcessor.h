@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "DSP/Analysis/ProblemFinder.h"
+#include "DSP/Bands/CurveFitter.h"
 #include "DSP/Analysis/SpectrumAnalyzer.h"
 #include "DSP/Analysis/SpectrumMatcher.h"
 #include "DSP/Analysis/ResonanceDetector.h"
@@ -35,14 +36,15 @@ struct MeterState
     std::atomic<float> outMomentary { -120.0f }, outShortTerm { -120.0f }, outIntegrated { -120.0f };
 
     // Processor state for the display.
-    std::array<std::atomic<float>, dsp::kNumAdaptiveBands> adaptiveGainDb {}, adaptiveLevelDb {};
+    std::array<std::atomic<float>, dsp::kNumBands> bandGainDb {};      // dynamic bands: what they add now
+    std::array<std::atomic<float>, dsp::kNumBands> bandLevelDb {};     // what their detector reads
+    std::array<std::atomic<float>, dsp::kNumBands> bandThresholdDb {}; // where they start to act now
+    std::atomic<bool> dynamicsActive { false };
     std::atomic<float> gainCompDb { 0.0f };
     std::atomic<int> playingLatency { 0 };
     std::atomic<bool> linearPlaying { false }, naturalPlaying { false }, phaseSwitching { false };
     std::atomic<float> sidechainPeak { 0.0f }; // raise / take
     std::atomic<bool> sidechainPresent { false };
-    std::array<std::atomic<float>, dsp::kMaxBands> dynamicGainDb {}; // dynamic faders, active layout
-    std::atomic<bool> dynamicsActive { false };
     std::atomic<float> inputTruePeak { 0.0f }, outputTruePeak { 0.0f }; // raise / take (linear, 4x oversampled)
 
     static void raise (std::atomic<float>& a, float v) noexcept
@@ -55,8 +57,8 @@ struct MeterState
 
 /** ZYGOTE EQ audio processor (JUCE side). All signal processing lives in the JUCE-independent
     zygote_eq_dsp library; this class adapts host callbacks, parameters, state and meters, and runs
-    one service thread for the work that must not happen on the audio thread: linear-phase FIR
-    designs, the resonance detector and the problem finder. */
+    one service thread for the work that must not happen on the audio thread: FIR designs, the resonance
+    detector and the problem finder. */
 class ZygoteEqProcessor final : public juce::AudioProcessor, private juce::Timer, private juce::AudioProcessorValueTreeState::Listener
 {
 public:
@@ -92,6 +94,8 @@ public:
 
     juce::AudioProcessorValueTreeState& getValueTreeState() noexcept { return state; }
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
+    /** Edits of the bands (message thread). */
+    params::BandModel& getBandModel() noexcept { return model; }
     const MeterState& getMeters() const noexcept { return meters; }
     MeterState& getMeters() noexcept { return meters; }
 
@@ -124,35 +128,16 @@ public:
     /** Latency the current parameters imply (phase mode, linear quality, sample rate). */
     [[nodiscard]] int latencyForCurrentParameters() const noexcept;
 
-    // ---- spectral audition (GUI) ------------------------------------------------------------
-    void setAudition (bool on, double frequencyHz, double q) noexcept;
-    [[nodiscard]] bool isAuditioning() const noexcept { return auditionOn.load(); }
-    [[nodiscard]] double getAuditionFrequency() const noexcept { return auditionFreq.load(); }
-
-    // ---- adaptive band listening (GUI) --------------------------------------------------------
-    /** band -1: off; delta: what the band changes, otherwise what its detector hears. */
-    void setAdaptiveListen (int band, bool delta) noexcept;
-    [[nodiscard]] int getAdaptiveListenBand() const noexcept { return adaptiveListenBand.load(); }
-    [[nodiscard]] bool isAdaptiveListenDelta() const noexcept { return adaptiveListenDelta.load(); }
-    /** Linear phase: what the designed FIR really does (message thread). */
+    // ---- listening (GUI) ----------------------------------------------------------------------
+    void setListening (const dsp::Listening& l) noexcept;
+    [[nodiscard]] dsp::Listening getListening() const noexcept;
+    /** Linear and natural phase: what the designed FIR really does (not the audio thread). */
     void getLinearRealised (dsp::LinearPhaseEngine::Realised& out) const { eq.getLinearRealised (out); }
-
-    // Threshold learning for one adaptive band (it must be on): its detector level is collected over a few
-    // seconds of non-silent input, then the editor sets the threshold to a percentile of what it heard.
-    static constexpr int kLearnBins = 720; // -120 .. +60 dB in 0.25 dB steps
-    void startLearning (int band, double seconds);
-    void cancelLearning() noexcept { learnBand.store (-1); }
-    struct LearnStatus
-    {
-        int band = -1;
-        float progress = 0.0f; // 0 .. 1
-    };
-    [[nodiscard]] LearnStatus getLearnStatus() const noexcept;
-    /** Level (dB) below which `fraction` of the collected readings lie; NaN when nothing was collected. */
-    [[nodiscard]] double learnedPercentileDb (double fraction) const noexcept;
+    [[nodiscard]] std::uint32_t linearRealisedVersion() const noexcept { return eq.linearRealisedVersion(); }
 
     // ---- match EQ (message thread) -----------------------------------------------------------
-    /** Captures: the reference from the input or the sidechain, the source (programme) from the input. */
+    /** Captures: the reference from the input or the sidechain, the source (programme) from the output, so a match
+        adds to the bands that are already there. */
     void setMatchCapture (bool reference, bool referenceFromSidechain, bool source) noexcept;
     [[nodiscard]] bool isCapturingReference() const noexcept { return captureRef.load(); }
     [[nodiscard]] bool isReferenceFromSidechain() const noexcept { return captureRefSidechain.load(); }
@@ -169,17 +154,13 @@ public:
         juce::String referenceName;
     };
     [[nodiscard]] MatchSpectra getMatchSpectra();
-    /** Sets the sliders of the active layout to the match curve (Precision mode unless Perceptual is
-        selected) as one undoable step. False without both spectra. */
-    bool applyMatch (const dsp::SpectrumMatcher::Settings& s);
+    /** The curve that moves the output towards the reference, as free bands; empty without both spectra. */
+    [[nodiscard]] dsp::CurveFit fitMatch (const dsp::SpectrumMatcher::Settings& s, int maxBands);
+    /** Adds the bands of fitMatch as one undoable step. Returns how many (0: no spectra or no free band). */
+    int applyMatch (const dsp::SpectrumMatcher::Settings& s, int maxBands = 8);
     /** Match settings of the editor (kept with the session). */
     [[nodiscard]] dsp::SpectrumMatcher::Settings getMatchSettings();
     void setMatchSettings (const dsp::SpectrumMatcher::Settings& s);
-
-    // ---- stability (message thread) ----------------------------------------------------------
-    /** Long-term programme levels of the problem finder (31 third-octave bands, dB); false before
-        one second has been analysed. */
-    bool getProgrammeBandLevels (std::array<double, dsp::ProblemFinder::kBands>& levelsDb);
 
     // ---- loudness ----------------------------------------------------------------------------
     void resetIntegratedLoudness() noexcept { loudnessReset.store (true); }
@@ -247,10 +228,12 @@ private:
     bool serviceAnalysis (std::vector<float>& scratch);
     [[nodiscard]] juce::ValueTree snapshot() const;
     void applySnapshot (const juce::ValueTree& snapshot);
+    void importLegacyState (const juce::ValueTree& tree, const juce::ValueTree& abc);
 
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState state;
     params::ParameterReader reader;
+    params::BandModel model;
     dsp::EqProcessor eq;
     std::vector<ChannelGroup> groups;                         // groups[0] runs in eq (set in prepareToPlay)
     std::vector<std::unique_ptr<dsp::EqProcessor>> groupEq;   // groups[1..]
@@ -277,13 +260,12 @@ private:
     // prepare); analysisMutex: detector and problem finder (service thread / GUI).
     std::unique_ptr<ServiceThread> service;
     std::mutex serviceMutex, analysisMutex;
-    dsp::GraphicSolver serviceSolver;
     dsp::ResonanceDetector detector;
     dsp::ProblemFinder finder;
     std::atomic<bool> resonanceOn { false }, problemsOn { false }, analysisReset { false };
 
-    std::atomic<bool> auditionOn { false };
-    std::atomic<double> auditionFreq { 1000.0 }, auditionQ { 4.0 };
+    std::atomic<int> listenMode { 0 }, listenBand { -1 };
+    std::atomic<double> listenHz { 1000.0 }, listenQ { 2.0 };
 
     dsp::LoudnessMeter loudnessIn, loudnessOut;
     dsp::TruePeakMeter truePeakIn, truePeakOut;
@@ -296,7 +278,6 @@ private:
     double morphPosition = 0.0;
     std::atomic<bool> liveIsBlend { false }, suppressBlendTracking { false };
 
-    std::atomic<int> adaptiveListenBand { -1 };
     static constexpr int kMidiKeys = 16 * 128;
     std::array<std::atomic<int>, kMidiKeys> midiMap {}; // parameter index + 1 (0: none)
     std::atomic<int> midiLearnParam { -1 };
@@ -304,12 +285,6 @@ private:
     std::array<std::pair<int, float>, 512> midiFifoData {};
     void handleMidi (const juce::MidiBuffer& midi) noexcept;
     int parameterIndex (const juce::String& parameterId) const;
-    std::array<std::atomic<std::uint32_t>, kLearnBins> learnHistogram {};
-    std::atomic<int> learnBand { -1 }, learnCollected { 0 }, learnNeeded { 1 };
-    std::array<std::atomic<float>*, dsp::kNumAdaptiveBands> adaptiveOnRaw {};
-    void collectLearning (int numSamples) noexcept;
-    std::atomic<bool> adaptiveListenDelta { false };
-
     // Match EQ: captures arrive through two rings (audio thread -> service thread).
     SpscRing matchRefRing, matchSrcRing;
     std::vector<float> scMono;

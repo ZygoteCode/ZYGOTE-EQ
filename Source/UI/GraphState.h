@@ -1,0 +1,252 @@
+#pragma once
+
+#include "DSP/EqProcessor.h"
+#include "Render/DrawList.h"
+
+#include <juce_graphics/juce_graphics.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <vector>
+
+namespace zygote::eq::ui
+{
+/** The plane of the graph: frequency across (logarithmic), gain up; the spectrum has its own level scale. */
+struct GraphPlane
+{
+    float left = 0.0f, top = 0.0f, width = 100.0f, height = 100.0f;
+    double lowHz = 10.0, highHz = 30000.0;
+    float rangeDb = 12.0f;                          // +- at the edges
+    float spectrumTopDb = 6.0f, spectrumSpanDb = 96.0f;
+
+    [[nodiscard]] float right() const noexcept { return left + width; }
+    [[nodiscard]] float bottom() const noexcept { return top + height; }
+    [[nodiscard]] float middle() const noexcept { return top + 0.5f * height; }
+    [[nodiscard]] float x (double hz) const noexcept { return left + width * (float) (std::log (hz / lowHz) / std::log (highHz / lowHz)); }
+    [[nodiscard]] double hz (float px) const noexcept { return lowHz * std::pow (highHz / lowHz, (double) ((px - left) / width)); }
+    [[nodiscard]] float y (double db) const noexcept { return middle() - (float) db / rangeDb * 0.5f * (height - 2.0f * kEdge); }
+    [[nodiscard]] double db (float py) const noexcept { return (double) ((middle() - py) / (0.5f * (height - 2.0f * kEdge)) * rangeDb); }
+    [[nodiscard]] float dbPerPixel() const noexcept { return rangeDb / (0.5f * (height - 2.0f * kEdge)); }
+    [[nodiscard]] float ySpectrum (double dbfs) const noexcept { return top + height * (spectrumTopDb - (float) dbfs) / spectrumSpanDb; }
+    [[nodiscard]] double dbSpectrum (float py) const noexcept { return spectrumTopDb - (py - top) / height * spectrumSpanDb; }
+    [[nodiscard]] float pixelsPerOctave() const noexcept { return width / (float) std::log2 (highHz / lowHz); }
+    [[nodiscard]] bool contains (float px, float py) const noexcept { return px >= left && px <= right() && py >= top && py <= bottom(); }
+    bool operator== (const GraphPlane&) const = default;
+
+    static constexpr float kEdge = 14.0f; // room above and below the outermost gain lines
+};
+
+/** Ratio between the edges of a band and its frequency: half the gain (or -3 dB) at hz * r and hz / r, 1 / Q apart. */
+[[nodiscard]] inline double edgeRatio (double q) noexcept
+{
+    const double h = 0.5 / q;
+    return std::sqrt (1.0 + h * h) + h;
+}
+[[nodiscard]] inline double qFromEdgeRatio (double r) noexcept { return r > 1.0001 ? 1.0 / (r - 1.0 / r) : 1.0e4; }
+
+/** Where the handle of the dynamic range stands (x of the point): at the end of the range, never on the point itself. */
+[[nodiscard]] inline float rangeHandleY (const GraphPlane& plane, const dsp::BandSettings& b, float nodeY, double scale) noexcept
+{
+    constexpr float kAway = 25.0f;
+    if (b.rangeDb == 0.0)
+        return nodeY - kAway < plane.top + 6.0f ? nodeY + kAway : nodeY - kAway;
+    // Shelves show half their gain at their frequency; tilts none: there the handle keeps the scale of the graph.
+    const float share = b.shape == dsp::BandShape::LowShelf || b.shape == dsp::BandShape::HighShelf ? 0.5f : 1.0f;
+    const float y = nodeY - (float) (b.rangeDb * scale) * share / plane.dbPerPixel();
+    const float away = b.rangeDb > 0.0 ? std::min (y, nodeY - kAway) : std::max (y, nodeY + kAway);
+    return std::clamp (away, plane.top + 6.0f, plane.bottom() - 6.0f);
+}
+
+/** The threshold of a dynamic band is a line on the spectrum, as wide as the band. */
+[[nodiscard]] inline bool thresholdShown (const dsp::BandSettings& b) noexcept { return b.dynamic(); }
+[[nodiscard]] inline juce::Range<float> thresholdSpan (const GraphPlane& plane, const dsp::BandSettings& b) noexcept
+{
+    using S = dsp::BandShape;
+    if (b.shape == S::LowShelf)
+        return { plane.left, plane.x (b.frequency) };
+    if (b.shape == S::HighShelf)
+        return { plane.x (b.frequency), plane.right() };
+    if (b.shape == S::Tilt || b.shape == S::FlatTilt)
+        return { plane.left, plane.right() };
+    const double r = edgeRatio (b.q);
+    const float c = plane.x (b.frequency), l = std::min (plane.x (b.frequency / r), c - 28.0f), h = std::max (plane.x (b.frequency * r), c + 28.0f);
+    return { l, h };
+}
+
+/** What the mouse is on. */
+enum class Part : int
+{
+    None = 0,
+    Node,         // the point of a band
+    LowEdge,      // its width handles
+    HighEdge,
+    Range,        // the handle of the dynamic range
+    Threshold,    // the threshold line of a dynamic band, on the spectrum
+    Area,         // the coloured area of a band
+    Curve,        // the total curve: a new band can be pulled out of it
+    Peak,         // a peak of the spectrum that can be pulled into a band
+    Hud,          // the read-out of a band
+    Wheel,        // the round menu
+    FrequencyAxis,
+    GainAxis,
+    Meter,
+    Background
+};
+
+enum class HudKind : int
+{
+    Frequency = 0,
+    Note,
+    Gain,
+    Q,
+    Shape,
+    Slope,
+    Placement,
+    Range,
+    Solo,
+    Power,
+    Delete,
+    Detection,
+    Threshold,
+    Attack,
+    Release,
+    Sidechain
+};
+
+struct HudItem
+{
+    HudKind kind = HudKind::Frequency;
+    juce::Rectangle<float> box; // relative to the read-out
+    juce::String text;
+    bool on = false;
+    int value = 0;              // Shape: BandShape
+};
+
+enum class WheelAction : int
+{
+    Shape = 0, // value: BandShape
+    Placement, // value: StereoMode
+    Dynamic,
+    Invert,
+    Split,
+    Copy,
+    Paste,
+    Solo,
+    Bypass,
+    Delete,
+    SelectAll,
+    Sketch,
+    Undo,
+    Redo,
+    Clear
+};
+
+struct WheelItem
+{
+    WheelAction action = WheelAction::Shape;
+    int value = 0;
+    int ring = 0;                    // 0: inner, 1: outer
+    float from = 0.0f, to = 0.0f;    // angles, clockwise from the right
+    juce::String label, detail;
+    bool on = false, enabled = true;
+};
+
+struct GraphOptions
+{
+    bool showPre = true, showPost = true, showSidechain = false, showPeaks = false, frozen = false;
+    int resolution = 13;           // order of the longest window at 48 kHz
+    float smoothing = 1.0f / 12.0f;
+    float fall = 30.0f;            // dB per second
+    float tilt = 4.5f;             // dB per octave that reads as flat
+    float span = 96.0f;            // dB of the spectrum scale
+    bool piano = false, phase = false, hints = true, motion = true;
+    bool assist = false;           // resonances and problems found by the detectors
+    bool operator== (const GraphOptions&) const = default;
+};
+
+/** A finding of the detectors, or a peak of the spectrum, on the graph. */
+struct GraphMark
+{
+    enum class Kind
+    {
+        Peak,      // spectrum peak to grab
+        Resonance,
+        Problem
+    };
+    Kind kind = Kind::Peak;
+    double hz = 1000.0, lowHz = 0.0, highHz = 0.0;
+    double levelDb = -60.0;  // Peak: dBFS as shown
+    double strength = 0.0;   // 0 .. 1
+    juce::String title, detail;
+    dsp::BandSettings suggestion;
+};
+
+/** Everything the picture needs from the message thread. Copied whole, under a short lock. */
+struct GraphState
+{
+    float width = 100.0f, height = 100.0f;
+    GraphPlane plane;                             // where the view is going (the picture glides there)
+    juce::Rectangle<float> meter;                 // the level meters at the right edge
+    std::array<bool, (std::size_t) dsp::kNumBands> selected {};
+    std::array<bool, (std::size_t) dsp::kNumBands> held {}; // moved by the mouse now: follow it without gliding
+    int hoverBand = -1;
+    Part hoverPart = Part::None;
+    int focus = -1;                               // the band whose read-out and handles are shown
+    render::Pt mouse { -1000.0f, -1000.0f };
+    bool mouseInside = false, mouseDown = false;
+    bool removing = false;                        // a point is held outside: letting go removes it
+
+    bool ghost = false;                           // a band that would appear here
+    dsp::BandSettings ghostBand;
+    bool preview = false;                         // a change under consideration in the wheel
+    int previewBand = -1;
+    dsp::BandSettings previewSettings;
+
+    juce::Rectangle<float> rubber;
+    bool rubberOn = false;
+
+    bool hud = false;
+    juce::Rectangle<float> hudBox;
+    std::vector<HudItem> hudItems;
+    int hudHot = -1;
+
+    bool wheel = false;
+    render::Pt wheelAt;
+    int wheelBand = -1;
+    std::vector<WheelItem> wheelItems;
+    int wheelHot = -1;
+    juce::String wheelTitle, wheelDetail;
+
+    std::vector<GraphMark> marks;
+    int markHot = -1;
+    std::vector<render::Pt> sketch;
+    bool sketchMode = false;
+
+    std::vector<float> overlayHz, overlayDb;      // a wanted curve (match), dashed
+    std::vector<float> externalHz, externalDb;    // another instance's spectrum
+    juce::String externalName;
+
+    dsp::Listening listening;
+    GraphOptions options;
+    juce::String hint;                            // what the mouse can do here
+    float hintY = 0.0f;
+    int meterResets = 0;                          // the peak read-out starts again when it changes
+    juce::String notice;                          // a short message at the top
+    double noticeUntil = 0.0;
+    bool help = false;
+    juce::String learning;                        // MIDI learn in progress
+    bool colourBlind = false;
+    std::uint32_t version = 0;
+};
+
+/** Radii of the round menu. */
+struct WheelShape
+{
+    static constexpr float hole = 42.0f, inner = 46.0f, middle = 106.0f, outerFrom = 110.0f, outer = 164.0f;
+};
+
+/** Colour of a frequency: every band takes the colour of the place it stands on. */
+[[nodiscard]] render::Rgba frequencyColour (double hz, bool colourBlind) noexcept;
+
+} // namespace zygote::eq::ui

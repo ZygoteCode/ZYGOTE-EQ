@@ -1,6 +1,6 @@
 #include "Presets/PresetManager.h"
 
-#include "Parameters/ParameterLayout.h"
+#include "Parameters/LegacyState.h"
 
 #if __has_include(<ZygoteEqFactoryPresets.h>)
  #include <ZygoteEqFactoryPresets.h>
@@ -29,7 +29,7 @@ namespace
     }
 } // namespace
 
-PresetManager::PresetManager (juce::AudioProcessorValueTreeState& s) : state (s)
+PresetManager::PresetManager (juce::AudioProcessorValueTreeState& s, params::BandModel& m) : state (s), model (m)
 {
     loadFactoryPresets();
     loadFavourites();
@@ -54,7 +54,73 @@ juce::File PresetManager::getUserPresetDirectory()
 }
 
 //==================================================================================================
-juce::Result PresetManager::parse (const juce::String& text, PresetInfo& info, juce::var& parameters)
+namespace
+{
+    /** The parameters a preset can set besides its bands. */
+    const juce::StringArray& curveParameters()
+    {
+        static const juce::StringArray ids { params::id::model, params::id::scale, params::id::inputGain, params::id::outputGain, params::id::character, params::id::drive };
+        return ids;
+    }
+} // namespace
+
+juce::var PresetManager::bandToJson (const dsp::BandSettings& b)
+{
+    auto* o = new juce::DynamicObject();
+    auto round = [] (double v, double step) { return std::round (v / step) * step; };
+    const dsp::BandSettings d;
+    o->setProperty ("shape", params::shapeChoices()[static_cast<int> (b.shape)]);
+    o->setProperty ("frequency", round (b.frequency, 0.01));
+    if (dsp::shapeHasGain (b.shape))
+        o->setProperty ("gain", round (b.gainDb, 0.001));
+    o->setProperty ("q", round (b.q, 0.0001));
+    if (b.slope != d.slope)
+        o->setProperty ("slope", b.slope);
+    if (b.placement != d.placement)
+        o->setProperty ("placement", params::placementChoices()[static_cast<int> (b.placement)]);
+    if (! b.on)
+        o->setProperty ("on", false);
+    if (b.rangeDb != 0.0)
+    {
+        o->setProperty ("range", round (b.rangeDb, 0.001));
+        o->setProperty ("detection", params::detectionChoices()[static_cast<int> (b.detection)]);
+        if (b.detection != dsp::BandDetection::Auto)
+            o->setProperty ("threshold", round (b.thresholdDb, 0.01));
+        o->setProperty ("attack", round (b.attackMs, 0.01));
+        o->setProperty ("release", round (b.releaseMs, 0.1));
+        if (b.sidechain)
+            o->setProperty ("sidechain", true);
+    }
+    return juce::var (o);
+}
+
+dsp::BandSettings PresetManager::bandFromJson (const juce::var& v)
+{
+    dsp::BandSettings b;
+    b.used = true;
+    auto number = [&v] (const char* key, double fallback, double lo, double hi) {
+        const auto x = v[key];
+        const double n = x.isVoid() || x.isString() ? fallback : (double) x;
+        return juce::jlimit (lo, hi, std::isfinite (n) ? n : fallback);
+    };
+    auto choice = [&v] (const char* key, const juce::StringArray& names) { return juce::jmax (0, names.indexOf (v[key].toString(), true)); };
+    b.shape = static_cast<dsp::BandShape> (choice ("shape", params::shapeChoices()));
+    b.on = v["on"].isVoid() || (bool) v["on"];
+    b.frequency = number ("frequency", b.frequency, dsp::kMinBandHz, dsp::kMaxBandHz);
+    b.gainDb = number ("gain", 0.0, -dsp::kMaxBandGainDb, dsp::kMaxBandGainDb);
+    b.q = number ("q", b.q, dsp::kMinBandQ, dsp::maxQFor (b.shape));
+    b.slope = dsp::effectiveSlope (b.shape, juce::roundToInt (number ("slope", b.slope, 6.0, dsp::kMaxSlope)));
+    b.placement = static_cast<dsp::StereoMode> (choice ("placement", params::placementChoices()));
+    b.rangeDb = number ("range", 0.0, -dsp::kMaxBandGainDb, dsp::kMaxBandGainDb);
+    b.detection = static_cast<dsp::BandDetection> (choice ("detection", params::detectionChoices()));
+    b.thresholdDb = number ("threshold", b.thresholdDb, -90.0, 24.0);
+    b.attackMs = number ("attack", b.attackMs, 0.5, 200.0);
+    b.releaseMs = number ("release", b.releaseMs, 5.0, 3000.0);
+    b.sidechain = (bool) v["sidechain"];
+    return b;
+}
+
+juce::Result PresetManager::parse (const juce::String& text, PresetInfo& info, PresetContent& content)
 {
     juce::var root;
     const auto result = juce::JSON::parse (text, root);
@@ -64,12 +130,43 @@ juce::Result PresetManager::parse (const juce::String& text, PresetInfo& info, j
         return juce::Result::fail ("the preset is not a JSON object");
     if (root["schema"].toString() != kSchemaName)
         return juce::Result::fail ("not a ZYGOTE EQ preset");
-    if ((int) root["schemaVersion"] > kSchemaVersion)
+    const int version = (int) root["schemaVersion"];
+    if (version > kSchemaVersion)
         return juce::Result::fail ("preset written by a newer version of ZYGOTE EQ");
     if (root["name"].toString().trim().isEmpty())
         return juce::Result::fail ("the preset has no name");
-    if (! root["parameters"].isObject())
-        return juce::Result::fail ("the preset has no parameters object");
+
+    content = {};
+    const auto parameters = root["parameters"];
+    if (version >= 2)
+    {
+        const auto* bands = root["bands"].getArray();
+        if (bands == nullptr)
+            return juce::Result::fail ("the preset has no list of bands");
+        if (bands->size() > dsp::kNumBands)
+            return juce::Result::fail ("the preset has more than " + juce::String (dsp::kNumBands) + " bands");
+        for (const auto& b : *bands)
+        {
+            if (! b.isObject())
+                return juce::Result::fail ("a band of the preset is not an object");
+            content.bands.push_back (bandFromJson (b));
+        }
+        for (const auto& pid : curveParameters())
+            if (! parameters[juce::Identifier (pid)].isVoid())
+                content.parameters.set (pid, parameters[juce::Identifier (pid)]);
+    }
+    else
+    {
+        if (! parameters.isObject())
+            return juce::Result::fail ("the preset has no parameters object");
+        auto read = [&parameters] (const juce::String& pid) { return parameters[juce::Identifier (pid)]; };
+        content.bands = dsp::legacy::importBands (params::readLegacySettings (read));
+        const auto g = params::readLegacyGlobals (read);
+        content.parameters.set (params::id::inputGain, g.inputGainDb);
+        content.parameters.set (params::id::outputGain, g.outputGainDb);
+        content.parameters.set (params::id::character, g.character);
+        content.parameters.set (params::id::drive, g.driveDb);
+    }
 
     info.name           = root["name"].toString().trim();
     info.category       = root["category"].toString().trim();
@@ -80,7 +177,6 @@ juce::Result PresetManager::parse (const juce::String& text, PresetInfo& info, j
     info.warnings       = root["warnings"].toString();
     if (info.category.isEmpty())
         info.category = "User";
-    parameters = root["parameters"];
     return juce::Result::ok();
 }
 
@@ -95,9 +191,9 @@ void PresetManager::loadFactoryPresets()
         if (data == nullptr || size <= 0)
             continue;
         PresetInfo info;
-        juce::var params;
+        PresetContent content;
         info.json = juce::String::fromUTF8 (data, size);
-        if (parse (info.json, info, params).failed())
+        if (parse (info.json, info, content).failed())
         {
             jassertfalse; // factory presets are validated by the test suite
             continue;
@@ -125,8 +221,8 @@ void PresetManager::refresh()
             if (! isUserFile (f))
                 continue;
             PresetInfo info;
-            juce::var params;
-            if (parse (f.loadFileAsString(), info, params).failed())
+            PresetContent content;
+            if (parse (f.loadFileAsString(), info, content).failed())
                 continue; // unreadable user files are skipped, never deleted
             info.factory = false;
             info.file = f;
@@ -140,45 +236,32 @@ void PresetManager::refresh()
 juce::Result PresetManager::applyJson (const juce::String& text, const juce::String& displayName)
 {
     PresetInfo info;
-    juce::var params;
-    const auto result = parse (text, info, params);
+    PresetContent content;
+    const auto result = parse (text, info, content);
     if (result.failed())
         return result;
 
-    // Every parameter is set: values missing from the file revert to defaults, so a preset always
-    // produces the same sound regardless of the previous state. Session settings (bypass, phase mode,
-    // linear quality, gain compensation) are never touched.
-    for (auto* p : state.processor.getParameters())
+    // Everything a curve consists of is set: values missing from the file revert to defaults, so a preset always
+    // produces the same sound regardless of the previous state. Session settings (bypass, phase mode, FIR length,
+    // gain compensation) are never touched.
+    for (const auto& pid : curveParameters())
     {
-        auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
-        if (ranged == nullptr || params::isGlobalParameter (ranged->getParameterID()))
-            continue;
-        const auto pid = ranged->getParameterID();
-        float normalised = ranged->getDefaultValue();
-        const auto value = params[juce::Identifier (pid)];
-        if (value.isVoid() && pid.endsWith (juce::String ("_") + params::adaptive::focus))
-            normalised = 0.0f; // presets from before 0.5.0 were tuned with the wide detector
-        if (! value.isVoid())
+        auto* p = state.getParameter (pid);
+        const auto* value = content.parameters.getVarPointer (pid);
+        double natural = (double) p->convertFrom0to1 (p->getDefaultValue());
+        if (value != nullptr)
         {
-            if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (ranged); choice != nullptr && value.isString())
+            if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p); choice != nullptr && value->isString())
             {
-                const int index = choice->choices.indexOf (value.toString(), true);
-                normalised = index >= 0 ? ranged->convertTo0to1 ((float) index) : ranged->getDefaultValue();
+                const int index = choice->choices.indexOf (value->toString(), true);
+                natural = index >= 0 ? (double) index : natural;
             }
-            else if (value.isBool())
-            {
-                normalised = (bool) value ? 1.0f : 0.0f;
-            }
-            else
-            {
-                const auto range = ranged->getNormalisableRange();
-                normalised = ranged->convertTo0to1 (juce::jlimit (range.start, range.end, (float) (double) value));
-            }
+            else if (std::isfinite ((double) *value))
+                natural = (double) *value;
         }
-        ranged->beginChangeGesture();
-        ranged->setValueNotifyingHost (normalised);
-        ranged->endChangeGesture();
+        model.changeGlobal (pid.toRawUTF8(), natural);
     }
+    model.replaceAll (content.bands);
     setCurrentName (displayName.isNotEmpty() ? displayName : info.name);
     return juce::Result::ok();
 }
@@ -225,20 +308,18 @@ void PresetManager::setCurrentName (const juce::String& name)
 juce::String PresetManager::captureCurrent (const juce::String& name, const juce::String& category,
                                             const juce::String& description) const
 {
+    juce::Array<juce::var> bands;
+    for (int b = 0; b < dsp::kNumBands; ++b)
+        if (const auto band = model.get (b); band.used)
+            bands.add (bandToJson (band));
     auto* parameters = new juce::DynamicObject();
-    for (auto* p : state.processor.getParameters())
+    for (const auto& pid : curveParameters())
     {
-        auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
-        if (ranged == nullptr || params::isGlobalParameter (ranged->getParameterID()))
-            continue;
-        const auto pid = ranged->getParameterID();
-        const float value = ranged->convertFrom0to1 (ranged->getValue());
-        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (ranged))
+        auto* p = state.getParameter (pid);
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p))
             parameters->setProperty (pid, choice->getCurrentChoiceName());
-        else if (dynamic_cast<juce::AudioParameterBool*> (ranged) != nullptr)
-            parameters->setProperty (pid, value >= 0.5f);
         else
-            parameters->setProperty (pid, std::round ((double) value * 1000.0) / 1000.0);
+            parameters->setProperty (pid, std::round ((double) p->convertFrom0to1 (p->getValue()) * 1000.0) / 1000.0);
     }
     auto* root = new juce::DynamicObject();
     root->setProperty ("schema", kSchemaName);
@@ -252,6 +333,7 @@ juce::String PresetManager::captureCurrent (const juce::String& name, const juce
     root->setProperty ("warnings", "");
     root->setProperty ("author", "User");
     root->setProperty ("version", "1.0.0");
+    root->setProperty ("bands", bands);
     root->setProperty ("parameters", juce::var (parameters));
     return juce::JSON::toString (juce::var (root), false);
 }

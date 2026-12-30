@@ -12,7 +12,7 @@ set_target_properties(zygote_eq_perf PROPERTIES FOLDER "ZYGOTE EQ")
 
 # zygote_eq_ui_snapshot: renders the editor off-screen to a PNG (UI review without a host).
 if (ZYGOTE_EQ_HAS_PLUGIN)
-    add_executable(zygote_eq_ui_snapshot UISnapshot/Main.cpp)
+    add_executable(zygote_eq_ui_snapshot UISnapshot/Main.cpp UISnapshot/HiddenDesktop.cpp)
     target_link_libraries(zygote_eq_ui_snapshot PRIVATE zygote_eq_plugin_shared)
     set_target_properties(zygote_eq_ui_snapshot PROPERTIES FOLDER "ZYGOTE EQ")
 
