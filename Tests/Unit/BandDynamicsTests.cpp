@@ -21,6 +21,7 @@ BandSettings dynamicBell (double hz, double range, BandDetection detection, doub
     b.thresholdDb = threshold;
     b.attackMs = 5.0;
     b.releaseMs = 60.0;
+    b.classic = true; // the engine of 0.7.0: what its sessions hear
     return b;
 }
 
@@ -148,6 +149,7 @@ TEST_CASE ("Dynamic shelves, placements and the sidechain", "[dynamics]")
 {
     // A high shelf that closes when the highs are loud.
     auto shelf = band (BandShape::HighShelf, 4000.0, 0.0, 0.7071);
+    shelf.classic = true;
     shelf.rangeDb = -8.0;
     shelf.detection = BandDetection::Fixed;
     shelf.thresholdDb = -40.0;

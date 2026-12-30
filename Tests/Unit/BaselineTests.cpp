@@ -116,6 +116,7 @@ std::vector<Scenario> scenarios()
             add ("dynamic/" + std::to_string (detection) + "/" + bandShapeName (shape), [=] {
                 auto p = vocalSetting();
                 p.bands[6] = band (shape, 1200.0, 2.0, 1.5);
+                p.bands[6].classic = true;
                 p.bands[6].rangeDb = -9.0;
                 p.bands[6].detection = static_cast<BandDetection> (detection);
                 p.bands[6].thresholdDb = detection == 1 ? 1.0 : -35.0;

@@ -325,7 +325,7 @@ dsp::Listening ZygoteEqProcessor::getListening() const noexcept
 {
     constexpr auto relaxed = std::memory_order_relaxed;
     dsp::Listening l;
-    l.mode = static_cast<dsp::Listening::Mode> (juce::jlimit (0, 3, listenMode.load (relaxed)));
+    l.mode = static_cast<dsp::Listening::Mode> (juce::jlimit (0, 5, listenMode.load (relaxed)));
     l.band = listenBand.load (relaxed);
     l.frequency = listenHz.load (relaxed);
     l.q = listenQ.load (relaxed);
@@ -462,6 +462,14 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
         meters.bandGainDb[(std::size_t) k].store (t.bandGainDb[(std::size_t) k], relaxed);
         meters.bandLevelDb[(std::size_t) k].store (t.bandLevelDb[(std::size_t) k], relaxed);
         meters.bandThresholdDb[(std::size_t) k].store (t.bandThresholdDb[(std::size_t) k], relaxed);
+        meters.bandActionDb[(std::size_t) k].store (t.bandActionDb[(std::size_t) k], relaxed);
+    }
+    for (std::size_t m = 0; m < t.spectralActing.size(); ++m)
+    {
+        if (t.spectralActing[m])
+            for (std::size_t c = 0; c < t.spectralGainDb[m].size(); ++c)
+                meters.spectralGainDb[m][c].store (t.spectralGainDb[m][c], relaxed);
+        meters.spectralActing[m].store (t.spectralActing[m], relaxed);
     }
     meters.dynamicsActive.store (t.dynamicsActive, relaxed);
     meters.gainCompDb.store (t.gainCompDb, relaxed);
@@ -1080,6 +1088,8 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
         importLegacyState (tree, abc);
         return;
     }
+    if (version < 7)
+        keepDynamicsOf070 (tree, abc);
     auto midiTree = tree.getChildWithName ("MIDI");
     if (midiTree.isValid())
         tree.removeChild (midiTree, nullptr);
@@ -1181,6 +1191,50 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
         }
     }
     setLatencySamples (latencyForCurrentParameters());
+}
+
+void ZygoteEqProcessor::keepDynamicsOf070 (juce::ValueTree& tree, juce::ValueTree& abc) const
+{
+    using params::Field;
+    for (int b = 0; b < dsp::kNumBands; ++b)
+    {
+        auto old = [b] (const std::function<bool (Field, double&)>& read) {
+            dsp::BandSettings s;
+            for (int f = 0; f < params::kNumFields070; ++f)
+                if (double v = 0.0; read (static_cast<Field> (f), v) && std::isfinite (v))
+                    params::setFieldValue (s, static_cast<Field> (f), v);
+            return params::usesDynamicsOf070 (s);
+        };
+        // The live setting: natural values, one child per parameter.
+        const auto classic = params::bandId (b, Field::Classic);
+        if (old ([&] (Field f, double& v) {
+                const auto child = tree.getChildWithProperty ("id", params::bandId (b, f));
+                v = (double) child.getProperty ("value");
+                return child.isValid();
+            })
+            && ! tree.getChildWithProperty ("id", classic).isValid())
+        {
+            juce::ValueTree child ("PARAM");
+            child.setProperty ("id", classic, nullptr);
+            child.setProperty ("value", 1.0, nullptr);
+            tree.appendChild (child, nullptr);
+        }
+        // The A/B/C slots: normalised values, one property per parameter. The fields that did not exist take their usual values.
+        for (auto slot : abc)
+        {
+            const bool keeps = old ([&] (Field f, double& v) {
+                const juce::Identifier pid (params::bandId (b, f));
+                if (! slot.hasProperty (pid))
+                    return false;
+                v = model.parameter (b, f)->convertFrom0to1 (juce::jlimit (0.0f, 1.0f, (float) (double) slot.getProperty (pid)));
+                return true;
+            });
+            for (int f = params::kNumFields070; f < params::kNumFields; ++f)
+                slot.setProperty (juce::Identifier (params::bandId (b, static_cast<Field> (f))), model.parameter (b, static_cast<Field> (f))->getDefaultValue(), nullptr);
+            if (keeps)
+                slot.setProperty (juce::Identifier (classic), 1.0, nullptr);
+        }
+    }
 }
 
 void ZygoteEqProcessor::importLegacyState (const juce::ValueTree& tree, const juce::ValueTree& abc)

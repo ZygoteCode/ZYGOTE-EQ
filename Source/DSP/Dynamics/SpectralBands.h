@@ -1,0 +1,151 @@
+#pragma once
+
+#include "DSP/Bands/BandDesign.h"
+#include "DSP/Dynamics/AnalyticInput.h"
+#include "DSP/Dynamics/GainLaw.h"
+#include "DSP/Filters/Svf.h"
+
+#include <array>
+#include <memory>
+#include <vector>
+
+namespace zygote::eq::dsp
+{
+/** The grid of the spectral bands: twelve channels per octave from 20 Hz to 20 kHz (or 0.46 of the rate). */
+struct SpectralGrid
+{
+    static constexpr int kPerOctave = 12, kMaxChannels = 121, kReach = 14;
+    static constexpr double kLowHz = 20.0;
+    static constexpr double kMaxGainDb = 30.0;
+
+    double fs = 0.0;
+    int count = 0;
+    std::array<double, kMaxChannels> hz {};
+    /** Response (dB, per dB of gain) of a channel's bell d channels away from its centre. */
+    std::array<float, kReach + 1> reach {};
+
+    /** The bell of a channel at a gain, exactly as it plays: designs at every whole dB, interpolated in between. */
+    [[nodiscard]] SvfCoefficients bell (int channel, double gainDb) const noexcept;
+    /** Its squared magnitude at sin^2 (w/2) (any thread: the graph draws this). */
+    [[nodiscard]] double power (int channel, double gainDb, double w) const noexcept;
+
+    /** One grid per sample rate, shared by every instance. Not for the audio thread. */
+    [[nodiscard]] static std::shared_ptr<const SpectralGrid> forRate (double fs);
+
+private:
+    static constexpr int kGains = 2 * (int) kMaxGainDb + 1;
+    std::vector<std::array<double, 6>> table; // channel * kGains + (gain + 30)
+};
+
+/** Bands that move only the frequencies that stand out (BandSpectral; docs/DYNAMIC_EQ.md section 5), without latency.
+
+    Analysis: a bank of complex resonators on the analytic signal, two poles per channel, a twelfth of an octave wide; at
+    each control tick the power of every channel is read from the instantaneous envelope and smoothed over about forty
+    periods. A channel stands out by its level minus the power mean of the octave on each side of it (without its two
+    neighbours): partials are compared with partials, not with the valleys between them. Auto: more than 4 dB plus the
+    offset; Relative: more than the threshold; Fixed: more than the threshold in dBFS, along a line that falls 1.5 dB per
+    octave, the way music does.
+
+    Action: one narrow bell per channel (1.75 / 12 octave between its half-gain points), in series, whose gains are divided so
+    that the sum in dB is the wanted change: the change of a whole region is flat within 1 % and never deeper than the
+    range, a single channel reaches its full depth. Wide and Medium spread each action over a third and a sixth of an octave.
+
+    Every bell is an ordinary section, so the response at any moment is known exactly and the graph draws it (SpectralGrid).
+    Real-time safe after prepare(). */
+class SpectralBands
+{
+public:
+    static constexpr int kInterval = 32;
+    static constexpr int kMaxChannels = SpectralGrid::kMaxChannels;
+
+    void prepare (double sampleRate);
+    void reset() noexcept;
+    void configure (const std::array<BandSettings, kNumBands>& bands, double scale, int lookAhead) noexcept;
+    [[nodiscard]] bool idle() const noexcept { return numAwake == 0; }
+    [[nodiscard]] bool uses (bool sidechain) const noexcept { return usesInput[sidechain ? 1 : 0]; }
+    void tick() noexcept;
+    void process (const AnalyticInput& input, const AnalyticInput& sidechain, double* const* audio, int channels, int n) noexcept;
+
+    /** The largest change band b makes now (dB, signed), and the level of the channel that makes it. */
+    [[nodiscard]] double gainDb (int b) const noexcept { return bands[(std::size_t) b].largest; }
+    [[nodiscard]] double levelDb (int b) const noexcept { return bands[(std::size_t) b].awake ? bands[(std::size_t) b].level : -120.0; }
+    [[nodiscard]] double thresholdDb (int b) const noexcept { return bands[(std::size_t) b].awake ? bands[(std::size_t) b].threshold : -120.0; }
+    [[nodiscard]] bool awake (int b) const noexcept { return bands[(std::size_t) b].awake; }
+    /** Gains of the bells that act on one part of the signal; null while none does. */
+    [[nodiscard]] const float* gainsOf (StereoMode part) const noexcept
+    {
+        const auto& p = parts[(std::size_t) static_cast<int> (part)];
+        return p.acting ? p.gain.data() : nullptr;
+    }
+    [[nodiscard]] const std::shared_ptr<const SpectralGrid>& getGrid() const noexcept { return grid; }
+
+    /** The bells of one part of the signal on another signal, with states of their own; before process(). */
+    struct SoloState
+    {
+        std::array<std::array<double, 4>, (std::size_t) kMaxChannels> s {};
+    };
+    void processSolo (StereoMode part, SoloState& solo, double* const* audio, int lanes, int n) const noexcept;
+
+private:
+    using Row = std::array<float, (std::size_t) kMaxChannels>;
+    struct Band
+    {
+        bool awake = false, wanted = false, shaped = false;
+        BandSettings now, next;
+        double range = 0.0, nextRange = 0.0;
+        double logF = 0.0, logQ = 0.0;
+        double largest = 0.0, level = -120.0, threshold = -120.0;
+        int lo = 0, hi = 0; // channels where the shape reaches at least 2 % of its range
+        Row weight {}, quick {}, lasting {};
+        Row rise {}, fall {}, slowRise {}, slowFall {}; // of the followers, per control tick
+    };
+    struct Bank // one input: left and right
+    {
+        alignas (16) std::array<Row, 8> y {}; // two stages of left (re, im) and right (re, im)
+        int lo = 0, hi = 0;
+        bool used = false;
+    };
+    struct Levels // of one part of one input
+    {
+        Row power {}, db {}, around {};
+        bool used = false;
+    };
+    struct Section
+    {
+        double cur[6] { 0.25, 0.25, 0.25, 1.0, 0.0, 0.0 }, step[6] {}, goal[6] { 0.25, 0.25, 0.25, 1.0, 0.0, 0.0 };
+        double s[4] {}; // s1, s2 of the two lanes
+        bool live = false, ramping = false;
+    };
+    struct Part
+    {
+        std::array<Section, (std::size_t) kMaxChannels> section {};
+        Row wanted {}, gain {};
+        bool acting = false;
+        int lo = 0, hi = 0;
+    };
+
+    void wake (Band& b) noexcept;
+    void shape (Band& b) noexcept;
+    void setTiming (Band& b) noexcept;
+    void measure (int input, StereoMode part) noexcept;
+    void act (Band& b) noexcept;
+    void aim (Part& p) noexcept;
+    void runBank (Bank& bank, const double* frames, int n) noexcept;
+    static void runPart (Part& p, double* const* x, int lanes, int rampAt, int n) noexcept;
+    [[nodiscard]] static std::size_t levelIndex (bool sidechain, StereoMode part) noexcept
+    {
+        return (std::size_t) (static_cast<int> (part) + (sidechain ? kNumStereoModes : 0));
+    }
+
+    double fs = 48000.0, aSmooth = 0.0;
+    int numAwake = 0, ahead = 0, rampAt = 0;
+    bool usesInput[2] { false, false };
+    std::shared_ptr<const SpectralGrid> grid;
+    Row poleRe {}, poleIm {}, poleGain {}, smoothing {}; // of the bank, and of the power at the control rate
+    std::vector<Band> bands;
+    std::array<Bank, 2> banks;
+    std::array<Levels, 2 * kNumStereoModes> levels;
+    std::vector<Part> parts;
+};
+
+} // namespace zygote::eq::dsp

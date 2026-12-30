@@ -4,6 +4,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <random>
 #include <set>
@@ -105,6 +106,38 @@ TEST_CASE ("Preset files: missing fields take their usual values, invalid files 
     CHECK (pm.applyJson (R"({"schema":"zygote-comp-preset","schemaVersion":1,"name":"x","parameters":{}})", {}).failed());
     CHECK (pm.applyJson (R"({"schema":"zygote-eq-preset","schemaVersion":99,"name":"x","bands":[]})", {}).failed());
     CHECK (m.numUsed() == 3); // nothing changed
+}
+
+TEST_CASE ("Dynamic bands in presets: every new field comes back; without the key they are those of 0.7.0", "[presets]")
+{
+    auto b = band (BandShape::Bell, 6500.0, 0.5, 2.0);
+    b.rangeDb = -6.0;
+    b.autoTime = GENERATE (true, false);
+    b.speed = 2.0;
+    b.steepness = 0.5;
+    b.offsetDb = -1.5;
+    b.freeDetection = true;
+    b.detectLowHz = 5000.0;
+    b.detectHighHz = 9000.0;
+    b.spectral = dsp::BandSpectral::Medium;
+    b.attackMs = 3.0;
+    b.releaseMs = 77.0;
+    auto c = presets::PresetManager::bandFromJson (presets::PresetManager::bandToJson (b));
+    CHECK (c.autoTime == b.autoTime);
+    CHECK (c.attackMs == Approx (3.0));
+    CHECK (c.releaseMs == Approx (77.0));
+    CHECK (c.steepness == Approx (0.5));
+    CHECK (c.offsetDb == Approx (-1.5));
+    CHECK (c.freeDetection);
+    CHECK (c.detectLowHz == Approx (5000.0));
+    CHECK (c.detectHighHz == Approx (9000.0));
+    CHECK (c.spectral == dsp::BandSpectral::Medium);
+    CHECK_FALSE (c.classic);
+    if (b.autoTime)
+        CHECK (c.speed == Approx (2.0));
+    b.classic = true;
+    CHECK (presets::PresetManager::bandFromJson (presets::PresetManager::bandToJson (b)).classic);
+    CHECK (presets::PresetManager::bandFromJson (juce::JSON::parse (R"({ "shape": "Bell", "frequency": 3000.0, "range": -4.0, "detection": "Auto", "attack": 5.0, "release": 90.0 })")).classic);
 }
 
 TEST_CASE ("Presets of the graphic equalizer (schema 1) load as free bands", "[presets][legacy]")

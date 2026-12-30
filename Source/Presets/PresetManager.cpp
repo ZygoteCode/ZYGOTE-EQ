@@ -1,5 +1,6 @@
 #include "Presets/PresetManager.h"
 
+#include "DSP/Dynamics/GainLaw.h"
 #include "Parameters/LegacyState.h"
 
 #if __has_include(<ZygoteEqFactoryPresets.h>)
@@ -86,10 +87,33 @@ juce::var PresetManager::bandToJson (const dsp::BandSettings& b)
         o->setProperty ("detection", params::detectionChoices()[static_cast<int> (b.detection)]);
         if (b.detection != dsp::BandDetection::Auto)
             o->setProperty ("threshold", round (b.thresholdDb, 0.01));
-        o->setProperty ("attack", round (b.attackMs, 0.01));
-        o->setProperty ("release", round (b.releaseMs, 0.1));
+        const bool ownTimes = std::abs (b.attackMs - d.attackMs) > 0.01 || std::abs (b.releaseMs - d.releaseMs) > 0.1;
+        if (b.classic || ! b.autoTime || ownTimes)
+        {
+            o->setProperty ("attack", round (b.attackMs, 0.01));
+            o->setProperty ("release", round (b.releaseMs, 0.1));
+            if (! b.classic && b.autoTime)
+                o->setProperty ("times", "auto"); // the two times wait for the day they are wanted
+        }
         if (b.sidechain)
             o->setProperty ("sidechain", true);
+        if (! b.classic) // without "engine": the dynamics of 0.7.0
+        {
+            o->setProperty ("engine", 2);
+            if (b.autoTime && b.speed != d.speed)
+                o->setProperty ("speed", round (b.speed, 0.001));
+            if (b.steepness != d.steepness)
+                o->setProperty ("ratio", round (b.steepness, 0.001));
+            if (b.detection == dsp::BandDetection::Auto && b.offsetDb != 0.0)
+                o->setProperty ("offset", round (b.offsetDb, 0.01));
+            if (b.freeDetection)
+            {
+                o->setProperty ("detectFrom", round (b.detectLowHz, 0.1));
+                o->setProperty ("detectTo", round (b.detectHighHz, 0.1));
+            }
+            if (b.spectral != dsp::BandSpectral::Off)
+                o->setProperty ("spectral", params::spectralChoices()[static_cast<int> (b.spectral)]);
+        }
     }
     return juce::var (o);
 }
@@ -117,6 +141,17 @@ dsp::BandSettings PresetManager::bandFromJson (const juce::var& v)
     b.attackMs = number ("attack", b.attackMs, 0.5, 200.0);
     b.releaseMs = number ("release", b.releaseMs, 5.0, 3000.0);
     b.sidechain = (bool) v["sidechain"];
+    if (b.rangeDb == 0.0)
+        return b;
+    b.classic = number ("engine", 1.0, 1.0, 9.0) < 1.5; // written by 0.7.0
+    b.autoTime = ! b.classic && (v["times"].toString() == "auto" || (v["attack"].isVoid() && v["release"].isVoid()));
+    b.speed = number ("speed", b.speed, 0.125, 8.0);
+    b.steepness = number ("ratio", b.steepness, dsp::dynamics::kMinSlope, dsp::dynamics::kMaxSlope);
+    b.offsetDb = number ("offset", 0.0, -24.0, 24.0);
+    b.freeDetection = ! v["detectFrom"].isVoid();
+    b.detectLowHz = number ("detectFrom", b.detectLowHz, dsp::kMinBandHz, dsp::kMaxBandHz);
+    b.detectHighHz = number ("detectTo", b.detectHighHz, dsp::kMinBandHz, dsp::kMaxBandHz);
+    b.spectral = static_cast<dsp::BandSpectral> (choice ("spectral", params::spectralChoices()));
     return b;
 }
 

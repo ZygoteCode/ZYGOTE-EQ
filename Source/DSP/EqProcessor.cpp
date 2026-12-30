@@ -324,6 +324,37 @@ void EqProcessor::Chain::run (const double* const* in, double* const* out, int n
     rampAt += n;
 }
 
+void EqProcessor::Chain::runSolo (int band, std::array<std::array<double, 4>, kMaxBandSections>& states, double* const* x, int lanes, int at, int n) const noexcept
+{
+    const auto b = (std::size_t) band;
+    if (! key[b].active)
+        return;
+    for (int k = 0; k < count[b]; ++k)
+    {
+        const auto i = (std::size_t) (first[b] + k);
+        if (! live[i])
+            continue;
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            double& s1 = states[(std::size_t) k][(std::size_t) (2 * lane)];
+            double& s2 = states[(std::size_t) k][(std::size_t) (2 * lane + 1)];
+            for (int t = 0; t < n; ++t)
+            {
+                double c[6];
+                const double p = ramping[i] ? (double) (at + t + 1) : 0.0;
+                for (int j = 0; j < 6; ++j)
+                    c[j] = cur[i].c[j] + p * step[i].c[j];
+                const double v = x[lane][t], v3 = v - s2;
+                const double v1 = c[0] * s1 + c[1] * v3;
+                const double v2 = s2 + c[1] * s1 + c[2] * v3;
+                s1 = 2.0 * v1 - s1;
+                s2 = 2.0 * v2 - s2;
+                x[lane][t] = c[3] * v + c[4] * v1 + c[5] * v2;
+            }
+        }
+    }
+}
+
 //==================================================================================================
 EqProcessor::StructureKey EqProcessor::keyFor (const EqParameters& p) noexcept
 {
@@ -356,12 +387,17 @@ void EqProcessor::prepare (double sampleRate, int /*maxBlockSize*/, int numChann
 
     linear.prepare (fs, preparedChannels);
     dynamics.prepare (fs);
+    dynamicBands.prepare (fs);
+    spectral.prepare (fs);
+    maxLookAhead = (int) std::lround (0.010 * fs);
+    for (auto& a : analytic)
+        a.prepare (fs, maxLookAhead);
     gainComp.prepare (fs);
     character.prepare (fs);
     int size = 1;
     while (size < LinearPhaseEngine::maxFirLength (fs) / 2 + kControlInterval + 1)
         size <<= 1;
-    for (auto* bank : { &rawDelay, &scDelay })
+    for (auto* bank : { &rawDelay, &scDelay, &inDelay })
         for (auto& d : *bank)
             d.assign ((std::size_t) size, 0.0);
     rawMask = size - 1;
@@ -415,6 +451,9 @@ void EqProcessor::reset() noexcept
     phaseGain = 1.0;
 
     dynamics.reset();
+    dynamicBands.reset();
+    spectral.reset();
+    analyticLive = { false, false };
 
     gainComp.reset();
     gainComp.setMode (static_cast<GainCompensator::Mode> (static_cast<int> (target.gainComp)), target.gainCompLoudness);
@@ -429,8 +468,9 @@ void EqProcessor::reset() noexcept
         for (auto& f : channel)
             f.reset();
     updateListenFilter (true);
+    solo = {};
 
-    for (auto* bank : { &rawDelay, &scDelay })
+    for (auto* bank : { &rawDelay, &scDelay, &inDelay })
         for (auto& d : *bank)
             std::fill (d.begin(), d.end(), 0.0);
     rawWrite = 0;
@@ -453,6 +493,12 @@ EqParameters EqProcessor::sanitised (const EqParameters& p) const noexcept
         b.thresholdDb = std::clamp (sanitise (b.thresholdDb), -90.0, 24.0);
         b.attackMs = std::clamp (sanitise (b.attackMs), 0.5, 200.0);
         b.releaseMs = std::clamp (sanitise (b.releaseMs), 5.0, 3000.0);
+        b.speed = std::clamp (sanitise (b.speed), 0.125, 8.0);
+        b.steepness = std::clamp (sanitise (b.steepness), dynamics::kMinSlope, dynamics::kMaxSlope);
+        b.offsetDb = std::clamp (sanitise (b.offsetDb), -24.0, 24.0);
+        b.detectLowHz = std::clamp (sanitise (b.detectLowHz), kMinBandHz, kMaxBandHz);
+        b.detectHighHz = std::clamp (sanitise (b.detectHighHz), b.detectLowHz * 1.06, kMaxBandHz * 1.06);
+        b.spectral = validEnum (b.spectral, kNumBandSpectrals, BandSpectral::Off);
         if (preparedChannels < 2 && b.placement == StereoMode::Side)
             b.on = false; // mono has no side signal
         else if (preparedChannels < 2)
@@ -490,7 +536,7 @@ void EqProcessor::setListening (const Listening& l) noexcept
     listenWanted = l;
     listenWanted.frequency = std::clamp (sanitise (l.frequency), 20.0, 0.45 * fs);
     listenWanted.q = std::clamp (sanitise (l.q), 0.3, 20.0);
-    if (l.mode == Listening::Mode::Band && (l.band < 0 || l.band >= kNumBands))
+    if ((l.mode == Listening::Mode::Band || l.mode == Listening::Mode::Trigger || l.mode == Listening::Mode::Change) && (l.band < 0 || l.band >= kNumBands))
         listenWanted = {};
 }
 
@@ -546,7 +592,20 @@ void EqProcessor::updateListenFilter (bool snap) noexcept
 {
     double f = listenCur.frequency, q = listenCur.q;
     int kind = 0; // band-pass, low-pass, high-pass
-    if (listenCur.mode == Listening::Mode::Band && listenCur.band >= 0)
+    if (listenCur.mode == Listening::Mode::Trigger && target.bands[(std::size_t) listenCur.band].freeDetection)
+    {
+        // A region of its own: a high-pass and a low-pass.
+        const auto& b = target.bands[(std::size_t) listenCur.band];
+        const auto low = SvfCoefficients::fromBiquad (design::highPass (std::clamp (b.detectLowHz, 10.0, 0.4 * fs), 0.7071, fs));
+        const auto high = SvfCoefficients::fromBiquad (design::lowPass (std::clamp (b.detectHighHz, 20.0, 0.45 * fs), 0.7071, fs));
+        for (auto& channel : listenFilters)
+        {
+            channel[0].setCoefficients (low);
+            channel[1].setCoefficients (high);
+        }
+        return;
+    }
+    if (listenCur.mode == Listening::Mode::Band || listenCur.mode == Listening::Mode::Trigger)
     {
         const auto& b = target.bands[(std::size_t) listenCur.band];
         f = std::clamp (b.frequency, 20.0, 0.45 * fs);
@@ -639,6 +698,14 @@ void EqProcessor::controlTick() noexcept
     dynamics.configure (target.bands, target.scale);
     if (! dynamics.idle())
         dynamics.tick();
+    // While a FIR delays the sound, the detectors of the new bands hear it earlier.
+    const int lookAhead = phaseLinear ? std::min (linear.latencySamples(), maxLookAhead) : 0;
+    dynamicBands.configure (target.bands, target.scale, lookAhead);
+    if (! dynamicBands.idle())
+        dynamicBands.tick();
+    spectral.configure (target.bands, target.scale, lookAhead);
+    if (! spectral.idle())
+        spectral.tick();
     updateListenFilter (false);
     character.set (target.character, target.driveDb);
 
@@ -660,6 +727,48 @@ bool EqProcessor::phaseTargetReady() const noexcept
         return true;
     return phaseLinear && phaseFade == PhaseFade::None
            && linear.latencySamples() == LinearPhaseEngine::latencyFor (fs, target.linearQuality, target.phase == PhaseMode::Natural);
+}
+
+void EqProcessor::runSolo (int band, const double* const* in, int channels, int n) noexcept
+{
+    // The signal through this band alone; what is heard is its difference from the signal itself.
+    const auto place = channels > 1 ? target.bands[(std::size_t) band].placement : StereoMode::Left;
+    double part[2][kControlInterval];
+    double* x[2] { soloBuf[0].data(), soloBuf[1].data() };
+    for (int c = 0; c < channels; ++c)
+        std::copy (in[c], in[c] + n, x[c]);
+    if (channels < 2)
+        std::fill (x[1], x[1] + n, 0.0);
+    double* lanes[2] { x[0], x[1] };
+    int count = 1;
+    switch (place)
+    {
+        case StereoMode::Stereo: count = 2; break;
+        case StereoMode::Mid:
+        case StereoMode::Side:
+            for (int i = 0; i < n; ++i)
+            {
+                part[0][i] = 0.5 * (x[0][i] + x[1][i]);
+                part[1][i] = 0.5 * (x[0][i] - x[1][i]);
+            }
+            lanes[0] = place == StereoMode::Mid ? part[0] : part[1];
+            break;
+        case StereoMode::Right: lanes[0] = x[1]; break;
+        case StereoMode::Left:
+        case StereoMode::Count: break;
+    }
+    const auto& chain = chains[(std::size_t) (fading ? 1 - activeChain : activeChain)];
+    chain.runSolo (band, solo.curve, lanes, count, std::max (0, chain.rampAt - n), n);
+    dynamics.processSolo (band, solo.classic, lanes, count, n);
+    dynamicBands.processSolo (band, solo.moving, lanes, count, n);
+    if (spectral.awake (band))
+        spectral.processSolo (channels > 1 ? place : StereoMode::Stereo, solo.spectral, lanes, count, n);
+    if (place == StereoMode::Mid || place == StereoMode::Side)
+        for (int i = 0; i < n; ++i)
+        {
+            x[0][i] = part[0][i] + part[1][i];
+            x[1][i] = part[0][i] - part[1][i];
+        }
 }
 
 void EqProcessor::process (float* const* channels, int numChannels, int numSamples, const float* const* sidechain,
@@ -703,6 +812,8 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
             rawDelay[1][(std::size_t) rawWrite] = u1;
             scDelay[0][(std::size_t) rawWrite] = s0;
             scDelay[1][(std::size_t) rawWrite] = s1;
+            inDelay[0][(std::size_t) rawWrite] = xBuf[0][k];
+            inDelay[1][(std::size_t) rawWrite] = xBuf[1][k];
             const auto from = (std::size_t) ((rawWrite - latencyNow) & rawMask);
             rawBuf[0][k] = rawDelay[0][from];
             rawBuf[1][k] = rawDelay[1][from];
@@ -749,11 +860,39 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
         const double* aligned[kMaxChannels] = { phaseLinear ? dry[0] : xin[0], phaseLinear ? dry[1] : xin[1] };
 
         // The moving part of the dynamic bands.
+        const bool change = listenCur.mode == Listening::Mode::Change && listenCur.band >= 0;
+        if (change)
+            runSolo (listenCur.band, aligned, C, len); // before the bands themselves: their ramps start here
         if (! dynamics.idle())
         {
             const double* sc[kMaxChannels] = { scBuf[0].data(), scBuf[1].data() };
             dynamics.process (aligned, sc, eq, C, len);
         }
+        if (! dynamicBands.idle() || ! spectral.idle())
+        {
+            const int early = latencyNow - (phaseLinear ? std::min (latencyNow, maxLookAhead) : 0);
+            for (int source = 0; source < 2; ++source)
+            {
+                auto& a = analytic[(std::size_t) source];
+                const bool used = dynamicBands.uses (source == 1) || spectral.uses (source == 1);
+                if (used && ! analyticLive[(std::size_t) source])
+                    a.reset();
+                analyticLive[(std::size_t) source] = used;
+                if (! used)
+                    continue;
+                const auto& from = source == 1 ? scDelay : inDelay;
+                for (int c = 0; c < C; ++c)
+                    for (int i = 0; i < len; ++i)
+                        earlyBuf[(std::size_t) c][(std::size_t) i] = from[(std::size_t) c][(std::size_t) ((rawWrite - len + i - early) & rawMask)];
+                a.push (earlyBuf[0].data(), C > 1 ? earlyBuf[1].data() : nullptr, len);
+            }
+            if (! dynamicBands.idle())
+                dynamicBands.process (analytic[0], analytic[1], eq, C, len);
+            if (! spectral.idle())
+                spectral.process (analytic[0], analytic[1], eq, C, len);
+        }
+        else
+            analyticLive = { false, false };
         if (gainComp.analysing())
             for (int i = 0; i < len; ++i)
                 gainComp.analyse (C > 1 ? 0.5 * (xBuf[0][(std::size_t) i] + xBuf[1][(std::size_t) i]) : xBuf[0][(std::size_t) i]);
@@ -818,9 +957,20 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
                             a0 = l - a0;
                             a1 = r - a1;
                         }
+                        else if (listenCur.mode == Listening::Mode::Change)
+                        {
+                            a0 = soloBuf[0][k] - a0;
+                            a1 = soloBuf[1][k] - a1;
+                        }
                         else
                         {
-                            if (C > 1 && listenCur.mode == Listening::Mode::Band)
+                            const bool trigger = listenCur.mode == Listening::Mode::Trigger;
+                            if (trigger && target.bands[(std::size_t) listenCur.band].sidechain)
+                            {
+                                a0 = scBuf[0][k];
+                                a1 = C > 1 ? scBuf[1][k] : 0.0;
+                            }
+                            if (C > 1 && (trigger || listenCur.mode == Listening::Mode::Band))
                                 switch (target.bands[(std::size_t) std::max (0, listenCur.band)].placement)
                                 {
                                     case StereoMode::Mid: a0 = a1 = 0.5 * (a0 + a1); break;
@@ -847,6 +997,7 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
                             for (auto& f : channel)
                                 f.reset();
                         updateListenFilter (true);
+                        solo = {};
                     }
                 }
 
@@ -890,11 +1041,21 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
     telemetry.crossfading = fading;
     for (int b = 0; b < kNumBands; ++b)
     {
-        telemetry.bandGainDb[(std::size_t) b] = (float) dynamics.gainDb (b);
-        telemetry.bandLevelDb[(std::size_t) b] = (float) dynamics.levelDb (b);
-        telemetry.bandThresholdDb[(std::size_t) b] = (float) dynamics.thresholdDb (b);
+        // A band is in one of the three engines (in two for the moment it changes over).
+        const double whole = dynamics.gainDb (b) + dynamicBands.gainDb (b), fine = spectral.gainDb (b);
+        telemetry.bandGainDb[(std::size_t) b] = (float) whole;
+        telemetry.bandActionDb[(std::size_t) b] = (float) (std::abs (fine) > std::abs (whole) ? fine : whole);
+        telemetry.bandLevelDb[(std::size_t) b] = (float) (spectral.awake (b) ? spectral.levelDb (b) : (dynamicBands.awake (b) ? dynamicBands.levelDb (b) : dynamics.levelDb (b)));
+        telemetry.bandThresholdDb[(std::size_t) b] = (float) (spectral.awake (b) ? spectral.thresholdDb (b) : (dynamicBands.awake (b) ? dynamicBands.thresholdDb (b) : dynamics.thresholdDb (b)));
     }
-    telemetry.dynamicsActive = ! dynamics.idle();
+    telemetry.dynamicsActive = ! dynamics.idle() || ! dynamicBands.idle() || ! spectral.idle();
+    if (! spectral.idle())
+        for (int m = 0; m < kNumStereoModes; ++m)
+            if (const float* g = spectral.gainsOf (static_cast<StereoMode> (m)))
+            {
+                telemetry.spectralActing[(std::size_t) m] = true;
+                std::copy (g, g + SpectralGrid::kMaxChannels, telemetry.spectralGainDb[(std::size_t) m].begin());
+            }
     telemetry.gainCompDb = (float) amplitudeToDb (gcLin);
     telemetry.sidechainPeak = (float) scPeak;
     telemetry.sidechainPresent = scChannels > 0;

@@ -18,6 +18,8 @@ add_library(zygote_eq_dsp STATIC
     Bands/EqDesign.cpp
     Bands/BandDynamics.cpp
     Bands/CurveFitter.cpp
+    Dynamics/DynamicBands.cpp
+    Dynamics/SpectralBands.cpp
     Legacy/BandLayout.cpp
     Legacy/GraphicSolver.cpp
     Legacy/LegacyImport.cpp

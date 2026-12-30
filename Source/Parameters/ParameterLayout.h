@@ -24,7 +24,7 @@ namespace id
     inline constexpr const char* drive      = "drive";
 } // namespace id
 
-/** The parameters of one band: "b01_freq" .. "b32_side". */
+/** The parameters of one band: "b01_freq" .. "b32_spectral". */
 enum class Field : int
 {
     Used = 0,
@@ -41,9 +41,20 @@ enum class Field : int
     Attack,
     Release,
     Sidechain,
+    // Since 0.8.0, listed after every older parameter.
+    Classic,
+    AutoTime,
+    Speed,
+    Steepness,
+    Offset,
+    FreeDetection,
+    DetectLow,
+    DetectHigh,
+    Spectral,
     Count
 };
 inline constexpr int kNumFields = static_cast<int> (Field::Count);
+inline constexpr int kNumFields070 = static_cast<int> (Field::Classic);
 juce::String bandId (int band, Field field);
 /** Band and field of a parameter id; false when it is not a band parameter. */
 bool parseBandId (const juce::String& parameterId, int& band, Field& field);
@@ -52,7 +63,8 @@ bool parseBandId (const juce::String& parameterId, int& band, Field& field);
     change them (bypass, phase mode, linear quality, gain compensation). */
 bool isGlobalParameter (const juce::String& parameterId);
 
-inline constexpr int kStateVersion = 6; // 1 - 5: the graphic equalizer up to 0.6.0 (LegacyState.h)
+/** 1 - 5: the graphic equalizer up to 0.6.0 (LegacyState.h); 6: 0.7.0, whose dynamic bands keep its engine. */
+inline constexpr int kStateVersion = 7;
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
@@ -82,6 +94,7 @@ const juce::StringArray& shapeChoices();
 const juce::StringArray& slopeChoices(); // 6 .. 96 dB/oct
 const juce::StringArray& placementChoices();
 const juce::StringArray& detectionChoices();
+const juce::StringArray& spectralChoices();
 const juce::StringArray& modelChoices();
 const juce::StringArray& phaseChoices();
 const juce::StringArray& qualityChoices();
@@ -90,6 +103,8 @@ const juce::StringArray& characterChoices();
 
 /** Value of a field in the units of its parameter (choices as index, switches as 0 / 1, slope as index). */
 [[nodiscard]] double fieldValue (const dsp::BandSettings& b, Field field) noexcept;
+/** A band as 0.7.0 stored it carries dynamics: it goes on with the engine of that version (BandSettings::classic). */
+[[nodiscard]] bool usesDynamicsOf070 (const dsp::BandSettings& b) noexcept;
 void setFieldValue (dsp::BandSettings& b, Field field, double value) noexcept;
 
 /** Reads every parameter through cached atomic pointers (lock-free, any thread). */

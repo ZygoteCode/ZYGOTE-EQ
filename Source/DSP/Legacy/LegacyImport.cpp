@@ -78,6 +78,7 @@ std::vector<BandSettings> importBands (const Settings& s)
         b.q = a.q;
         b.placement = a.stereo;
         b.gainDb = a.boost ? a.rangeDb : 0.0;
+        b.classic = true; // as 0.7.0 opened them
         b.rangeDb = -a.rangeDb;
         b.detection = a.relative ? BandDetection::Relative : BandDetection::Fixed;
         // The level where the old band was half way (its knee depended on the sensitivity) is where the new one is.
@@ -111,6 +112,7 @@ std::vector<BandSettings> importBands (const Settings& s)
             b.frequency = layout.centreHz[(std::size_t) k];
             b.q = GraphicSolver::nominalQ (s.layout);
             b.placement = s.stereo;
+            b.classic = true;
             b.rangeDb = s.dynamicRange[(std::size_t) k];
             b.detection = s.dynamicsDetection == 0 ? BandDetection::Relative : (s.dynamicsDetection == 2 ? BandDetection::Fixed : BandDetection::Auto);
             b.thresholdDb = s.dynamicsDetection == 2 ? s.dynamicsThresholdDb + kFullScaleSineDb : s.dynamicsThresholdDb;

@@ -39,6 +39,10 @@ struct MeterState
     std::array<std::atomic<float>, dsp::kNumBands> bandGainDb {};      // dynamic bands: what they add now
     std::array<std::atomic<float>, dsp::kNumBands> bandLevelDb {};     // what their detector reads
     std::array<std::atomic<float>, dsp::kNumBands> bandThresholdDb {}; // where they start to act now
+    std::array<std::atomic<float>, dsp::kNumBands> bandActionDb {};    // the largest change they make now, spectral bands included
+    // The bells of the spectral bands (dsp::SpectralGrid), by placement; the gains count only while the flag is set.
+    std::array<std::atomic<bool>, dsp::kNumStereoModes> spectralActing {};
+    std::array<std::array<std::atomic<float>, dsp::SpectralGrid::kMaxChannels>, dsp::kNumStereoModes> spectralGainDb {};
     std::atomic<bool> dynamicsActive { false };
     std::atomic<float> gainCompDb { 0.0f };
     std::atomic<int> playingLatency { 0 };
@@ -229,6 +233,8 @@ private:
     [[nodiscard]] juce::ValueTree snapshot() const;
     void applySnapshot (const juce::ValueTree& snapshot);
     void importLegacyState (const juce::ValueTree& tree, const juce::ValueTree& abc);
+    /** A state of 0.7.0: its dynamic bands go on with the engine they were made with. */
+    void keepDynamicsOf070 (juce::ValueTree& tree, juce::ValueTree& abc) const;
 
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState state;

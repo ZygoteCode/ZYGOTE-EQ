@@ -8,7 +8,8 @@
 
 namespace zygote::eq::dsp
 {
-/** The moving part of the dynamic bands (docs/MATHEMATICAL_MODEL.md section 9.1).
+/** The moving part of the dynamic bands as 0.7.0 played it, for the bands made with it (BandSettings::classic): their
+    sessions sound bit for bit as before. New bands use DynamicBands and SpectralBands.
 
     A dynamic band is its static filter followed by a second filter of the same shape, frequency and Q
     whose gain d moves between 0 dB and the band's dynamic range. Two bells of gains g and d with the same
@@ -58,6 +59,13 @@ public:
     [[nodiscard]] double levelDb (int b) const noexcept { return bands[(std::size_t) b].awake ? bands[(std::size_t) b].level : -120.0; }
     /** Auto: the level above which the band starts to act now (its recent level + kAutoThresholdDb), dBFS. */
     [[nodiscard]] double thresholdDb (int b) const noexcept { return bands[(std::size_t) b].awake ? bands[(std::size_t) b].thresholdNow : -120.0; }
+
+    /** The filter band b has at this moment on another signal (listening to one band); before process(). */
+    struct SoloState
+    {
+        std::array<std::array<double, 4>, kMaxBandSections> s {};
+    };
+    void processSolo (int b, SoloState& solo, double* const* audio, int lanes, int n) const noexcept;
 
 private:
     static constexpr int kTableSteps = 16;

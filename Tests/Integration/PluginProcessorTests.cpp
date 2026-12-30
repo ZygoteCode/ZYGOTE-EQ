@@ -19,19 +19,24 @@ using dsp::BandShape;
 using dsp::StereoMode;
 using params::Field;
 
-TEST_CASE ("Parameter set: 459 parameters with unique stable ids", "[plugin]")
+TEST_CASE ("Parameter set: 747 parameters with unique stable ids, the 459 of 0.7.0 first and in their order", "[plugin]")
 {
     juce::ScopedJuceInitialiser_GUI juce;
     ZygoteEqProcessor proc;
     const auto& list = proc.getParameters();
-    CHECK (list.size() == 11 + 32 * 14);
+    CHECK (list.size() == 11 + 32 * 14 + 32 * 9);
+    // Hosts that remember positions instead of names find every older parameter where it was.
+    for (int b = 0; b < 32; ++b)
+        for (int f = 0; f < params::kNumFields070; ++f)
+            CHECK (dynamic_cast<juce::RangedAudioParameter*> (list[11 + 14 * b + f])->getParameterID() == params::bandId (b, static_cast<Field> (f)));
     std::set<juce::String> ids;
     for (auto* p : list)
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
             ids.insert (r->getParameterID());
     CHECK (ids.size() == (std::size_t) list.size());
     for (const char* id : { "bypass", "model", "scale", "inputGain", "outputGain", "phase", "linQuality", "gainComp", "gainCompWeight", "character", "drive", "b01_used", "b01_on", "b01_freq",
-                            "b01_gain", "b01_q", "b01_shape", "b01_slope", "b01_place", "b01_range", "b01_detect", "b01_thresh", "b01_attack", "b01_release", "b01_side", "b32_side" })
+                            "b01_gain", "b01_q", "b01_shape", "b01_slope", "b01_place", "b01_range", "b01_detect", "b01_thresh", "b01_attack", "b01_release", "b01_side", "b32_side", "b01_classic", "b01_auto",
+                            "b01_speed", "b01_ratio", "b01_offset", "b01_free", "b01_dlow", "b01_dhigh", "b32_spectral" })
         CHECK (ids.count (id) == 1);
     CHECK (proc.getBypassParameter() != nullptr);
     int band = -1;
@@ -118,6 +123,15 @@ TEST_CASE ("State survives a save / restore cycle, every band and every field", 
         s.attackMs = 1.0 + 3.0 * k;
         s.releaseMs = 40.0 + 30.0 * k;
         s.sidechain = k % 4 == 1;
+        s.classic = k % 6 == 0;
+        s.autoTime = k % 2 == 0;
+        s.speed = 0.25 + 0.2 * k;
+        s.steepness = 0.2 + 0.1 * k;
+        s.offsetDb = -8.0 + 0.5 * k;
+        s.freeDetection = k % 7 == 2;
+        s.detectLowHz = 100.0 + 10.0 * k;
+        s.detectHighHz = 4000.0 + 100.0 * k;
+        s.spectral = static_cast<dsp::BandSpectral> (k % 4);
         a.getBandModel().write (k, s);
     }
     for (const auto& [id, v] : { std::pair { params::id::model, 2.0 }, { params::id::scale, 0.75 }, { params::id::outputGain, -3.5 }, { params::id::phase, 2.0 }, { params::id::character, 1.0 }, { params::id::drive, 6.0 } })
@@ -131,6 +145,52 @@ TEST_CASE ("State survives a save / restore cycle, every band and every field", 
             INFO (r->getParameterID());
             CHECK (getParam (b, r->getParameterID()) == getParam (a, r->getParameterID()));
         }
+}
+
+TEST_CASE ("Sessions of 0.7.0: the dynamic bands keep the engine they were made with, new ones get the new one", "[plugin][legacy]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    ZygoteEqProcessor a, b;
+    auto moving = band (BandShape::Bell, 3000.0, 1.0, 2.0);
+    moving.rangeDb = -6.0;
+    moving.classic = true;
+    a.getBandModel().add (moving);
+    a.getBandModel().add (band (BandShape::HighShelf, 9000.0, 2.0));
+    a.selectSlot (1); // B holds the same curve, then its first band changes
+    a.getBandModel().change (0, Field::Range, -9.0);
+    a.selectSlot (0);
+    juce::MemoryBlock data;
+    a.getStateInformation (data);
+    // The same session as 0.7.0 wrote it: version 6, none of the new fields anywhere.
+    auto xml = juce::AudioProcessor::getXmlFromBinary (data.getData(), (int) data.getSize());
+    REQUIRE (xml != nullptr);
+    auto tree = juce::ValueTree::fromXml (*xml);
+    tree.setProperty ("stateVersion", 6, nullptr);
+    for (int k = 0; k < dsp::kNumBands; ++k)
+        for (int f = params::kNumFields070; f < params::kNumFields; ++f)
+        {
+            const auto id = params::bandId (k, static_cast<Field> (f));
+            tree.removeChild (tree.getChildWithProperty ("id", id), nullptr);
+            for (auto slot : tree.getChildWithName ("ABC"))
+                slot.removeProperty (juce::Identifier (id), nullptr);
+        }
+    juce::MemoryBlock old;
+    juce::AudioProcessor::copyXmlToBinary (*tree.createXml(), old);
+    b.getBandModel().add (moving); // whatever was there before
+    b.getBandModel().change (0, Field::Spectral, 2.0);
+    b.setStateInformation (old.getData(), (int) old.getSize());
+    CHECK (b.getBandModel().get (0).classic);
+    CHECK (b.getBandModel().get (0).spectral == dsp::BandSpectral::Off);
+    CHECK_FALSE (b.getBandModel().get (1).classic); // a static band: if it is made dynamic now, it is with the new engine
+    b.selectSlot (1);
+    CHECK (b.getBandModel().get (0).rangeDb == Approx (-9.0).margin (1.0e-3));
+    CHECK (b.getBandModel().get (0).classic);
+    CHECK_FALSE (b.getBandModel().get (1).classic);
+    // Saved again, it is a session of today and says the same.
+    b.getStateInformation (data);
+    ZygoteEqProcessor c;
+    c.setStateInformation (data.getData(), (int) data.getSize());
+    CHECK (c.getBandModel().get (0).classic);
 }
 
 TEST_CASE ("Parameter changes can be undone and redone", "[plugin]")

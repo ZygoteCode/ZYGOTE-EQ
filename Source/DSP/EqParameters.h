@@ -85,6 +85,17 @@ enum class BandDetection : int
 };
 inline constexpr int kNumBandDetections = static_cast<int> (BandDetection::Count);
 
+/** How a dynamic band works on the frequencies it covers. */
+enum class BandSpectral : int
+{
+    Off = 0, // the whole band moves
+    Wide,    // only what stands out moves: a third of an octave around it,
+    Medium,  // a sixth,
+    Narrow,  // a twelfth
+    Count
+};
+inline constexpr int kNumBandSpectrals = static_cast<int> (BandSpectral::Count);
+
 struct BandSettings
 {
     bool used = false; // the point exists
@@ -102,6 +113,16 @@ struct BandSettings
     double attackMs = 10.0;     // 0.5 .. 200
     double releaseMs = 120.0;   // 10 .. 2000
     bool sidechain = false;     // detect from the sidechain input
+
+    // Since 0.8.0 (docs/DYNAMIC_EQ.md).
+    bool classic = false;       // the dynamics of 0.7.0, for the sessions made with it; nothing below applies
+    bool autoTime = true;       // attack and release follow the frequency and the sound; the two times above are unused
+    double speed = 1.0;         // automatic times: 1/8 .. 8 times as fast
+    double steepness = 0.75;    // dB of change per dB over the threshold: 1 - 1 / ratio (0.75: 4:1)
+    double offsetDb = 0.0;      // Auto: dB added to the automatic threshold
+    bool freeDetection = false; // the detector listens between the two frequencies below, not at the band
+    double detectLowHz = 200.0, detectHighHz = 2000.0;
+    BandSpectral spectral = BandSpectral::Off;
 
     [[nodiscard]] bool active() const noexcept { return used && on; }
     [[nodiscard]] bool dynamic() const noexcept { return active() && rangeDb != 0.0 && shapeHasGain (shape); }

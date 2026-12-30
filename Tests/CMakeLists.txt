@@ -12,6 +12,7 @@ add_executable(zygote_eq_tests
     Unit/MatchedFilterTests.cpp
     Unit/BandDesignTests.cpp
     Unit/BandDynamicsTests.cpp
+    Unit/DynamicBandsTests.cpp
     Unit/CurveFitterTests.cpp
     Unit/LiveSpectrumTests.cpp
     Unit/SvfTests.cpp

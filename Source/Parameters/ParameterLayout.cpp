@@ -1,5 +1,6 @@
 #include "Parameters/ParameterLayout.h"
 
+#include "DSP/Dynamics/GainLaw.h"
 #include "Parameters/ValueText.h"
 
 #include <cmath>
@@ -9,7 +10,8 @@ namespace zygote::eq::params
 namespace
 {
     constexpr const char* kFieldIds[] { "used", "on",    "freq", "gain", "q",       "shape", "slope",
-                                        "place", "range", "detect", "thresh", "attack", "release", "side" };
+                                        "place", "range", "detect", "thresh", "attack", "release", "side",
+                                        "classic", "auto", "speed", "ratio", "offset", "free", "dlow", "dhigh", "spectral" };
     static_assert (std::size (kFieldIds) == (std::size_t) kNumFields);
 
     /** Exactly logarithmic: equal steps of the normalised value are equal intervals. */
@@ -82,6 +84,12 @@ const juce::StringArray& placementChoices()
 const juce::StringArray& detectionChoices()
 {
     static const juce::StringArray c { "Auto", "Relative", "Fixed" };
+    return c;
+}
+
+const juce::StringArray& spectralChoices()
+{
+    static const juce::StringArray c { "Off", "1/3 Octave", "1/6 Octave", "1/12 Octave" };
     return c;
 }
 
@@ -208,7 +216,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         p.push_back (std::make_unique<Float> (pid (Field::Threshold), name + "Threshold", Range (-90.0f, 24.0f), (float) d.thresholdDb, db));
         p.push_back (std::make_unique<Float> (pid (Field::Attack), name + "Attack", logRange (0.5f, 200.0f), (float) d.attackMs, ms));
         p.push_back (std::make_unique<Float> (pid (Field::Release), name + "Release", logRange (5.0f, 3000.0f), (float) d.releaseMs, ms));
-        p.push_back (std::make_unique<Bool> (pid (Field::Sidechain), name + "Sidechain", false));
+        p.push_back (std::make_unique<Bool> (pid (Field::Sidechain), name + "Sidechain", d.sidechain));
+    }
+    auto ratio = Attr().withStringFromValueFunction ([] (float value, int) { return text::ratio (value); }).withValueFromStringFunction ([] (const juce::String& s) {
+        return (float) text::parseRatio (s, 0.75);
+    });
+    auto times = Attr().withLabel ("x").withStringFromValueFunction ([] (float value, int) { return "x " + juce::String (value, value < 0.995f ? 2 : 1); });
+    for (int b = 0; b < dsp::kNumBands; ++b)
+    {
+        const auto name = "Band " + juce::String (b + 1) + " ";
+        auto pid = [b] (Field f) { return juce::ParameterID { bandId (b, f), 7 }; };
+        p.push_back (std::make_unique<Bool> (pid (Field::Classic), name + "Dynamics as in 0.7", false));
+        p.push_back (std::make_unique<Bool> (pid (Field::AutoTime), name + "Automatic Times", d.autoTime));
+        p.push_back (std::make_unique<Float> (pid (Field::Speed), name + "Speed", logRange (0.125f, 8.0f), (float) d.speed, times));
+        p.push_back (std::make_unique<Float> (pid (Field::Steepness), name + "Ratio", logRange ((float) dsp::dynamics::kMinSlope, (float) dsp::dynamics::kMaxSlope), (float) d.steepness, ratio));
+        p.push_back (std::make_unique<Float> (pid (Field::Offset), name + "Automatic Threshold Offset", Range (-24.0f, 24.0f), 0.0f, db));
+        p.push_back (std::make_unique<Bool> (pid (Field::FreeDetection), name + "Free Detection", false));
+        p.push_back (std::make_unique<Float> (pid (Field::DetectLow), name + "Detection From", logRange ((float) dsp::kMinBandHz, (float) dsp::kMaxBandHz), (float) d.detectLowHz, hz));
+        p.push_back (std::make_unique<Float> (pid (Field::DetectHigh), name + "Detection To", logRange ((float) dsp::kMinBandHz, (float) dsp::kMaxBandHz), (float) d.detectHighHz, hz));
+        p.push_back (std::make_unique<Choice> (pid (Field::Spectral), name + "Spectral", spectralChoices(), 0));
     }
     return { p.begin(), p.end() };
 }
@@ -232,9 +258,25 @@ double fieldValue (const dsp::BandSettings& b, Field field) noexcept
         case Field::Attack:    return b.attackMs;
         case Field::Release:   return b.releaseMs;
         case Field::Sidechain: return b.sidechain ? 1.0 : 0.0;
+        case Field::Classic:   return b.classic ? 1.0 : 0.0;
+        case Field::AutoTime:  return b.autoTime ? 1.0 : 0.0;
+        case Field::Speed:     return b.speed;
+        case Field::Steepness: return b.steepness;
+        case Field::Offset:    return b.offsetDb;
+        case Field::FreeDetection: return b.freeDetection ? 1.0 : 0.0;
+        case Field::DetectLow: return b.detectLowHz;
+        case Field::DetectHigh: return b.detectHighHz;
+        case Field::Spectral:  return static_cast<int> (b.spectral);
         case Field::Count:     break;
     }
     return 0.0;
+}
+
+bool usesDynamicsOf070 (const dsp::BandSettings& b) noexcept
+{
+    const dsp::BandSettings d;
+    return b.rangeDb != 0.0 || b.detection != d.detection || std::abs (b.thresholdDb - d.thresholdDb) > 1.0e-3 || std::abs (b.attackMs - d.attackMs) > 1.0e-3
+           || std::abs (b.releaseMs - d.releaseMs) > 1.0e-2 || b.sidechain;
 }
 
 void setFieldValue (dsp::BandSettings& b, Field field, double value) noexcept
@@ -256,6 +298,15 @@ void setFieldValue (dsp::BandSettings& b, Field field, double value) noexcept
         case Field::Attack:    b.attackMs = value; break;
         case Field::Release:   b.releaseMs = value; break;
         case Field::Sidechain: b.sidechain = value >= 0.5; break;
+        case Field::Classic:   b.classic = value >= 0.5; break;
+        case Field::AutoTime:  b.autoTime = value >= 0.5; break;
+        case Field::Speed:     b.speed = value; break;
+        case Field::Steepness: b.steepness = value; break;
+        case Field::Offset:    b.offsetDb = value; break;
+        case Field::FreeDetection: b.freeDetection = value >= 0.5; break;
+        case Field::DetectLow: b.detectLowHz = value; break;
+        case Field::DetectHigh: b.detectHighHz = value; break;
+        case Field::Spectral:  b.spectral = static_cast<dsp::BandSpectral> (std::clamp (i, 0, dsp::kNumBandSpectrals - 1)); break;
         case Field::Count:     break;
     }
 }

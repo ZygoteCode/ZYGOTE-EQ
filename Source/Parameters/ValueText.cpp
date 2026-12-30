@@ -63,6 +63,27 @@ juce::String milliseconds (double ms)
     return trimmed (ms, ms < 9.95 ? 1 : 0) + " ms";
 }
 
+juce::String ratio (double steepness)
+{
+    if (steepness > 0.965 && steepness < 1.035)
+        return juce::String::charToString (0x221e) + ":1";
+    if (steepness > 1.0)
+        return trimmed (steepness, 1) + " dB/dB";
+    const double r = 1.0 / (1.0 - steepness);
+    return trimmed (r, r < 9.95 ? 1 : 0) + ":1";
+}
+
+double parseRatio (const juce::String& s, double fallback)
+{
+    const auto t = s.trim().toLowerCase();
+    if (t.startsWith ("inf") || t.startsWithChar ((juce::juce_wchar) 0x221e))
+        return 1.0;
+    const double v = parseNumber (t, 0.0);
+    if (t.contains ("db"))
+        return v > 0.0 ? v : fallback;
+    return v > 1.0 ? 1.0 - 1.0 / v : fallback;
+}
+
 double parseNumber (const juce::String& text, double fallback)
 {
     const auto t = text.trim().replaceCharacter (',', '.');

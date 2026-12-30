@@ -136,7 +136,7 @@ void BandDynamics::configure (const std::array<BandSettings, kNumBands>& setting
     {
         auto& b = bands[(std::size_t) k];
         const auto& s = settings[(std::size_t) k];
-        const double range = s.dynamic() ? std::clamp (s.rangeDb * scale, -kMaxBandGainDb, kMaxBandGainDb) : 0.0;
+        const double range = s.dynamic() && s.classic ? std::clamp (s.rangeDb * scale, -kMaxBandGainDb, kMaxBandGainDb) : 0.0;
         b.wanted = range != 0.0;
         if (b.wanted)
         {
@@ -347,6 +347,28 @@ void BandDynamics::runSections (Band& b, double* left, double* right, int n) noe
     if (right != nullptr)
         runLane (b, 1, right, n);
     b.rampAt += n;
+}
+
+void BandDynamics::processSolo (int band, SoloState& solo, double* const* audio, int lanes, int n) const noexcept
+{
+    const auto& b = bands[(std::size_t) band];
+    if (! b.live)
+        return;
+    for (int lane = 0; lane < lanes; ++lane)
+        for (int s = 0; s < b.sections; ++s)
+        {
+            const auto k = (std::size_t) s;
+            double c[6];
+            double& s1 = solo.s[k][(std::size_t) (2 * lane)];
+            double& s2 = solo.s[k][(std::size_t) (2 * lane + 1)];
+            for (int i = 0; i < n; ++i)
+            {
+                const double at = b.ramping ? (double) (b.rampAt + i + 1) : 0.0;
+                for (int j = 0; j < 6; ++j)
+                    c[j] = b.cur[k].c[j] + at * b.step[k].c[j];
+                audio[lane][i] = svfStep (c, s1, s2, audio[lane][i]);
+            }
+        }
 }
 
 void BandDynamics::process (const double* const* detector, const double* const* sidechain, double* const* audio, int channels, int n) noexcept

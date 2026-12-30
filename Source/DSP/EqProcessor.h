@@ -4,6 +4,8 @@
 #include "DSP/Bands/EqDesign.h"
 #include "DSP/Character/Saturator.h"
 #include "DSP/Core/SvfBlock.h"
+#include "DSP/Dynamics/DynamicBands.h"
+#include "DSP/Dynamics/SpectralBands.h"
 #include "DSP/Filters/Svf.h"
 #include "DSP/GainCompensation/GainCompensator.h"
 #include "DSP/PhaseEngine/LinearPhaseEngine.h"
@@ -21,9 +23,12 @@ struct EqBlockTelemetry
     float inputRmsDb = -120.0f, outputRmsDb = -120.0f;
     bool crossfading = false;
     std::array<float, kNumBands> bandGainDb {};      // dynamic bands: what they add to their static gain now
+    std::array<float, kNumBands> bandActionDb {};    // the largest change a band makes now, spectral bands included
     std::array<float, kNumBands> bandLevelDb {};     // level their detector reads, 0 dB = full-scale sine
     std::array<float, kNumBands> bandThresholdDb {}; // level above which they act now
     bool dynamicsActive = false;
+    std::array<bool, kNumStereoModes> spectralActing {}; // the bells of the spectral bands (SpectralGrid), by placement
+    std::array<std::array<float, SpectralGrid::kMaxChannels>, kNumStereoModes> spectralGainDb {};
     float gainCompDb = 0.0f;
     float sidechainPeak = 0.0f;
     bool sidechainPresent = false;
@@ -39,10 +44,12 @@ struct Listening
         Off,
         Region, // the input around a frequency
         Band,   // the part of the input a band acts on (for cuts: what it removes)
-        Delta   // the difference between output and input: what the equalizer changes
+        Delta,  // the difference between output and input: what the equalizer changes
+        Trigger, // what the detector of a dynamic band hears (its region of the input or of the sidechain)
+        Change   // the difference one band makes
     };
     Mode mode = Mode::Off;
-    int band = -1;            // Band
+    int band = -1;            // Band, Trigger, Change
     double frequency = 1000.0, q = 2.0; // Region
     bool operator== (const Listening&) const = default;
 };
@@ -177,6 +184,8 @@ private:
         void resetState() noexcept;
         /** in and out may be the same buffers; n <= kControlInterval, never across a tick. */
         void run (const double* const* in, double* const* out, int n) noexcept;
+        /** The sections of one band on another signal, with states of their own; at: samples of the ramp already played. */
+        void runSolo (int band, std::array<std::array<double, 4>, kMaxBandSections>& states, double* const* x, int lanes, int at, int n) const noexcept;
 
         // The live sections of each stage packed for the block kernel (rebuilt when a stage settles).
         std::array<double, 24 * (kMaxSections / 4 + kNumStereoModes)> packed {};
@@ -231,7 +240,15 @@ private:
     PhaseFade phaseFade = PhaseFade::None;
     double phaseGain = 1.0, phaseStep = 0.0;
 
+    // Dynamic bands: those of 0.7.0, and the ones made since. The detectors of the latter work on analytic signals and,
+    // while a FIR delays the sound, on what is still to come.
     BandDynamics dynamics;
+    DynamicBands dynamicBands;
+    SpectralBands spectral;
+    std::array<AnalyticInput, 2> analytic; // input, sidechain
+    std::array<bool, 2> analyticLive { false, false };
+    std::array<std::vector<double>, kMaxChannels> inDelay; // the input after its gain
+    int maxLookAhead = 0;
     Saturator character;
 
     // Gain compensation.
@@ -245,6 +262,14 @@ private:
     Listening listenCur, listenWanted;
     double listenLogF = 0.0, listenLogQ = 0.0, listenMix = 0.0, listenStep = 0.0;
     std::array<std::array<Svf, 2>, kMaxChannels> listenFilters {};
+    struct Solo // one band alone (Listening::Mode::Change)
+    {
+        std::array<std::array<double, 4>, kMaxBandSections> curve {};
+        BandDynamics::SoloState classic;
+        DynamicBands::SoloState moving;
+        SpectralBands::SoloState spectral;
+    } solo;
+    void runSolo (int band, const double* const* in, int channels, int n) noexcept;
 
     // Raw input and sidechain, delayed by the playing latency.
     std::array<std::vector<double>, kMaxChannels> rawDelay, scDelay;
@@ -252,7 +277,7 @@ private:
 
     // Sub-block scratch (one control interval).
     using Block = std::array<std::array<double, kControlInterval>, kMaxChannels>;
-    Block xBuf {}, rawBuf {}, scBuf {}, wetBuf {}, dryBuf {}, eqBuf {}, eqBuf2 {};
+    Block xBuf {}, rawBuf {}, scBuf {}, wetBuf {}, dryBuf {}, eqBuf {}, eqBuf2 {}, earlyBuf {}, soloBuf {};
 
     EqBlockTelemetry telemetry;
 };

@@ -1,0 +1,678 @@
+#include "DSP/Dynamics/SpectralBands.h"
+
+#include "DSP/Dynamics/DynamicBands.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <mutex>
+
+namespace zygote::eq::dsp
+{
+namespace
+{
+    constexpr double kSmoothingSeconds = 0.020, kRestSeconds = 0.006;
+    // Octaves between the half-gain points of a bell: at 1.75 channels the sum of equal neighbours is flat within 1 %
+    // (the ripple of bells h apart, in units of their half width, is 2 exp (-2 pi / h)).
+    constexpr double kBellWidth = 1.75 / SpectralGrid::kPerOctave;
+    constexpr double kAutoMarginDb = 4.0, kFixedTiltDb = -1.5;
+    constexpr int kLanes = AnalyticInput::kLanes;
+
+    double widthToQ (double octaves) noexcept { return 0.5 / std::sinh (0.5 * std::numbers::ln2 * octaves); }
+    double tickCoefficient (double seconds, double fs) noexcept
+    {
+        return std::exp (-(double) SpectralBands::kInterval / (std::max (seconds, 1.0e-6) * fs));
+    }
+    bool sameStructure (const BandSettings& a, const BandSettings& b) noexcept
+    {
+        return a.placement == b.placement && a.sidechain == b.sidechain;
+    }
+} // namespace
+
+//==================================================================================================
+std::shared_ptr<const SpectralGrid> SpectralGrid::forRate (double rate)
+{
+    static std::mutex lock;
+    static std::map<double, std::weak_ptr<const SpectralGrid>> made;
+    const std::lock_guard<std::mutex> guard (lock);
+    if (auto g = made[rate].lock())
+        return g;
+    auto g = std::make_shared<SpectralGrid>();
+    g->fs = rate;
+    const double q = widthToQ (kBellWidth), top = std::min (20500.0, 0.46 * rate);
+    for (int i = 0; i < kMaxChannels; ++i)
+    {
+        const double f = kLowHz * std::exp2 ((double) i / kPerOctave);
+        if (f > top)
+            break;
+        g->hz[(std::size_t) i] = f;
+        ++g->count;
+    }
+    g->table.resize ((std::size_t) (g->count * kGains));
+    for (int i = 0; i < g->count; ++i)
+        for (int k = 0; k < kGains; ++k)
+        {
+            const double gain = k - kMaxGainDb;
+            BandSettings s;
+            s.shape = BandShape::Bell;
+            s.frequency = g->hz[(std::size_t) i];
+            BandDesign d;
+            // 0 dB: the identity, with the frequency of a small change, so that a bell leaves rest smoothly.
+            designBand (s, gain == 0.0 ? 0.25 : gain, q, rate, d);
+            const auto c = SvfCoefficients::fromBiquad (d.digital[0]);
+            g->table[(std::size_t) (i * kGains + k)] = { c.c1, c.c2, c.c3, gain == 0.0 ? 1.0 : c.m0, gain == 0.0 ? 0.0 : c.m1, gain == 0.0 ? 0.0 : c.m2 };
+        }
+    // Overlap of the bells, from the analog shape at a moderate gain (it hardly depends on the gain).
+    std::array<AnalogSection, kMaxBandSections> a;
+    analogBand (BandShape::Bell, 12, 1000.0, q, 6.0, a);
+    for (int d = 0; d <= kReach; ++d)
+        g->reach[(std::size_t) d] = (float) (10.0 * std::log10 (a[0].magnitudeSquared (std::exp2 ((double) d / kPerOctave))) / 6.0);
+    made[rate] = g;
+    return g;
+}
+
+SvfCoefficients SpectralGrid::bell (int channel, double gainDb) const noexcept
+{
+    const double at = std::clamp (gainDb, -kMaxGainDb, kMaxGainDb) + kMaxGainDb;
+    const int k = std::min ((int) at, kGains - 2);
+    const double t = at - k;
+    const auto& lo = table[(std::size_t) (channel * kGains + k)];
+    const auto& hi = table[(std::size_t) (channel * kGains + k + 1)];
+    SvfCoefficients c;
+    c.c1 = lo[0] + t * (hi[0] - lo[0]);
+    c.c2 = lo[1] + t * (hi[1] - lo[1]);
+    c.c3 = lo[2] + t * (hi[2] - lo[2]);
+    c.m0 = lo[3] + t * (hi[3] - lo[3]);
+    c.m1 = lo[4] + t * (hi[4] - lo[4]);
+    c.m2 = lo[5] + t * (hi[5] - lo[5]);
+    return c;
+}
+
+double SpectralGrid::power (int channel, double gainDb, double w) const noexcept
+{
+    // Outputs of the trapezoidal section at z = e^jw: with s1 and s2 eliminated, v1 and v2 are ratios of polynomials in
+    // z^-1 whose coefficients follow from c1, c2, c3 (whatever they are: interpolated ones too).
+    const auto c = bell (channel, gainDb);
+    const std::complex<double> z = std::polar (1.0, w);
+    // State update s' = A s + b x, with v1 = c1 s1 + c2 (x - s2), v2 = s2 + c2 s1 + c3 (x - s2).
+    const double a11 = 2.0 * c.c1 - 1.0, a12 = -2.0 * c.c2, a21 = 2.0 * c.c2, a22 = 1.0 - 2.0 * c.c3, b1 = 2.0 * c.c2, b2 = 2.0 * c.c3;
+    const std::complex<double> det = (z - a11) * (z - a22) - a12 * a21;
+    const std::complex<double> s1 = (b1 * (z - a22) + a12 * b2) / det, s2 = (b2 * (z - a11) + a21 * b1) / det;
+    const std::complex<double> v3 = 1.0 - s2, v1 = c.c1 * s1 + c.c2 * v3, v2 = s2 + c.c2 * s1 + c.c3 * v3;
+    return std::norm (c.m0 + c.m1 * v1 + c.m2 * v2);
+}
+
+//==================================================================================================
+void SpectralBands::prepare (double sampleRate)
+{
+    fs = sampleRate > 0.0 ? sampleRate : 48000.0;
+    aSmooth = tickCoefficient (kSmoothingSeconds, fs);
+    grid = SpectralGrid::forRate (fs);
+    bands.resize ((std::size_t) kNumBands);
+    parts.resize ((std::size_t) kNumStereoModes);
+    for (int i = 0; i < grid->count; ++i)
+    {
+        const auto k = (std::size_t) i;
+        const double f = grid->hz[k], w = kTwoPi * f / fs;
+        // Two equal poles: each 1.55 times as wide as the channel, so that together they are a twelfth of an octave wide at -3 dB.
+        const double half = 0.5 * f * 2.0 * std::sinh (0.5 * std::numbers::ln2 / SpectralGrid::kPerOctave) / std::sqrt (std::numbers::sqrt2 - 1.0);
+        const double r = std::exp (-kTwoPi * half / fs);
+        poleRe[k] = (float) (r * std::cos (w));
+        poleIm[k] = (float) (r * std::sin (w));
+        poleGain[k] = (float) (1.0 - r);
+        smoothing[k] = (float) tickCoefficient (std::clamp (40.0 / f, 0.005, 0.250), fs);
+    }
+    reset();
+}
+
+void SpectralBands::reset() noexcept
+{
+    for (auto& b : bands)
+        b = Band {};
+    for (auto& b : banks)
+        b = Bank {};
+    for (auto& l : levels)
+        l = Levels {};
+    for (auto& p : parts)
+        p = Part {};
+    usesInput[0] = usesInput[1] = false;
+    numAwake = 0;
+    rampAt = 0;
+}
+
+void SpectralBands::shape (Band& b) noexcept
+{
+    // The share of the range at every channel: the response of the band's own prototype, in dB.
+    std::array<AnalogSection, kMaxBandSections> a;
+    const double f = std::exp (b.logF), size = 6.0; // the shape hardly depends on the gain
+    const int n = analogBand (b.now.shape, b.now.slope, f, std::exp (b.logQ), size, a);
+    b.lo = grid->count;
+    b.hi = 0;
+    for (int i = 0; i < grid->count; ++i)
+    {
+        double p = 1.0;
+        for (int k = 0; k < n; ++k)
+            p *= a[(std::size_t) k].magnitudeSquared (grid->hz[(std::size_t) i] / f);
+        const auto w = (float) std::clamp (fastPowerDb (p) / size, 0.0, 1.0); // tilts: the side that rises
+        b.weight[(std::size_t) i] = w < 0.02f ? 0.0f : w;
+        if (w >= 0.02f)
+        {
+            b.lo = std::min (b.lo, i);
+            b.hi = i + 1;
+        }
+    }
+    b.shaped = true;
+}
+
+void SpectralBands::setTiming (Band& b) noexcept
+{
+    for (int c = 0; c < grid->count; ++c)
+    {
+        const auto i = (std::size_t) c;
+        if (b.now.autoTime)
+        {
+            const auto t = dynamics::automaticTimes (grid->hz[i], b.now.speed);
+            b.rise[i] = (float) tickCoefficient (t.attack, fs);
+            b.fall[i] = (float) tickCoefficient (t.release, fs);
+            b.slowRise[i] = (float) tickCoefficient (t.slowAttack, fs);
+            b.slowFall[i] = (float) tickCoefficient (t.slowRelease, fs);
+        }
+        else
+        {
+            b.rise[i] = (float) tickCoefficient (1.0e-3 * b.now.attackMs, fs);
+            b.fall[i] = (float) tickCoefficient (std::max (1.0e-3 * b.now.releaseMs, 2.0e-3 * b.now.attackMs), fs);
+            b.slowRise[i] = 1.0f; // the second follower stays at rest
+            b.slowFall[i] = 0.0f;
+        }
+    }
+}
+
+void SpectralBands::wake (Band& b) noexcept
+{
+    b.now = b.next;
+    b.range = b.nextRange;
+    b.logF = std::log (b.now.frequency);
+    b.logQ = std::log (b.now.q);
+    b.quick.fill (0.0f);
+    b.lasting.fill (0.0f);
+    b.largest = 0.0;
+    b.level = b.threshold = -120.0;
+    b.awake = true;
+    shape (b);
+    setTiming (b);
+}
+
+void SpectralBands::configure (const std::array<BandSettings, kNumBands>& settings, double scale, int lookAhead) noexcept
+{
+    ahead = lookAhead;
+    numAwake = 0;
+    usesInput[0] = usesInput[1] = false;
+    std::array<bool, 2 * kNumStereoModes> wantLevels {};
+    int lo[2] { SpectralGrid::kMaxChannels, SpectralGrid::kMaxChannels }, hi[2] { 0, 0 };
+    for (int k = 0; k < kNumBands; ++k)
+    {
+        auto& b = bands[(std::size_t) k];
+        const auto& s = settings[(std::size_t) k];
+        const bool mine = s.dynamic() && ! s.classic && s.spectral != BandSpectral::Off;
+        const double range = mine ? std::clamp (s.rangeDb * scale, -SpectralGrid::kMaxGainDb, SpectralGrid::kMaxGainDb) : 0.0;
+        b.wanted = range != 0.0;
+        if (b.wanted)
+        {
+            b.next = s;
+            b.nextRange = range;
+            if (! b.awake)
+                wake (b);
+            else if (sameStructure (b.now, s))
+            {
+                if (b.now.shape != s.shape || b.now.slope != s.slope)
+                    b.shaped = false;
+                if (b.range * range < 0.0)
+                {
+                    b.quick.fill (0.0f); // the other direction starts from rest
+                    b.lasting.fill (0.0f);
+                }
+                const bool timing = b.now.autoTime != s.autoTime || b.now.speed != s.speed || b.now.attackMs != s.attackMs || b.now.releaseMs != s.releaseMs;
+                b.now = s;
+                b.range = range;
+                if (timing)
+                    setTiming (b);
+            }
+        }
+        if (! b.awake)
+            continue;
+        ++numAwake;
+        const int source = b.now.sidechain ? 1 : 0;
+        usesInput[source] = true;
+        wantLevels[levelIndex (b.now.sidechain, b.now.placement)] = true;
+        // The band needs its own channels and an octave on each side to compare them with.
+        lo[source] = std::min (lo[source], std::max (0, b.lo - SpectralGrid::kPerOctave));
+        hi[source] = std::max (hi[source], std::min (grid->count, b.hi + SpectralGrid::kPerOctave));
+    }
+    for (int i = 0; i < 2; ++i)
+    {
+        auto& bank = banks[(std::size_t) i];
+        const bool used = usesInput[i] && hi[i] > lo[i];
+        if (used && ! bank.used)
+            bank = Bank {};
+        else if (used)
+            for (auto& row : bank.y) // channels that join start from silence
+                for (int c = lo[i]; c < hi[i]; ++c)
+                    if (c < bank.lo || c >= bank.hi)
+                        row[(std::size_t) c] = 0.0f;
+        bank.used = used;
+        bank.lo = used ? lo[i] : 0;
+        bank.hi = used ? hi[i] : 0;
+    }
+    for (std::size_t i = 0; i < levels.size(); ++i)
+    {
+        if (wantLevels[i] && ! levels[i].used)
+            levels[i] = Levels {};
+        levels[i].used = wantLevels[i];
+    }
+}
+
+void SpectralBands::measure (int input, StereoMode part) noexcept
+{
+    const auto& bank = banks[(std::size_t) input];
+    auto& l = levels[levelIndex (input == 1, part)];
+    const auto& lr = bank.y[4];
+    const auto& li = bank.y[5];
+    const auto& rr = bank.y[6];
+    const auto& ri = bank.y[7];
+    std::array<double, (std::size_t) kMaxChannels + 1> sum {};
+    for (int c = bank.lo; c < bank.hi; ++c)
+    {
+        const auto i = (std::size_t) c;
+        double p = 0.0;
+        switch (part)
+        {
+            case StereoMode::Stereo: p = 0.5 * ((double) lr[i] * lr[i] + (double) li[i] * li[i] + (double) rr[i] * rr[i] + (double) ri[i] * ri[i]); break;
+            case StereoMode::Mid:
+            {
+                const double re = 0.5 * (lr[i] + rr[i]), im = 0.5 * (li[i] + ri[i]);
+                p = re * re + im * im;
+                break;
+            }
+            case StereoMode::Side:
+            {
+                const double re = 0.5 * (lr[i] - rr[i]), im = 0.5 * (li[i] - ri[i]);
+                p = re * re + im * im;
+                break;
+            }
+            case StereoMode::Right: p = (double) rr[i] * rr[i] + (double) ri[i] * ri[i]; break;
+            case StereoMode::Left:
+            case StereoMode::Count: p = (double) lr[i] * lr[i] + (double) li[i] * li[i]; break;
+        }
+        l.power[i] = (float) (p + smoothing[i] * (l.power[i] - p));
+        l.db[i] = (float) fastPowerDb (std::max ((double) l.power[i], 1.0e-13));
+        sum[i + 1] = sum[i] + l.power[i];
+    }
+    // Power mean of the octave on each side, without the two nearest channels.
+    constexpr int far = SpectralGrid::kPerOctave, near = 2;
+    for (int c = bank.lo; c < bank.hi; ++c)
+    {
+        const int l0 = std::max (bank.lo, c - far), l1 = std::max (bank.lo, c - near), h0 = std::min (bank.hi, c + near + 1), h1 = std::min (bank.hi, c + far + 1);
+        const int n = (l1 - l0) + (h1 - h0);
+        const double total = (sum[(std::size_t) l1] - sum[(std::size_t) l0]) + (sum[(std::size_t) h1] - sum[(std::size_t) h0]);
+        l.around[(std::size_t) c] = n > 0 ? (float) fastPowerDb (std::max (total / n, 1.0e-13)) : -120.0f;
+    }
+}
+
+void SpectralBands::act (Band& b) noexcept
+{
+    const auto& l = levels[levelIndex (b.now.sidechain, b.now.placement)];
+    auto& part = parts[(std::size_t) static_cast<int> (b.now.placement)];
+    const bool leaving = ! b.wanted || ! sameStructure (b.now, b.next);
+    const double size = std::abs (b.range), slope = b.now.steepness, f = std::exp (b.logF);
+    Row asked {};
+    const int spread = b.now.spectral == BandSpectral::Wide ? 4 : (b.now.spectral == BandSpectral::Medium ? 2 : 0);
+    if (! leaving)
+        for (int c = b.lo; c < b.hi; ++c)
+        {
+            const auto i = (std::size_t) c;
+            if (l.db[i] <= -100.0f)
+                continue;
+            double threshold = b.now.thresholdDb;
+            if (b.now.detection == BandDetection::Fixed)
+                threshold += kFixedTiltDb * std::log2 (grid->hz[i] / f);
+            else
+                threshold = l.around[i] + (b.now.detection == BandDetection::Auto ? kAutoMarginDb + b.now.offsetDb : std::clamp (threshold, -24.0, 24.0));
+            asked[i] = (float) dynamics::change (l.db[i] - threshold, size, slope);
+        }
+    if (spread > 0 && ! leaving)
+    {
+        // A wider action: the largest of the neighbours, each falling off with the distance.
+        const Row narrow = asked;
+        for (int c = b.lo; c < b.hi; ++c)
+        {
+            float most = 0.0f;
+            for (int d = std::max (b.lo, c - spread); d <= std::min (b.hi - 1, c + spread); ++d)
+            {
+                const float t = (float) (d - c) / (float) (spread + 1);
+                most = std::max (most, narrow[(std::size_t) d] * (1.0f - t * t));
+            }
+            asked[(std::size_t) c] = most;
+        }
+    }
+    const double rest = tickCoefficient (kRestSeconds, fs), sign = b.range < 0.0 ? -1.0 : 1.0;
+    double most = 0.0;
+    int at = -1;
+    for (int c = b.lo; c < b.hi; ++c)
+    {
+        const auto i = (std::size_t) c;
+        double quick = b.quick[i], lasting = b.lasting[i];
+        const double wanted = asked[i] * b.weight[i];
+        if (leaving)
+        {
+            quick *= rest;
+            lasting *= rest;
+        }
+        else
+        {
+            quick = dynamics::follow (std::min (quick, size), wanted, b.rise[i], b.fall[i]);
+            lasting = dynamics::follow (std::min (lasting, size), wanted, b.slowRise[i], b.slowFall[i]);
+        }
+        double g = std::max (quick, lasting);
+        if (wanted == 0.0 && g < 2.0e-3)
+            g = quick = lasting = 0.0;
+        b.quick[i] = (float) quick;
+        b.lasting[i] = (float) lasting;
+        part.wanted[i] += (float) (sign * g);
+        if (g > most)
+        {
+            most = g;
+            at = c;
+        }
+    }
+    b.largest = sign * most;
+    // What the graph shows: the channel that acts most, or the loudest one while none does.
+    if (at < 0)
+        for (int c = b.lo; c < b.hi; ++c)
+            if (at < 0 || l.db[(std::size_t) c] > l.db[(std::size_t) at])
+                at = c;
+    if (at >= 0)
+    {
+        b.level = std::max (-120.0, (double) l.db[(std::size_t) at]);
+        b.threshold = b.now.detection == BandDetection::Fixed ? b.now.thresholdDb
+                                                              : l.around[(std::size_t) at] + (b.now.detection == BandDetection::Auto ? kAutoMarginDb + b.now.offsetDb : std::clamp (b.now.thresholdDb, -24.0, 24.0));
+    }
+}
+
+void SpectralBands::aim (Part& p) noexcept
+{
+    constexpr int reach = SpectralGrid::kReach;
+    const auto& a = grid->reach;
+    int lo = grid->count, hi = 0;
+    for (int c = 0; c < grid->count; ++c)
+        if (p.wanted[(std::size_t) c] != 0.0f)
+        {
+            lo = std::min (lo, c);
+            hi = c + 1;
+        }
+    Row next {};
+    if (hi > lo)
+    {
+        auto sumOf = [&] (const Row& g, int c, bool size) {
+            float s = 0.0f;
+            for (int d = std::max (lo, c - reach); d <= std::min (hi - 1, c + reach); ++d)
+                s += a[(std::size_t) std::abs (d - c)] * (size ? std::abs (g[(std::size_t) d]) : g[(std::size_t) d]);
+            return s;
+        };
+        for (int c = lo; c < hi; ++c)
+            if (const float g = p.wanted[(std::size_t) c]; g != 0.0f)
+                next[(std::size_t) c] = g * std::abs (g) / sumOf (p.wanted, c, true);
+        // Two corrections by what is still missing: the sum of the bells is the wanted change within a few hundredths of a dB.
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            Row total {};
+            for (int c = lo; c < hi; ++c)
+                total[(std::size_t) c] = sumOf (next, c, false);
+            for (int c = lo; c < hi; ++c)
+            {
+                const auto i = (std::size_t) c;
+                if (next[i] != 0.0f && total[i] * p.wanted[i] > 0.0f)
+                    next[i] *= std::clamp (p.wanted[i] / total[i], 0.5f, 2.0f);
+            }
+        }
+    }
+    p.acting = false;
+    const int from = std::min (lo, p.lo), to = std::max (hi, p.hi);
+    p.lo = grid->count;
+    p.hi = 0;
+    for (int c = from; c < to; ++c)
+    {
+        const auto i = (std::size_t) c;
+        auto& s = p.section[i];
+        if (s.ramping)
+        {
+            std::copy (s.goal, s.goal + 6, s.cur); // land exactly
+            s.ramping = false;
+        }
+        const float g = next[i];
+        if (g == 0.0f && p.gain[i] == 0.0f)
+        {
+            if (s.live)
+            {
+                s.live = false;
+                std::fill (s.s, s.s + 4, 0.0);
+            }
+            continue;
+        }
+        p.acting = true;
+        p.lo = std::min (p.lo, c);
+        p.hi = c + 1;
+        if (g != p.gain[i] || ! s.live)
+        {
+            const auto k = grid->bell (c, g);
+            const double goal[6] { k.c1, k.c2, k.c3, k.m0, k.m1, k.m2 };
+            for (int j = 0; j < 6; ++j)
+            {
+                if (! s.live)
+                    s.cur[j] = j < 3 ? goal[j] : (j == 3 ? 1.0 : 0.0);
+                s.goal[j] = goal[j];
+                s.step[j] = (goal[j] - s.cur[j]) / kInterval;
+            }
+            s.live = s.ramping = true;
+        }
+        p.gain[i] = g;
+    }
+}
+
+void SpectralBands::tick() noexcept
+{
+    rampAt = 0;
+    for (int input = 0; input < 2; ++input)
+        if (banks[(std::size_t) input].used)
+            for (int part = 0; part < kNumStereoModes; ++part)
+                if (levels[levelIndex (input == 1, static_cast<StereoMode> (part))].used)
+                    measure (input, static_cast<StereoMode> (part));
+    for (auto& p : parts)
+        p.wanted.fill (0.0f);
+    for (auto& b : bands)
+    {
+        if (! b.awake)
+            continue;
+        const bool leaving = ! b.wanted || ! sameStructure (b.now, b.next);
+        if (leaving && b.largest == 0.0)
+        {
+            if (b.wanted)
+                wake (b);
+            else
+            {
+                b.awake = false;
+                b.level = -120.0;
+                continue;
+            }
+        }
+        bool moving = false;
+        auto glide = [this, &moving] (double& value, double wanted) {
+            if (value == wanted)
+                return;
+            value = wanted + aSmooth * (value - wanted);
+            if (std::abs (value - wanted) < 1.0e-6)
+                value = wanted;
+            moving = true;
+        };
+        glide (b.logF, std::log (b.now.frequency));
+        glide (b.logQ, std::log (b.now.q));
+        if (moving || ! b.shaped)
+        {
+            const int lo = b.lo, hi = b.hi;
+            shape (b);
+            for (int c = lo; c < hi; ++c) // channels the band has left
+                if (c < b.lo || c >= b.hi)
+                    b.quick[(std::size_t) c] = b.lasting[(std::size_t) c] = 0.0f;
+        }
+        act (b);
+    }
+    for (auto& p : parts)
+        if (p.acting || std::any_of (p.wanted.begin(), p.wanted.end(), [] (float g) { return g != 0.0f; }))
+            aim (p);
+}
+
+void SpectralBands::runBank (Bank& bank, const double* frames, int n) noexcept
+{
+    const int lo = bank.lo, count = bank.hi - bank.lo;
+    const float* pr = poleRe.data() + lo;
+    const float* pi = poleIm.data() + lo;
+    const float* pg = poleGain.data() + lo;
+    for (int side = 0; side < 2; ++side)
+    {
+        float* __restrict ar = bank.y[(std::size_t) (2 * side)].data() + lo;
+        float* __restrict ai = bank.y[(std::size_t) (2 * side + 1)].data() + lo;
+        float* __restrict br = bank.y[(std::size_t) (2 * side + 4)].data() + lo;
+        float* __restrict bi = bank.y[(std::size_t) (2 * side + 5)].data() + lo;
+        for (int i = 0; i < n; ++i)
+        {
+            const auto xr = (float) frames[i * kLanes + 2 * side], xi = (float) frames[i * kLanes + 2 * side + 1];
+            for (int c = 0; c < count; ++c)
+            {
+                const float r1 = pg[c] * xr + pr[c] * ar[c] - pi[c] * ai[c], i1 = pg[c] * xi + pr[c] * ai[c] + pi[c] * ar[c];
+                const float r2 = pg[c] * r1 + pr[c] * br[c] - pi[c] * bi[c], i2 = pg[c] * i1 + pr[c] * bi[c] + pi[c] * br[c];
+                ar[c] = r1;
+                ai[c] = i1;
+                br[c] = r2;
+                bi[c] = i2;
+            }
+        }
+    }
+}
+
+void SpectralBands::runPart (Part& p, double* const* x, int lanes, int at, int n) noexcept
+{
+    for (int c = p.lo; c < p.hi; ++c)
+    {
+        auto& s = p.section[(std::size_t) c];
+        if (! s.live)
+            continue;
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            double* y = x[lane];
+            double s1 = s.s[2 * lane], s2 = s.s[2 * lane + 1];
+            double k[6];
+            std::copy (s.cur, s.cur + 6, k);
+            for (int i = 0; i < n; ++i)
+            {
+                if (s.ramping)
+                {
+                    const double t = (double) (at + i + 1);
+                    for (int j = 0; j < 6; ++j)
+                        k[j] = s.cur[j] + t * s.step[j];
+                }
+                const double v3 = y[i] - s2;
+                const double v1 = k[0] * s1 + k[1] * v3;
+                const double v2 = s2 + k[1] * s1 + k[2] * v3;
+                s1 = 2.0 * v1 - s1;
+                s2 = 2.0 * v2 - s2;
+                y[i] = k[3] * y[i] + k[4] * v1 + k[5] * v2;
+            }
+            s.s[2 * lane] = s1;
+            s.s[2 * lane + 1] = s2;
+        }
+    }
+}
+
+void SpectralBands::processSolo (StereoMode part, SoloState& solo, double* const* audio, int lanes, int n) const noexcept
+{
+    const auto& p = parts[(std::size_t) static_cast<int> (part)];
+    if (! p.acting)
+        return;
+    for (int c = p.lo; c < p.hi; ++c)
+    {
+        const auto& s = p.section[(std::size_t) c];
+        if (! s.live)
+            continue;
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            double& s1 = solo.s[(std::size_t) c][(std::size_t) (2 * lane)];
+            double& s2 = solo.s[(std::size_t) c][(std::size_t) (2 * lane + 1)];
+            for (int i = 0; i < n; ++i)
+            {
+                double k[6];
+                const double t = s.ramping ? (double) (rampAt + i + 1) : 0.0;
+                for (int j = 0; j < 6; ++j)
+                    k[j] = s.cur[j] + t * s.step[j];
+                const double x = audio[lane][i], v3 = x - s2;
+                const double v1 = k[0] * s1 + k[1] * v3;
+                const double v2 = s2 + k[1] * s1 + k[2] * v3;
+                s1 = 2.0 * v1 - s1;
+                s2 = 2.0 * v2 - s2;
+                audio[lane][i] = k[3] * x + k[4] * v1 + k[5] * v2;
+            }
+        }
+    }
+}
+
+void SpectralBands::process (const AnalyticInput& input, const AnalyticInput& sidechain, double* const* audio, int channels, int n) noexcept
+{
+    const int behind = ahead - std::min (ahead, (int) (0.006 * fs));
+    for (int i = 0; i < 2; ++i)
+        if (banks[(std::size_t) i].used)
+        {
+            double frames[kInterval * kLanes];
+            (i == 1 ? sidechain : input).read (frames, behind, n);
+            runBank (banks[(std::size_t) i], frames, n);
+        }
+    auto partOf = [this] (StereoMode m) -> Part& { return parts[(std::size_t) static_cast<int> (m)]; };
+    if (channels < 2)
+    {
+        // Mono: there is one signal, and every part but the side is it.
+        for (const auto m : { StereoMode::Stereo, StereoMode::Left, StereoMode::Right, StereoMode::Mid })
+            if (partOf (m).acting)
+                runPart (partOf (m), audio, 1, rampAt, n);
+        rampAt += n;
+        return;
+    }
+    if (partOf (StereoMode::Stereo).acting)
+        runPart (partOf (StereoMode::Stereo), audio, 2, rampAt, n);
+    if (partOf (StereoMode::Left).acting)
+        runPart (partOf (StereoMode::Left), audio, 1, rampAt, n);
+    if (partOf (StereoMode::Right).acting)
+    {
+        double* right[1] { audio[1] };
+        runPart (partOf (StereoMode::Right), right, 1, rampAt, n);
+    }
+    if (partOf (StereoMode::Mid).acting || partOf (StereoMode::Side).acting)
+    {
+        double mid[kInterval], side[kInterval];
+        for (int i = 0; i < n; ++i)
+        {
+            mid[i] = 0.5 * (audio[0][i] + audio[1][i]);
+            side[i] = 0.5 * (audio[0][i] - audio[1][i]);
+        }
+        double* m[1] { mid };
+        double* s[1] { side };
+        if (partOf (StereoMode::Mid).acting)
+            runPart (partOf (StereoMode::Mid), m, 1, rampAt, n);
+        if (partOf (StereoMode::Side).acting)
+            runPart (partOf (StereoMode::Side), s, 1, rampAt, n);
+        for (int i = 0; i < n; ++i)
+        {
+            audio[0][i] = mid[i] + side[i];
+            audio[1][i] = mid[i] - side[i];
+        }
+    }
+    rampAt += n;
+}
+
+} // namespace zygote::eq::dsp

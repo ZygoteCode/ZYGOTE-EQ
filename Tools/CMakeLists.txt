@@ -37,3 +37,12 @@ if (ZYGOTE_EQ_HAS_PLUGIN AND WIN32)
     target_link_libraries(zygote_eq_host_check PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_recommended_config_flags)
     set_target_properties(zygote_eq_host_check PROPERTIES FOLDER "ZYGOTE EQ")
 endif()
+
+# zygote_eq_same_sound: two builds of the VST3 with the same sessions, compared bit for bit (nothing old may change).
+if (ZYGOTE_EQ_HAS_PLUGIN)
+    add_executable(zygote_eq_same_sound SameSound/Main.cpp)
+    target_compile_definitions(zygote_eq_same_sound PRIVATE
+        JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(zygote_eq_same_sound PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_recommended_config_flags)
+    set_target_properties(zygote_eq_same_sound PROPERTIES FOLDER "ZYGOTE EQ")
+endif()
