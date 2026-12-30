@@ -18,6 +18,10 @@ add_library(zygote_eq_dsp STATIC
     Bands/EqDesign.cpp
     Bands/BandDynamics.cpp
     Bands/CurveFitter.cpp
+    Advice/LevelMap.cpp
+    Advice/Advisor.cpp
+    Advice/Signature.cpp
+    Advice/Duel.cpp
     Dynamics/DynamicBands.cpp
     Dynamics/SpectralBands.cpp
     Legacy/BandLayout.cpp
