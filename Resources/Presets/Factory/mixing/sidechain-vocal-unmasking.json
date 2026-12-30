@@ -20,9 +20,9 @@
       "range": -4.0,
       "detection": "Fixed",
       "threshold": -27.0,
-      "attack": 10.0,
-      "release": 150.0,
-      "sidechain": true
+      "sidechain": true,
+      "engine": 2,
+      "speed": 0.5
     }
   ],
   "parameters": {}

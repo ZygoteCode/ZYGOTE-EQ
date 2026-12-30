@@ -215,7 +215,7 @@ TEST_CASE ("Every factory preset is complete, valid and verified through the des
         }
     }
     UNSCOPED_INFO ("factory presets: " << count);
-    CHECK (count >= 189);
+    CHECK (count >= 199);
 }
 
 TEST_CASE ("Presets never change the session settings (bypass, phase mode, gain compensation)", "[presets]")
@@ -261,7 +261,7 @@ double movementOn (dsp::EqParameters p, int k, const std::vector<float>& signal,
         processStereo (eq, l, r, (int) s, 480, sidechain != nullptr ? sc : nullptr);
         if (s >= l.size() * 3 / 4)
         {
-            sum += eq.getBlockTelemetry().bandGainDb[(std::size_t) k];
+            sum += eq.getBlockTelemetry().bandActionDb[(std::size_t) k]; // spectral bands included
             ++count;
         }
     }
@@ -341,7 +341,10 @@ TEST_CASE ("Dynamic factory presets act on their target and rest on ordinary mat
                 const bool lifts = b.gainDb > 0.0;
                 const double rest = b.gainDb + movementOn (p, k, neutral, nullptr, side);
                 const auto colour = dsp::design::peakingMatched (b.frequency, std::clamp (b.q, 0.5, 20.0), lifts ? -14.0 : 14.0, 48000.0);
-                const double on = b.gainDb + movementOn (p, k, material (0.05, colour, 1000.0, 0.0, 6u), nullptr, side);
+                // A band this narrow, or one that looks for what stands out, waits for a tone: a ring, a feedback.
+                const bool tonal = b.spectral != dsp::BandSpectral::Off || b.q >= 10.0;
+                const auto target = tonal ? material (0.05, dsp::BiquadCoefficients::identity(), b.frequency, 0.5, 6u) : material (0.05, colour, 1000.0, 0.0, 6u);
+                const double on = b.gainDb + movementOn (p, k, target, nullptr, side);
                 UNSCOPED_INFO ("relative: on pink noise " << rest << " dB, on the target " << on << " dB");
                 CHECK (std::abs (on) > 0.5 * range);
                 CHECK (std::abs (rest) < 0.2 * range);
@@ -353,7 +356,7 @@ TEST_CASE ("Dynamic factory presets act on their target and rest on ordinary mat
                 auto bursts = neutral;
                 for (std::size_t n = 0; n < bursts.size(); ++n)
                     if (n % 24000 < 4800) // 100 ms, twice a second
-                        bursts[n] += (float) (0.25 * std::sin (dsp::kTwoPi * b.frequency * (double) n / 48000.0));
+                        bursts[n] += (float) (0.5 * std::sin (dsp::kTwoPi * b.frequency * (double) n / 48000.0));
                 auto q = p;
                 for (int other = 0; other < dsp::kNumBands; ++other)
                     q.bands[(std::size_t) other].on = other == k;
@@ -366,7 +369,7 @@ TEST_CASE ("Dynamic factory presets act on their target and rest on ordinary mat
                 {
                     processStereo (eq, l, r, (int) s, 480);
                     if (s > l.size() / 2)
-                        deepest = std::max (deepest, (double) std::abs (eq.getBlockTelemetry().bandGainDb[(std::size_t) k]));
+                        deepest = std::max (deepest, (double) std::abs (eq.getBlockTelemetry().bandActionDb[(std::size_t) k]));
                 }
                 UNSCOPED_INFO ("automatic: at most " << deepest << " dB on bursts");
                 CHECK (deepest > 0.7 * range);

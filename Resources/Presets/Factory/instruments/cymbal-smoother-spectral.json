@@ -1,0 +1,28 @@
+{
+  "schema": "zygote-eq-preset",
+  "schemaVersion": 2,
+  "name": "Cymbal Smoother - Spectral",
+  "category": "Instruments",
+  "description": "Around 8 kHz (Q 0.6), the ringing pitches inside cymbals and hi-hats are reduced by up to 5 dB while they stand out, a sixth of an octave around each; the noise that makes the shimmer stays.",
+  "useCase": "Overheads, hi-hats, bright drum loops",
+  "sourceType": "Cymbals",
+  "expectedResult": "Less metallic ringing, the same air",
+  "warnings": "",
+  "author": "ZYGOTE EQ factory",
+  "version": "2.0.0",
+  "bands": [
+    {
+      "shape": "Bell",
+      "frequency": 8000.0,
+      "gain": 0.0,
+      "q": 0.6,
+      "slope": 12,
+      "range": -5.0,
+      "detection": "Auto",
+      "engine": 2,
+      "offset": 1.0,
+      "spectral": "1/6 Octave"
+    }
+  ],
+  "parameters": {}
+}

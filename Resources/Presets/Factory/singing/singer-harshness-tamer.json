@@ -3,11 +3,11 @@
   "schemaVersion": 2,
   "name": "Singer Harshness Tamer",
   "category": "Singing",
-  "description": "A dynamic cut at 3 kHz (Q 2), the region often called harsh or piercing in loud sung notes: up to -4 dB while that band exceeds -21 dBFS (5 ms attack, 120 ms release). Quiet passages are left as they are.",
+  "description": "A dynamic cut at 3 kHz (Q 2), the region often called harsh or piercing in loud sung notes: up to -4 dB while that band rises more than the rest of the voice does. Notes that are merely loud are left as they are.",
   "useCase": "Belted or loud sung notes that turn piercing",
   "sourceType": "Singing voice",
-  "expectedResult": "Loud notes less piercing; quiet singing unchanged",
-  "warnings": "The threshold is a level (dBFS) and only a starting point: drag its line on the spectrum so the band acts on the problem only; the ring around the point shows when it does.",
+  "expectedResult": "Piercing notes softened; the rest of the singing unchanged",
+  "warnings": "",
   "author": "ZYGOTE EQ factory",
   "version": "2.0.0",
   "bands": [
@@ -18,10 +18,9 @@
       "q": 2.0,
       "slope": 12,
       "range": -4.0,
-      "detection": "Fixed",
-      "threshold": -21.0,
-      "attack": 5.0,
-      "release": 120.0
+      "detection": "Auto",
+      "engine": 2,
+      "offset": 2.0
     }
   ],
   "parameters": {}

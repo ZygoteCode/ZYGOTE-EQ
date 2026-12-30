@@ -1,0 +1,28 @@
+{
+  "schema": "zygote-eq-preset",
+  "schemaVersion": 2,
+  "name": "Whistling S - Spectral",
+  "category": "Vocal",
+  "description": "For the whistle inside a sibilant: around 7 kHz (Q 1), a narrow tone that rises out of the noise of an 's' is cut by up to 10 dB, a sixth of an octave around it, wherever it appears. The noise of the 's' itself is left alone; an ordinary de-esser does the opposite.",
+  "useCase": "Voices that whistle on 's', gaps between the teeth, some condenser microphones",
+  "sourceType": "Voice",
+  "expectedResult": "No whistle, sibilants otherwise as they were",
+  "warnings": "If the whole 's' is too loud, use one of the de-essers instead, or both.",
+  "author": "ZYGOTE EQ factory",
+  "version": "2.0.0",
+  "bands": [
+    {
+      "shape": "Bell",
+      "frequency": 7000.0,
+      "gain": 0.0,
+      "q": 1.0,
+      "slope": 12,
+      "range": -10.0,
+      "detection": "Auto",
+      "engine": 2,
+      "offset": 1.0,
+      "spectral": "1/6 Octave"
+    }
+  ],
+  "parameters": {}
+}

@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "name": "Feedback Ring Guard",
   "category": "Technical",
-  "description": "A very narrow (Q 12), deep dynamic cut at 2.5 kHz for a known ring frequency of a live speech system: up to -9 dB while that band stands more than 6 dB above its surroundings, as a ringing tone does, with a 2 ms attack and a 300 ms release.",
+  "description": "A very narrow (Q 12), deep dynamic cut at 2.5 kHz for a known ring frequency of a live speech system: up to -9 dB while that band stands more than 6 dB above its surroundings, as a ringing tone does.",
   "useCase": "Live speech reinforcement with one known ring frequency",
   "sourceType": "Live microphone",
   "expectedResult": "The ring caught as it starts, speech otherwise unchanged",
@@ -20,8 +20,7 @@
       "range": -9.0,
       "detection": "Relative",
       "threshold": 6.0,
-      "attack": 2.0,
-      "release": 300.0
+      "engine": 2
     }
   ],
   "parameters": {}

@@ -21,8 +21,7 @@
       "range": -4.0,
       "detection": "Fixed",
       "threshold": -27.0,
-      "attack": 10.0,
-      "release": 250.0
+      "engine": 2
     }
   ],
   "parameters": {}

@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "name": "Room Boom Control",
   "category": "Podcast & Broadcast",
-  "description": "A narrow dynamic cut at 120 Hz (Q 4) for a room resonance (a mode) that makes some words or notes boom: up to -6 dB while that band stands more than 4 dB above its surroundings. The frequency of a room mode depends on the room's dimensions: Assist can find it.",
+  "description": "A narrow dynamic cut at 120 Hz (Q 4) for a room resonance (a mode) that makes some words or notes boom: up to -6 dB while that band stands more than 2 dB above its surroundings. The frequency of a room mode depends on the room's dimensions.",
   "useCase": "Voice or instruments recorded in a small room with a booming note",
   "sourceType": "Room recordings",
   "expectedResult": "The booming frequency tamed while it is excited",
@@ -19,9 +19,8 @@
       "slope": 12,
       "range": -6.0,
       "detection": "Relative",
-      "threshold": 4.0,
-      "attack": 5.0,
-      "release": 150.0
+      "threshold": 2.0,
+      "engine": 2
     }
   ],
   "parameters": {}

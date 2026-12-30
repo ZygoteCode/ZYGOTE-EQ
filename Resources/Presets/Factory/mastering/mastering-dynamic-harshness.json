@@ -3,11 +3,11 @@
   "schemaVersion": 2,
   "name": "Mastering Dynamic Harshness",
   "category": "Mastering",
-  "description": "A subtle, wide dynamic cut at 3.5 kHz (Q 1.2): at most -2 dB while that band exceeds -15 dBFS, with a slow release (250 ms), so harsh peaks of a loud master are eased without a static tonal change.",
+  "description": "A subtle, wide dynamic cut at 3.5 kHz (Q 1.2): at most -2 dB, at a very soft ratio and slowly, while that band rises more than the rest of the master, so harsh moments are eased without a static tonal change.",
   "useCase": "Final stereo mix that gets harsh in loud passages",
   "sourceType": "Stereo master",
   "expectedResult": "Harsh passages eased; tonal balance otherwise unchanged",
-  "warnings": "The threshold is a level (dBFS) and only a starting point: drag its line on the spectrum so the band acts on the problem only; the ring around the point shows when it does.",
+  "warnings": "",
   "author": "ZYGOTE EQ factory",
   "version": "2.0.0",
   "bands": [
@@ -18,10 +18,11 @@
       "q": 1.2,
       "slope": 12,
       "range": -2.0,
-      "detection": "Fixed",
-      "threshold": -15.0,
-      "attack": 10.0,
-      "release": 250.0
+      "detection": "Auto",
+      "engine": 2,
+      "speed": 0.4,
+      "ratio": 0.4118,
+      "offset": 2.0
     }
   ],
   "parameters": {}

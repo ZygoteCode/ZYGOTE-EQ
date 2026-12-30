@@ -1659,24 +1659,24 @@ SET_THRESHOLD = ("The threshold is a level (dBFS) and only a starting point: dra
 DYNAMIC_PRESETS = [
     Preset("De-Esser - Male Voice", VOC,
            description="A dynamic cut centred at 5.5 kHz (Q 2.5) that acts when that band surges above its usual level, "
-                       "as sibilants do, at any recording level; it reaches at most -6 dB at 5.5 kHz. Fast attack "
-                       "(1 ms) and a 60 ms release follow single consonants. The region where sibilance sits differs "
-                       "from voice to voice (roughly 4 to 7 kHz for many male voices).",
+                       "as sibilants do, at any recording level; it reaches at most -6 dB at 5.5 kHz. Its times follow "
+                       "single consonants by themselves. The region where sibilance sits differs from voice to voice "
+                       "(roughly 4 to 7 kHz for many male voices).",
            use_case="Spoken or sung male voice with sharp 's' and 'sh' sounds",
            source_type="Male voice",
            expected="Sibilants reduced only while they occur; the rest of the voice untouched",
            warnings="Tune the frequency by ear (hold the middle button on the point to hear the band): a band below the "
                     "sibilance makes the voice lisp.",
-           dynamics=[dynamic(5500, 2.5, -6.0, attack=1.0, release=60.0)]),
+           dynamics=[dynamic(5500, 2.5, -6.0, offset=4.0)]),
     Preset("De-Esser - Female Voice", VOC,
            description="A dynamic cut centred at 7.5 kHz (Q 2.5) that acts when that band surges above its usual level; "
-                       "at most -6 dB at 7.5 kHz, 1 ms attack, 60 ms release. Sibilance of higher voices often sits "
-                       "higher (roughly 6 to 9 kHz) than that of male voices.",
+                       "at most -6 dB at 7.5 kHz, with times that follow single consonants. Sibilance of higher voices "
+                       "often sits higher (roughly 6 to 9 kHz) than that of male voices.",
            use_case="Spoken or sung female voice with sharp sibilants",
            source_type="Female voice",
            expected="Sibilants softened only while they occur",
            warnings="With heavy settings the voice can sound dull on every 's'.",
-           dynamics=[dynamic(7500, 2.5, -6.0, attack=1.0, release=60.0)]),
+           dynamics=[dynamic(7500, 2.5, -6.0, offset=4.0)]),
     Preset("Vocal Clarity + De-Ess", VOC,
            description="A static clarity curve (about -2 dB at 250 Hz, one octave wide, and a broad +2 dB lift near "
                        "3.5 kHz) with a de-esser at 6.5 kHz (Q 2) that cuts up to 6 dB while that band surges, so the "
@@ -1685,111 +1685,106 @@ DYNAMIC_PRESETS = [
            source_type="Voice",
            expected="Clearer articulation; sibilants held back while they occur",
            curve=[bell(250, -2.0, 1.0), bell(3500, 2.0, 1.4)], hp=(80, 18),
-           dynamics=[dynamic(6500, 2.0, -6.0, attack=1.0, release=70.0)]),
+           dynamics=[dynamic(6500, 2.0, -6.0, offset=4.0)]),
     Preset("De-Esser - Gentle Wide", SING,
            description="A wide (Q 1.2), gentle sibilance control at 6.5 kHz: up to -4 dB while that band surges above "
-                       "its usual level, with a 2 ms attack and a 90 ms release for a less audible action on sustained "
-                       "singing.",
+                       "its usual level, at a soft ratio (2.5:1) and a little slower than usual, for a less audible action "
+                       "on sustained singing.",
            use_case="Sung vocals where a narrow de-esser is too audible",
            source_type="Singing voice",
            expected="A smoother top end on bright passages without obvious ducking",
-           dynamics=[dynamic(6500, 1.2, -4.0, attack=2.0, release=90.0)]),
+           dynamics=[dynamic(6500, 1.2, -4.0, offset=3.0, ratio=2.5, speed=0.7)]),
     Preset("Singer Harshness Tamer", SING,
            description="A dynamic cut at 3 kHz (Q 2), the region often called harsh or piercing in loud sung notes: up "
-                       "to -4 dB while that band exceeds -21 dBFS (5 ms attack, 120 ms release). Quiet passages are "
-                       "left as they are.",
+                       "to -4 dB while that band rises more than the rest of the voice does. Notes that are merely loud "
+                       "are left as they are.",
            use_case="Belted or loud sung notes that turn piercing",
            source_type="Singing voice",
-           expected="Loud notes less piercing; quiet singing unchanged",
-           warnings=SET_THRESHOLD,
-           dynamics=[dynamic(3000, 2.0, -4.0, "Fixed", -21.0, 5.0, 120.0)]),
+           expected="Piercing notes softened; the rest of the singing unchanged",
+           dynamics=[dynamic(3000, 2.0, -4.0, offset=2.0)]),
     Preset("Nasal Resonance Control", SING,
            description="A narrow dynamic cut at 1 kHz (Q 4), a region often associated with a nasal tone: up to -4 dB "
-                       "while the band stands more than 4 dB above its surroundings, whatever the level. A static cut "
+                       "while the band stands more than 3 dB above its surroundings, whatever the level. A static cut "
                        "would thin the voice on every note; this one acts on the notes that ring.",
            use_case="Voices or instruments with a recurring nasal or honky resonance",
            source_type="Voice",
            expected="Less honk on the notes that excite it",
-           warnings="Move the point to the actual frequency: Assist marks the resonances it finds on the graph.",
-           dynamics=[dynamic(1000, 4.0, -4.0, "Relative", 4.0, 5.0, 150.0)]),
+           warnings="Move the point to the actual frequency: hold the middle button on it to hear the band.",
+           dynamics=[dynamic(1000, 4.0, -4.0, "Relative", 3.0)]),
     Preset("Podcast Sibilance Control", POD,
            description="A gentle speech curve (high-pass at 70 Hz, about -1.5 dB at 300 Hz, +1.5 dB near 4 kHz) with a "
-                       "de-esser at 6 kHz (Q 2) that cuts up to 6 dB while that band surges above its usual level "
-                       "(1 ms attack, 80 ms release).",
+                       "de-esser at 6 kHz (Q 2) that cuts up to 6 dB while that band surges above its usual level.",
            use_case="Podcast and voice-over speech",
            source_type="Spoken voice",
            expected="Intelligible speech with controlled sibilants",
            curve=[bell(300, -1.5, 1.2), bell(4000, 1.5, 1.5)], hp=(70, 18),
-           dynamics=[dynamic(6000, 2.0, -6.0, attack=1.0, release=80.0)]),
+           dynamics=[dynamic(6000, 2.0, -6.0, offset=4.0)]),
     Preset("Broadcast Dynamic Mud Control", POD,
-           description="A broad dynamic cut at 300 Hz (Q 1.5): up to -4 dB while the low mids exceed -21 dBFS, as they "
-                       "do when a speaker leans into the microphone (proximity effect). 10 ms attack and 200 ms release "
-                       "keep the action smooth.",
+           description="A broad dynamic cut at 300 Hz (Q 1.5): up to -4 dB while the low mids rise more than the rest "
+                       "of the voice, as they do when a speaker leans into the microphone (proximity effect). It moves "
+                       "at half the usual speed, so the action stays smooth.",
            use_case="Speech with a varying distance to the microphone",
            source_type="Spoken voice",
            expected="A steadier low-mid balance as the speaker moves",
-           warnings=SET_THRESHOLD,
            hp=(60, 12),
-           dynamics=[dynamic(300, 1.5, -4.0, "Fixed", -21.0, 10.0, 200.0)]),
+           dynamics=[dynamic(300, 1.5, -4.0, offset=1.0, speed=0.5)]),
     Preset("Room Boom Control", POD,
            description="A narrow dynamic cut at 120 Hz (Q 4) for a room resonance (a mode) that makes some words or "
-                       "notes boom: up to -6 dB while that band stands more than 4 dB above its surroundings. The "
-                       "frequency of a room mode depends on the room's dimensions: Assist can find it.",
+                       "notes boom: up to -6 dB while that band stands more than 2 dB above its surroundings. The "
+                       "frequency of a room mode depends on the room's dimensions.",
            use_case="Voice or instruments recorded in a small room with a booming note",
            source_type="Room recordings",
            expected="The booming frequency tamed while it is excited",
            warnings="Move the point to the measured resonance; 120 Hz is only a common starting point.",
-           dynamics=[dynamic(120, 4.0, -6.0, "Relative", 4.0, 5.0, 150.0)]),
+           dynamics=[dynamic(120, 4.0, -6.0, "Relative", 2.0)]),
     Preset("Acoustic Guitar Boom Control", INST,
            description="A dynamic cut at 110 Hz (Q 3), around the body resonance that close-miked acoustic guitars "
-                       "often boom at: up to -6 dB while that band stands more than 4 dB above its surroundings, with a "
+                       "often boom at: up to -6 dB while that band stands more than 2 dB above its surroundings, with a "
                        "gentle high-pass at 60 Hz.",
            use_case="Close-miked or piezo acoustic guitar",
            source_type="Acoustic guitar",
            expected="Low notes and strums without the body boom",
            hp=(60, 12),
-           dynamics=[dynamic(110, 3.0, -6.0, "Relative", 4.0, 5.0, 150.0)]),
+           dynamics=[dynamic(110, 3.0, -6.0, "Relative", 2.0)]),
     Preset("Drum Ring Control", INST,
            description="A narrow dynamic cut at 220 Hz (Q 6) for a snare or tom that rings after each hit: up to -6 dB "
-                       "while the ring stands more than 4 dB above its surroundings, with a 200 ms release so the cut "
-                       "follows the decay. Drum tuning sets the actual ring frequency.",
+                       "while the ring stands more than 2 dB above its surroundings; the release follows the decay. Drum "
+                       "tuning sets the actual ring frequency.",
            use_case="Snare or toms with a sustained ring",
            source_type="Drums",
            expected="Shorter ring, attack of the hit preserved",
            warnings="Tune the frequency on the ring itself: hold the middle button on the point to hear the band.",
-           dynamics=[dynamic(220, 6.0, -6.0, "Relative", 4.0, 5.0, 200.0)]),
+           dynamics=[dynamic(220, 6.0, -6.0, "Relative", 2.0)]),
     Preset("Electric Guitar Fizz Control", INST,
            description="A wide dynamic cut at 5 kHz (Q 1.5) for the fizz of distorted guitars: up to -4 dB while that "
-                       "band exceeds -27 dBFS, so quieter palm-muted parts keep their bite and loud sustained chords "
-                       "lose the fizz.",
+                       "band is louder than the rest of the guitar makes likely, so palm-muted parts keep their bite and "
+                       "sustained chords lose the fizz.",
            use_case="Distorted electric guitars",
            source_type="Electric guitar",
-           expected="Less fizz on loud sustained chords",
-           warnings=SET_THRESHOLD,
-           dynamics=[dynamic(5000, 1.5, -4.0, "Fixed", -27.0, 5.0, 120.0)]),
+           expected="Less fizz on sustained chords",
+           dynamics=[dynamic(5000, 1.5, -4.0, offset=1.0)]),
     Preset("Piano Low-Mid Resonance", INST,
            description="A dynamic cut at 250 Hz (Q 4) for the low-mid notes of a piano that build up in a small room or "
-                       "a close microphone: up to -4 dB while the band stands more than 4 dB above its surroundings.",
+                       "a close microphone: up to -4 dB while the band stands more than 3 dB above its surroundings.",
            use_case="Upright or close-miked piano",
            source_type="Piano",
            expected="An even low-mid balance across the keyboard",
-           dynamics=[dynamic(250, 4.0, -4.0, "Relative", 4.0, 10.0, 200.0)]),
+           dynamics=[dynamic(250, 4.0, -4.0, "Relative", 3.0)]),
     Preset("Mix Bus Harshness Control", MIX,
-           description="A broad, gentle dynamic cut at 3.2 kHz (Q 1.5): up to -3 dB while that band exceeds -20 dBFS, "
-                       "with 10 ms attack and 200 ms release, for loud dense sections that turn harsh while quieter ones "
-                       "stay as they are.",
+           description="A broad, gentle dynamic cut at 3.2 kHz (Q 1.5): up to -3 dB at 2:1 while that band rises more "
+                       "than the rest of the mix, at half the usual speed, for dense sections that turn harsh while "
+                       "merely loud ones stay as they are.",
            use_case="Mix bus or group bus",
            source_type="Full mix",
-           expected="Loud sections less harsh, quiet ones untouched",
-           warnings=SET_THRESHOLD,
-           dynamics=[dynamic(3200, 1.5, -3.0, "Fixed", -20.0, 10.0, 200.0)]),
+           expected="Harsh sections eased, the others untouched",
+           dynamics=[dynamic(3200, 1.5, -3.0, ratio=2.0, offset=2.0, speed=0.5)]),
     Preset("Mix Bus Low-End Boom Control", MIX,
            description="A broad dynamic cut at 90 Hz (Q 1.2): up to -3 dB while the low end surges above its usual level "
-                       "(bass notes or kicks that boom), 10 ms attack, 200 ms release.",
+                       "(bass notes or kicks that boom).",
            use_case="Mix bus with an uneven low end",
            source_type="Full mix",
            expected="Booming notes held back, the rest of the low end kept",
-           dynamics=[dynamic(90, 1.2, -3.0, attack=10.0, release=200.0)]),
+           dynamics=[dynamic(90, 1.2, -3.0, offset=1.0)]),
     Preset("De-Esser - Mid Only (Stereo Bus)", MIX,
            description="A de-esser at 7 kHz (Q 2) on the mid signal only: it detects and cuts the centre of a stereo bus, "
                        "where a lead voice usually sits, so wide cymbals and reverbs in the sides are not ducked by the "
@@ -1797,7 +1792,7 @@ DYNAMIC_PRESETS = [
            use_case="Stereo vocal bus, or a mix with a centred lead voice",
            source_type="Stereo bus",
            expected="Sibilants of the centred voice reduced; the sides untouched",
-           dynamics=[dynamic(7000, 2.0, -5.0, attack=1.0, release=70.0, placement="Mid")]),
+           dynamics=[dynamic(7000, 2.0, -5.0, offset=4.0, placement="Mid")]),
     Preset("Sidechain Vocal Unmasking", MIX,
            description="For a music or instrument bus with the lead vocal routed to the sidechain input: a broad "
                        "cut at 3 kHz (Q 1) of up to 4 dB while the vocal's own 3 kHz band is above -27 dBFS, so the "
@@ -1807,7 +1802,7 @@ DYNAMIC_PRESETS = [
            expected="The vocal stays clear without a static cut in the music",
            warnings="Needs the vocal on the sidechain input. Set the threshold just below the vocal's usual level in "
                     "that band: drag its line on the spectrum until the ring around the point follows the voice.",
-           dynamics=[dynamic(3000, 1.0, -4.0, "Fixed", -27.0, 10.0, 150.0, sidechain=True)]),
+           dynamics=[dynamic(3000, 1.0, -4.0, "Fixed", -27.0, speed=0.5, sidechain=True)]),
     Preset("Sidechain Kick Over Bass", MIX,
            description="For a bass track with the kick drum routed to the sidechain input: a cut at 60 Hz (Q 1.5) of "
                        "up to 6 dB while the kick's 60 Hz band is above -21 dBFS (1 ms attack, 100 ms release), so the "
@@ -1816,16 +1811,15 @@ DYNAMIC_PRESETS = [
            source_type="Bass with kick sidechain",
            expected="A clearer kick; the bass dips only while the kick sounds",
            warnings="Needs the kick on the sidechain input; set the threshold to the kick's level.",
-           dynamics=[dynamic(60, 1.5, -6.0, "Fixed", -21.0, 1.0, 100.0, sidechain=True)]),
+           dynamics=[dynamic(60, 1.5, -6.0, "Fixed", -21.0, times=(1.0, 100.0), sidechain=True)]),
     Preset("Mastering Dynamic Harshness", MAST,
-           description="A subtle, wide dynamic cut at 3.5 kHz (Q 1.2): at most -2 dB while that band exceeds -15 dBFS, "
-                       "with a slow release (250 ms), so harsh peaks of a loud master are eased without a static tonal "
-                       "change.",
+           description="A subtle, wide dynamic cut at 3.5 kHz (Q 1.2): at most -2 dB, at a very soft ratio and slowly, "
+                       "while that band rises more than the rest of the master, so harsh moments are eased without a "
+                       "static tonal change.",
            use_case="Final stereo mix that gets harsh in loud passages",
            source_type="Stereo master",
            expected="Harsh passages eased; tonal balance otherwise unchanged",
-           warnings=SET_THRESHOLD,
-           dynamics=[dynamic(3500, 1.2, -2.0, "Fixed", -15.0, 10.0, 250.0)]),
+           dynamics=[dynamic(3500, 1.2, -2.0, ratio=1.7, offset=2.0, speed=0.4)]),
     Preset("Mastering Dynamic Sibilance (Mid)", MAST,
            description="A gentle de-esser for a finished mix on the mid signal: 7 kHz, Q 2, at most -2.5 dB while that "
                        "band of the mid surges above its usual level. The sides, where cymbals and reverbs often "
@@ -1833,7 +1827,7 @@ DYNAMIC_PRESETS = [
            use_case="Masters with prominent sibilance in the lead voice",
            source_type="Stereo master",
            expected="Sibilance eased without dulling the stereo top end",
-           dynamics=[dynamic(7000, 2.0, -2.5, attack=1.0, release=80.0, placement="Mid")]),
+           dynamics=[dynamic(7000, 2.0, -2.5, offset=4.0, ratio=2.5, placement="Mid")]),
     Preset("Mastering Side Low-End Control", MAST,
            description="A wide dynamic cut at 100 Hz (Q 0.8) on the side signal: up to -4 dB while the low end of the "
                        "sides exceeds -27 dBFS, keeping low frequencies mostly in the centre (a common practice for mono "
@@ -1842,17 +1836,17 @@ DYNAMIC_PRESETS = [
            source_type="Stereo master",
            expected="A steadier, more centred low end",
            warnings=SET_THRESHOLD,
-           dynamics=[dynamic(100, 0.8, -4.0, "Fixed", -27.0, 10.0, 250.0, placement="Side")]),
+           dynamics=[dynamic(100, 0.8, -4.0, "Fixed", -27.0, placement="Side")]),
     Preset("Feedback Ring Guard", TECH,
            description="A very narrow (Q 12), deep dynamic cut at 2.5 kHz for a known ring frequency of a live speech "
                        "system: up to -9 dB while that band stands more than 6 dB above its surroundings, as a ringing "
-                       "tone does, with a 2 ms attack and a 300 ms release.",
+                       "tone does.",
            use_case="Live speech reinforcement with one known ring frequency",
            source_type="Live microphone",
            expected="The ring caught as it starts, speech otherwise unchanged",
            warnings="It protects one frequency only: set it to the ring frequency found while ringing out the system "
                     "(the spectrum shows it). It is not a substitute for proper gain structure.",
-           dynamics=[dynamic(2500, 12.0, -9.0, "Relative", 6.0, 2.0, 300.0)]),
+           dynamics=[dynamic(2500, 12.0, -9.0, "Relative", 6.0)]),
     Preset("Dynamic Air Boost", CRE,
            description="Air only where it is missing: a wide band at 12 kHz (Q 1) lifts by up to 3 dB while that band "
                        "lies well below its surroundings and gives the lift back as it catches up with them, so dull "
@@ -1860,7 +1854,7 @@ DYNAMIC_PRESETS = [
            use_case="Material whose top end varies from dull to bright",
            source_type="Voice, instruments or mix",
            expected="More consistent air across passages",
-           dynamics=[dynamic(12000, 1.0, -3.0, "Relative", -7.0, 20.0, 300.0, gain=3.0)]),
+           dynamics=[dynamic(12000, 1.0, -3.0, "Relative", -7.0, times=(20.0, 300.0), gain=3.0)]),
     Preset("Dynamic Presence Boost", CRE,
            description="Presence only where it is missing: a band at 3 kHz (Q 1.2) lifts by up to 3 dB while it lies "
                        "well below its surroundings (for example when a singer turns away from the microphone) and "
@@ -1868,9 +1862,97 @@ DYNAMIC_PRESETS = [
            use_case="Voices or instruments whose presence comes and goes",
            source_type="Voice or instruments",
            expected="Steadier presence without boosting passages that already have it",
-           dynamics=[dynamic(3000, 1.2, -3.0, "Relative", -7.0, 20.0, 300.0, gain=3.0)]),
+           dynamics=[dynamic(3000, 1.2, -3.0, "Relative", -7.0, times=(20.0, 300.0), gain=3.0)]),
 ]
 PRESETS += DYNAMIC_PRESETS
+
+# ================================================================================ Spectral presets
+# Inside the band only the frequencies that stand out from the octave around them move, each on its own.
+SPECTRAL_PRESETS = [
+    Preset("Smooth Voice - Spectral", VOC,
+           description="A wide region around 3.2 kHz (Q 0.5) in which only the frequencies that stand at least 7 dB above "
+                       "the octave around them are held back, a sixth of an octave wide each, by up to 5 dB. The presence "
+                       "of the voice stays; the single edges that sting come down.",
+           use_case="Spoken or sung voices with an edge that moves with every vowel",
+           source_type="Voice",
+           expected="A smoother voice that is not duller",
+           dynamics=[dynamic(3200, 0.5, -5.0, offset=3.0, spectral="1/6 Octave")]),
+    Preset("Whistling S - Spectral", VOC,
+           description="For the whistle inside a sibilant: around 7 kHz (Q 1), a narrow tone that rises out of the noise of "
+                       "an 's' is cut by up to 10 dB, a sixth of an octave around it, wherever it appears. The noise of "
+                       "the 's' itself is left alone; an ordinary de-esser does the opposite.",
+           use_case="Voices that whistle on 's', gaps between the teeth, some condenser microphones",
+           source_type="Voice",
+           expected="No whistle, sibilants otherwise as they were",
+           warnings="If the whole 's' is too loud, use one of the de-essers instead, or both.",
+           dynamics=[dynamic(7000, 1.0, -10.0, offset=1.0, spectral="1/6 Octave")]),
+    Preset("Singer Resonances - Spectral", SING,
+           description="From about 500 Hz to 5 kHz (centre 1.6 kHz, Q 0.4), notes on which one overtone stands more than "
+                       "10 dB above the octave around it are evened by up to 5 dB, a sixth of an octave around that "
+                       "overtone only.",
+           use_case="Close-miked singing with notes that ring in the nose, the room or the microphone",
+           source_type="Singing voice",
+           expected="Notes that sit at the same distance; the timbre unchanged",
+           dynamics=[dynamic(1600, 0.4, -5.0, offset=6.0, spectral="1/6 Octave")]),
+    Preset("Room Resonances - Spectral", POD,
+           description="Between about 100 and 600 Hz (centre 250 Hz, Q 0.5), the narrow resonances of a small room are "
+                       "held back while they ring, a twelfth of an octave wide each, by up to 6 dB. Nothing has to be "
+                       "measured first.",
+           use_case="Voices recorded in an untreated small room",
+           source_type="Room recordings",
+           expected="Less boxiness and boom, with the body of the voice kept",
+           hp=(60, 12),
+           dynamics=[dynamic(250, 0.5, -6.0, offset=5.0, spectral="1/12 Octave")]),
+    Preset("Guitar Resonances - Spectral", INST,
+           description="For the whistling and rattling overtones of guitars around 2.5 kHz (Q 0.5): each one that stands "
+                       "out is reduced by up to 5 dB, a twelfth of an octave wide.",
+           use_case="Acoustic or distorted guitars with overtones that poke out",
+           source_type="Guitar",
+           expected="An even top register without losing the pick",
+           dynamics=[dynamic(2500, 0.5, -5.0, offset=3.0, spectral="1/12 Octave")]),
+    Preset("Cymbal Smoother - Spectral", INST,
+           description="Around 8 kHz (Q 0.6), the ringing pitches inside cymbals and hi-hats are reduced by up to 5 dB "
+                       "while they stand out, a sixth of an octave around each; the noise that makes the shimmer stays.",
+           use_case="Overheads, hi-hats, bright drum loops",
+           source_type="Cymbals",
+           expected="Less metallic ringing, the same air",
+           dynamics=[dynamic(8000, 0.6, -5.0, offset=1.0, spectral="1/6 Octave")]),
+    Preset("Room for the Voice - Spectral", MIX,
+           description="For a music bus with the voice routed to the sidechain input: from about 700 Hz to 7 kHz (centre "
+                       "2.2 kHz, Q 0.35), the music gives way by up to 5 dB only at the frequencies where the voice is at "
+                       "that moment, a third of an octave wide.",
+           use_case="Music under a voice that has to be understood",
+           source_type="Music bus with vocal sidechain",
+           expected="The voice in front, the music almost as full as before",
+           warnings="Needs the voice on the sidechain input. Drag the line over the spectrum to just below the level of the "
+                    "voice.",
+           dynamics=[dynamic(2200, 0.35, -5.0, "Fixed", -48.0, spectral="1/3 Octave", sidechain=True)]),
+    Preset("Mix Smoother - Spectral", MIX,
+           description="A very wide region (centre 2.8 kHz, Q 0.35) in which whatever stands out is eased by up to 3 dB at "
+                       "2:1, a third of an octave around it.",
+           use_case="Dense mixes with something always poking out",
+           source_type="Full mix",
+           expected="A calmer upper midrange at the same brightness",
+           dynamics=[dynamic(2800, 0.35, -3.0, offset=3.0, ratio=2.0, spectral="1/3 Octave")]),
+    Preset("Master Polish - Spectral", MAST,
+           description="The gentlest of them: from 500 Hz up (centre 3 kHz, Q 0.3), at most 2 dB at a soft ratio on "
+                       "frequencies that stand at least 8 dB above their surroundings.",
+           use_case="A finished mix that is a little rough",
+           source_type="Stereo master",
+           expected="The same master with its edges rounded",
+           dynamics=[dynamic(3000, 0.3, -2.0, ratio=1.7, offset=4.0, spectral="1/3 Octave")]),
+    Preset("Feedback Guard - Spectral", TECH,
+           description="From about 300 Hz to 8 kHz (centre 1.6 kHz, Q 0.3): a tone that stands more than 16 dB above "
+                       "everything around it, as feedback does when it starts, is cut by up to 12 dB, a twelfth of an "
+                       "octave wide, wherever it appears.",
+           use_case="Live speech with ring frequencies that are not known in advance",
+           source_type="Live microphone",
+           expected="Rings caught as they start; speech almost untouched",
+           warnings="Held notes of singing or instruments look like feedback to it: use it on speech. It is not a "
+                    "substitute for proper gain structure.",
+           dynamics=[dynamic(1600, 0.3, -12.0, "Relative", 16.0, spectral="1/12 Octave")]),
+]
+PRESETS += SPECTRAL_PRESETS
 
 if __name__ == "__main__":
     write_all(PRESETS)

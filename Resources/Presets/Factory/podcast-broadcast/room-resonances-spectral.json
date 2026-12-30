@@ -1,0 +1,34 @@
+{
+  "schema": "zygote-eq-preset",
+  "schemaVersion": 2,
+  "name": "Room Resonances - Spectral",
+  "category": "Podcast & Broadcast",
+  "description": "Between about 100 and 600 Hz (centre 250 Hz, Q 0.5), the narrow resonances of a small room are held back while they ring, a twelfth of an octave wide each, by up to 6 dB. Nothing has to be measured first.",
+  "useCase": "Voices recorded in an untreated small room",
+  "sourceType": "Room recordings",
+  "expectedResult": "Less boxiness and boom, with the body of the voice kept",
+  "warnings": "",
+  "author": "ZYGOTE EQ factory",
+  "version": "2.0.0",
+  "bands": [
+    {
+      "shape": "Low Cut",
+      "frequency": 60.0,
+      "q": 0.7071,
+      "slope": 12
+    },
+    {
+      "shape": "Bell",
+      "frequency": 250.0,
+      "gain": 0.0,
+      "q": 0.5,
+      "slope": 12,
+      "range": -6.0,
+      "detection": "Auto",
+      "engine": 2,
+      "offset": 5.0,
+      "spectral": "1/12 Octave"
+    }
+  ],
+  "parameters": {}
+}

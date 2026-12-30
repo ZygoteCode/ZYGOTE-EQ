@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "name": "Drum Ring Control",
   "category": "Instruments",
-  "description": "A narrow dynamic cut at 220 Hz (Q 6) for a snare or tom that rings after each hit: up to -6 dB while the ring stands more than 4 dB above its surroundings, with a 200 ms release so the cut follows the decay. Drum tuning sets the actual ring frequency.",
+  "description": "A narrow dynamic cut at 220 Hz (Q 6) for a snare or tom that rings after each hit: up to -6 dB while the ring stands more than 2 dB above its surroundings; the release follows the decay. Drum tuning sets the actual ring frequency.",
   "useCase": "Snare or toms with a sustained ring",
   "sourceType": "Drums",
   "expectedResult": "Shorter ring, attack of the hit preserved",
@@ -19,9 +19,8 @@
       "slope": 12,
       "range": -6.0,
       "detection": "Relative",
-      "threshold": 4.0,
-      "attack": 5.0,
-      "release": 200.0
+      "threshold": 2.0,
+      "engine": 2
     }
   ],
   "parameters": {}

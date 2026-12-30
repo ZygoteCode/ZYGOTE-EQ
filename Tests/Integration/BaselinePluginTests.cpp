@@ -104,7 +104,7 @@ TEST_CASE ("Bit-exact baselines: every factory preset renders exactly as the rel
         }
     }
     if (! file.writing() && BaselineFile::comparable())
-        CHECK (compared >= 189);
+        CHECK (compared >= 199);
 }
 
 TEST_CASE ("A full session renders identically after a save / load cycle", "[baseline][state]")

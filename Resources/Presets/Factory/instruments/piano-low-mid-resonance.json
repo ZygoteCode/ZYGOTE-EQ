@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "name": "Piano Low-Mid Resonance",
   "category": "Instruments",
-  "description": "A dynamic cut at 250 Hz (Q 4) for the low-mid notes of a piano that build up in a small room or a close microphone: up to -4 dB while the band stands more than 4 dB above its surroundings.",
+  "description": "A dynamic cut at 250 Hz (Q 4) for the low-mid notes of a piano that build up in a small room or a close microphone: up to -4 dB while the band stands more than 3 dB above its surroundings.",
   "useCase": "Upright or close-miked piano",
   "sourceType": "Piano",
   "expectedResult": "An even low-mid balance across the keyboard",
@@ -19,9 +19,8 @@
       "slope": 12,
       "range": -4.0,
       "detection": "Relative",
-      "threshold": 4.0,
-      "attack": 10.0,
-      "release": 200.0
+      "threshold": 3.0,
+      "engine": 2
     }
   ],
   "parameters": {}

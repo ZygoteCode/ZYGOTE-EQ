@@ -1,0 +1,28 @@
+{
+  "schema": "zygote-eq-preset",
+  "schemaVersion": 2,
+  "name": "Smooth Voice - Spectral",
+  "category": "Vocal",
+  "description": "A wide region around 3.2 kHz (Q 0.5) in which only the frequencies that stand at least 7 dB above the octave around them are held back, a sixth of an octave wide each, by up to 5 dB. The presence of the voice stays; the single edges that sting come down.",
+  "useCase": "Spoken or sung voices with an edge that moves with every vowel",
+  "sourceType": "Voice",
+  "expectedResult": "A smoother voice that is not duller",
+  "warnings": "",
+  "author": "ZYGOTE EQ factory",
+  "version": "2.0.0",
+  "bands": [
+    {
+      "shape": "Bell",
+      "frequency": 3200.0,
+      "gain": 0.0,
+      "q": 0.5,
+      "slope": 12,
+      "range": -5.0,
+      "detection": "Auto",
+      "engine": 2,
+      "offset": 3.0,
+      "spectral": "1/6 Octave"
+    }
+  ],
+  "parameters": {}
+}

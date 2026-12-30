@@ -22,7 +22,8 @@
       "threshold": -21.0,
       "attack": 1.0,
       "release": 100.0,
-      "sidechain": true
+      "sidechain": true,
+      "engine": 2
     }
   ],
   "parameters": {}

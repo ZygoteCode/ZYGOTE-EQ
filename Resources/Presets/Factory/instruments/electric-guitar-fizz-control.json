@@ -3,11 +3,11 @@
   "schemaVersion": 2,
   "name": "Electric Guitar Fizz Control",
   "category": "Instruments",
-  "description": "A wide dynamic cut at 5 kHz (Q 1.5) for the fizz of distorted guitars: up to -4 dB while that band exceeds -27 dBFS, so quieter palm-muted parts keep their bite and loud sustained chords lose the fizz.",
+  "description": "A wide dynamic cut at 5 kHz (Q 1.5) for the fizz of distorted guitars: up to -4 dB while that band is louder than the rest of the guitar makes likely, so palm-muted parts keep their bite and sustained chords lose the fizz.",
   "useCase": "Distorted electric guitars",
   "sourceType": "Electric guitar",
-  "expectedResult": "Less fizz on loud sustained chords",
-  "warnings": "The threshold is a level (dBFS) and only a starting point: drag its line on the spectrum so the band acts on the problem only; the ring around the point shows when it does.",
+  "expectedResult": "Less fizz on sustained chords",
+  "warnings": "",
   "author": "ZYGOTE EQ factory",
   "version": "2.0.0",
   "bands": [
@@ -18,10 +18,9 @@
       "q": 1.5,
       "slope": 12,
       "range": -4.0,
-      "detection": "Fixed",
-      "threshold": -27.0,
-      "attack": 5.0,
-      "release": 120.0
+      "detection": "Auto",
+      "engine": 2,
+      "offset": 1.0
     }
   ],
   "parameters": {}

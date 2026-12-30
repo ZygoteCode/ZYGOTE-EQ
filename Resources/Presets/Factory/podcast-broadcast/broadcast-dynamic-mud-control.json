@@ -3,11 +3,11 @@
   "schemaVersion": 2,
   "name": "Broadcast Dynamic Mud Control",
   "category": "Podcast & Broadcast",
-  "description": "A broad dynamic cut at 300 Hz (Q 1.5): up to -4 dB while the low mids exceed -21 dBFS, as they do when a speaker leans into the microphone (proximity effect). 10 ms attack and 200 ms release keep the action smooth.",
+  "description": "A broad dynamic cut at 300 Hz (Q 1.5): up to -4 dB while the low mids rise more than the rest of the voice, as they do when a speaker leans into the microphone (proximity effect). It moves at half the usual speed, so the action stays smooth.",
   "useCase": "Speech with a varying distance to the microphone",
   "sourceType": "Spoken voice",
   "expectedResult": "A steadier low-mid balance as the speaker moves",
-  "warnings": "The threshold is a level (dBFS) and only a starting point: drag its line on the spectrum so the band acts on the problem only; the ring around the point shows when it does.",
+  "warnings": "",
   "author": "ZYGOTE EQ factory",
   "version": "2.0.0",
   "bands": [
@@ -24,10 +24,10 @@
       "q": 1.5,
       "slope": 12,
       "range": -4.0,
-      "detection": "Fixed",
-      "threshold": -21.0,
-      "attack": 10.0,
-      "release": 200.0
+      "detection": "Auto",
+      "engine": 2,
+      "speed": 0.5,
+      "offset": 1.0
     }
   ],
   "parameters": {}

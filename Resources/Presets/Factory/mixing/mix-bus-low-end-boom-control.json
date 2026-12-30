@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "name": "Mix Bus Low-End Boom Control",
   "category": "Mixing",
-  "description": "A broad dynamic cut at 90 Hz (Q 1.2): up to -3 dB while the low end surges above its usual level (bass notes or kicks that boom), 10 ms attack, 200 ms release.",
+  "description": "A broad dynamic cut at 90 Hz (Q 1.2): up to -3 dB while the low end surges above its usual level (bass notes or kicks that boom).",
   "useCase": "Mix bus with an uneven low end",
   "sourceType": "Full mix",
   "expectedResult": "Booming notes held back, the rest of the low end kept",
@@ -19,8 +19,8 @@
       "slope": 12,
       "range": -3.0,
       "detection": "Auto",
-      "attack": 10.0,
-      "release": 200.0
+      "engine": 2,
+      "offset": 1.0
     }
   ],
   "parameters": {}

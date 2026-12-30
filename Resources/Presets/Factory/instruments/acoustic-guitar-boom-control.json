@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "name": "Acoustic Guitar Boom Control",
   "category": "Instruments",
-  "description": "A dynamic cut at 110 Hz (Q 3), around the body resonance that close-miked acoustic guitars often boom at: up to -6 dB while that band stands more than 4 dB above its surroundings, with a gentle high-pass at 60 Hz.",
+  "description": "A dynamic cut at 110 Hz (Q 3), around the body resonance that close-miked acoustic guitars often boom at: up to -6 dB while that band stands more than 2 dB above its surroundings, with a gentle high-pass at 60 Hz.",
   "useCase": "Close-miked or piezo acoustic guitar",
   "sourceType": "Acoustic guitar",
   "expectedResult": "Low notes and strums without the body boom",
@@ -25,9 +25,8 @@
       "slope": 12,
       "range": -6.0,
       "detection": "Relative",
-      "threshold": 4.0,
-      "attack": 5.0,
-      "release": 150.0
+      "threshold": 2.0,
+      "engine": 2
     }
   ],
   "parameters": {}

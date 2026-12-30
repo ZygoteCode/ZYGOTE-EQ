@@ -1,0 +1,28 @@
+{
+  "schema": "zygote-eq-preset",
+  "schemaVersion": 2,
+  "name": "Guitar Resonances - Spectral",
+  "category": "Instruments",
+  "description": "For the whistling and rattling overtones of guitars around 2.5 kHz (Q 0.5): each one that stands out is reduced by up to 5 dB, a twelfth of an octave wide.",
+  "useCase": "Acoustic or distorted guitars with overtones that poke out",
+  "sourceType": "Guitar",
+  "expectedResult": "An even top register without losing the pick",
+  "warnings": "",
+  "author": "ZYGOTE EQ factory",
+  "version": "2.0.0",
+  "bands": [
+    {
+      "shape": "Bell",
+      "frequency": 2500.0,
+      "gain": 0.0,
+      "q": 0.5,
+      "slope": 12,
+      "range": -5.0,
+      "detection": "Auto",
+      "engine": 2,
+      "offset": 3.0,
+      "spectral": "1/12 Octave"
+    }
+  ],
+  "parameters": {}
+}

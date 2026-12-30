@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "name": "De-Esser - Gentle Wide",
   "category": "Singing",
-  "description": "A wide (Q 1.2), gentle sibilance control at 6.5 kHz: up to -4 dB while that band surges above its usual level, with a 2 ms attack and a 90 ms release for a less audible action on sustained singing.",
+  "description": "A wide (Q 1.2), gentle sibilance control at 6.5 kHz: up to -4 dB while that band surges above its usual level, at a soft ratio (2.5:1) and a little slower than usual, for a less audible action on sustained singing.",
   "useCase": "Sung vocals where a narrow de-esser is too audible",
   "sourceType": "Singing voice",
   "expectedResult": "A smoother top end on bright passages without obvious ducking",
@@ -19,8 +19,10 @@
       "slope": 12,
       "range": -4.0,
       "detection": "Auto",
-      "attack": 2.0,
-      "release": 90.0
+      "engine": 2,
+      "speed": 0.7,
+      "ratio": 0.6,
+      "offset": 3.0
     }
   ],
   "parameters": {}

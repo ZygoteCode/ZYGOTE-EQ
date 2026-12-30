@@ -121,7 +121,7 @@ TEST_CASE ("Fuzz: mutated preset files are refused or applied, never harmful", "
     proc.prepareToPlay (48000.0, 512);
     auto& pm = proc.getPresetManager();
     const auto& presets = pm.getPresets();
-    REQUIRE (presets.size() >= 189);
+    REQUIRE (presets.size() >= 199);
     int applied = 0, refused = 0;
     for (int trial = 0; trial < 150; ++trial)
     {

@@ -3,11 +3,11 @@
   "schemaVersion": 2,
   "name": "Mix Bus Harshness Control",
   "category": "Mixing",
-  "description": "A broad, gentle dynamic cut at 3.2 kHz (Q 1.5): up to -3 dB while that band exceeds -20 dBFS, with 10 ms attack and 200 ms release, for loud dense sections that turn harsh while quieter ones stay as they are.",
+  "description": "A broad, gentle dynamic cut at 3.2 kHz (Q 1.5): up to -3 dB at 2:1 while that band rises more than the rest of the mix, at half the usual speed, for dense sections that turn harsh while merely loud ones stay as they are.",
   "useCase": "Mix bus or group bus",
   "sourceType": "Full mix",
-  "expectedResult": "Loud sections less harsh, quiet ones untouched",
-  "warnings": "The threshold is a level (dBFS) and only a starting point: drag its line on the spectrum so the band acts on the problem only; the ring around the point shows when it does.",
+  "expectedResult": "Harsh sections eased, the others untouched",
+  "warnings": "",
   "author": "ZYGOTE EQ factory",
   "version": "2.0.0",
   "bands": [
@@ -18,10 +18,11 @@
       "q": 1.5,
       "slope": 12,
       "range": -3.0,
-      "detection": "Fixed",
-      "threshold": -20.0,
-      "attack": 10.0,
-      "release": 200.0
+      "detection": "Auto",
+      "engine": 2,
+      "speed": 0.5,
+      "ratio": 0.5,
+      "offset": 2.0
     }
   ],
   "parameters": {}

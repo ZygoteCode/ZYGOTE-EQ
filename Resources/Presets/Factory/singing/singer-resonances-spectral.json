@@ -1,0 +1,28 @@
+{
+  "schema": "zygote-eq-preset",
+  "schemaVersion": 2,
+  "name": "Singer Resonances - Spectral",
+  "category": "Singing",
+  "description": "From about 500 Hz to 5 kHz (centre 1.6 kHz, Q 0.4), notes on which one overtone stands more than 10 dB above the octave around it are evened by up to 5 dB, a sixth of an octave around that overtone only.",
+  "useCase": "Close-miked singing with notes that ring in the nose, the room or the microphone",
+  "sourceType": "Singing voice",
+  "expectedResult": "Notes that sit at the same distance; the timbre unchanged",
+  "warnings": "",
+  "author": "ZYGOTE EQ factory",
+  "version": "2.0.0",
+  "bands": [
+    {
+      "shape": "Bell",
+      "frequency": 1600.0,
+      "gain": 0.0,
+      "q": 0.4,
+      "slope": 12,
+      "range": -5.0,
+      "detection": "Auto",
+      "engine": 2,
+      "offset": 6.0,
+      "spectral": "1/6 Octave"
+    }
+  ],
+  "parameters": {}
+}

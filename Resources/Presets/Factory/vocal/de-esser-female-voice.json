@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "name": "De-Esser - Female Voice",
   "category": "Vocal",
-  "description": "A dynamic cut centred at 7.5 kHz (Q 2.5) that acts when that band surges above its usual level; at most -6 dB at 7.5 kHz, 1 ms attack, 60 ms release. Sibilance of higher voices often sits higher (roughly 6 to 9 kHz) than that of male voices.",
+  "description": "A dynamic cut centred at 7.5 kHz (Q 2.5) that acts when that band surges above its usual level; at most -6 dB at 7.5 kHz, with times that follow single consonants. Sibilance of higher voices often sits higher (roughly 6 to 9 kHz) than that of male voices.",
   "useCase": "Spoken or sung female voice with sharp sibilants",
   "sourceType": "Female voice",
   "expectedResult": "Sibilants softened only while they occur",
@@ -19,8 +19,8 @@
       "slope": 12,
       "range": -6.0,
       "detection": "Auto",
-      "attack": 1.0,
-      "release": 60.0
+      "engine": 2,
+      "offset": 4.0
     }
   ],
   "parameters": {}

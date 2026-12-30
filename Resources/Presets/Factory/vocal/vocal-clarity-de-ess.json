@@ -39,8 +39,8 @@
       "slope": 12,
       "range": -6.0,
       "detection": "Auto",
-      "attack": 1.0,
-      "release": 70.0
+      "engine": 2,
+      "offset": 4.0
     }
   ],
   "parameters": {}

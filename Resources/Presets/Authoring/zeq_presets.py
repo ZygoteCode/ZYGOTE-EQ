@@ -25,6 +25,7 @@ CATEGORIES = ["Vocal", "Singing", "Podcast & Broadcast", "Instruments", "Mixing"
 PLACEMENTS = ["Stereo", "Mid", "Side", "Left", "Right"]
 SHAPES = ["Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Band Pass", "Tilt", "Flat Tilt", "All Pass"]
 DETECTIONS = ["Auto", "Relative", "Fixed"]
+SPECTRAL = ["Off", "1/3 Octave", "1/6 Octave", "1/12 Octave"]
 MAX_BANDS = 12
 BUTTERWORTH = 0.7071
 
@@ -40,9 +41,12 @@ class Band:
     placement: str = "Stereo"
     range: float = 0.0          # dynamic range: how far the band moves when it acts
     detection: str = "Auto"
-    threshold: float = 0.0
-    attack: float = 10.0
-    release: float = 120.0
+    threshold: float = 0.0      # Fixed: dBFS; Relative: dB above the surroundings
+    offset: float = 0.0         # Auto: dB above the usual level
+    slope_db: float = 0.75      # dB of change per dB over the threshold: 1 - 1 / ratio
+    times: Optional[tuple] = None   # (attack, release) in ms; None: they follow the frequency and the sound
+    speed: float = 1.0          # of the automatic times
+    spectral: str = "Off"       # only what stands out moves, this wide around it
     sidechain: bool = False
 
     def db(self, f: float) -> float:
@@ -65,10 +69,11 @@ class Band:
         return 0.0
 
     def validate(self, fail) -> None:
-        if self.shape not in SHAPES or self.placement not in PLACEMENTS or self.detection not in DETECTIONS:
-            fail(f"unknown shape, placement or detection in {self}")
+        if self.shape not in SHAPES or self.placement not in PLACEMENTS or self.detection not in DETECTIONS or self.spectral not in SPECTRAL:
+            fail(f"unknown shape, placement, detection or spectral width in {self}")
         for label, v, lo, hi in (("frequency", self.frequency, 10.0, 30000.0), ("gain", self.gain, -18.0, 18.0), ("Q", self.q, 0.1, 40.0), ("range", self.range, -18.0, 18.0),
-                                 ("threshold", self.threshold, -90.0, 24.0), ("attack", self.attack, 0.5, 200.0), ("release", self.release, 5.0, 3000.0)):
+                                 ("threshold", self.threshold, -90.0, 24.0), ("offset", self.offset, -24.0, 24.0), ("ratio", self.slope_db, 0.1, 4.0), ("speed", self.speed, 0.125, 8.0),
+                                 ("attack", self.times[0] if self.times else 10.0, 0.5, 200.0), ("release", self.times[1] if self.times else 120.0, 5.0, 3000.0)):
             if not lo <= v <= hi:
                 fail(f"{label} {v} outside {lo} .. {hi}")
         if self.slope % 6 != 0 or not 6 <= self.slope <= 96 or (self.shape == "Bell" and self.slope % 12 != 0):
@@ -87,9 +92,19 @@ class Band:
             d.update({"range": float(self.range), "detection": self.detection})
             if self.detection != "Auto":
                 d["threshold"] = float(self.threshold)
-            d.update({"attack": float(self.attack), "release": float(self.release)})
+            if self.times is not None:
+                d.update({"attack": float(self.times[0]), "release": float(self.times[1])})
             if self.sidechain:
                 d["sidechain"] = True
+            d["engine"] = 2
+            if self.times is None and self.speed != 1.0:
+                d["speed"] = self.speed
+            if self.slope_db != 0.75:
+                d["ratio"] = self.slope_db
+            if self.detection == "Auto" and self.offset != 0.0:
+                d["offset"] = self.offset
+            if self.spectral != "Off":
+                d["spectral"] = self.spectral
         return d
 
 
@@ -117,12 +132,13 @@ def tilt(db_per_octave: float, pivot: float = 1000.0) -> Band:
     return Band("Flat Tilt", pivot, round(5.0 * db_per_octave, 3))
 
 
-def dynamic(freq: float, q: float, move: float, detection: str = "Auto", over: float = 0.0, attack: float = 10.0, release: float = 120.0,
-            gain: float = 0.0, placement: str = "Stereo", sidechain: bool = False) -> Band:
-    """A bell that moves by `move` dB when it acts. Auto: when the band surges against its own recent level.
-    Relative: when it stands `over` dB above its surroundings. Fixed: when its level exceeds `over` dBFS
-    (a full-scale sine reads 0). It moves fully 6 dB further on."""
-    return Band("Bell", freq, gain, q, 12, placement, move, detection, over, attack, release, sidechain)
+def dynamic(freq: float, q: float, move: float, detection: str = "Auto", over: float = 0.0, *, ratio: float = 4.0, offset: float = 0.0, times: Optional[tuple] = None,
+            speed: float = 1.0, spectral: str = "Off", gain: float = 0.0, placement: str = "Stereo", sidechain: bool = False) -> Band:
+    """A bell that moves by up to `move` dB when it acts, `ratio` to one. Auto: when the band is louder than the rest of the sound makes likely,
+    whatever the level. Relative: when it stands `over` dB above its surroundings. Fixed: when its level exceeds `over` dBFS (a full-scale sine
+    reads 0). The times follow the frequency and the sound unless they are given (attack, release in ms). spectral: only the frequencies that
+    stand out inside the band move, this wide around each."""
+    return Band("Bell", freq, gain, q, 12, placement, move, detection, over, offset, round(1.0 - 1.0 / ratio, 4), times, speed, spectral, sidechain)
 
 
 @dataclass
@@ -201,7 +217,7 @@ def write_all(presets: list[Preset]) -> None:
     # Distinctness: no two presets of a category may have nearly the same static curve and the same dynamics.
     for i, a in enumerate(presets):
         for b in presets[i + 1:]:
-            if a.category == b.category and a.stereo == b.stereo and [(d.frequency, d.q, d.range) for d in a.dynamics] == [(d.frequency, d.q, d.range) for d in b.dynamics]:
+            if a.category == b.category and a.stereo == b.stereo and [(d.frequency, d.q, d.range, d.spectral) for d in a.dynamics] == [(d.frequency, d.q, d.range, d.spectral) for d in b.dynamics]:
                 if max(abs(a.db(f) - b.db(f)) for f in GRID) < 1.0:
                     raise ValueError(f"presets '{a.name}' and '{b.name}' differ by less than 1 dB")
     if FACTORY_DIR.exists():

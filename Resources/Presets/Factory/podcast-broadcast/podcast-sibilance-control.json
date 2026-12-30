@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "name": "Podcast Sibilance Control",
   "category": "Podcast & Broadcast",
-  "description": "A gentle speech curve (high-pass at 70 Hz, about -1.5 dB at 300 Hz, +1.5 dB near 4 kHz) with a de-esser at 6 kHz (Q 2) that cuts up to 6 dB while that band surges above its usual level (1 ms attack, 80 ms release).",
+  "description": "A gentle speech curve (high-pass at 70 Hz, about -1.5 dB at 300 Hz, +1.5 dB near 4 kHz) with a de-esser at 6 kHz (Q 2) that cuts up to 6 dB while that band surges above its usual level.",
   "useCase": "Podcast and voice-over speech",
   "sourceType": "Spoken voice",
   "expectedResult": "Intelligible speech with controlled sibilants",
@@ -39,8 +39,8 @@
       "slope": 12,
       "range": -6.0,
       "detection": "Auto",
-      "attack": 1.0,
-      "release": 80.0
+      "engine": 2,
+      "offset": 4.0
     }
   ],
   "parameters": {}

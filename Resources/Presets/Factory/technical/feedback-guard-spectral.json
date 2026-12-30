@@ -1,0 +1,28 @@
+{
+  "schema": "zygote-eq-preset",
+  "schemaVersion": 2,
+  "name": "Feedback Guard - Spectral",
+  "category": "Technical",
+  "description": "From about 300 Hz to 8 kHz (centre 1.6 kHz, Q 0.3): a tone that stands more than 16 dB above everything around it, as feedback does when it starts, is cut by up to 12 dB, a twelfth of an octave wide, wherever it appears.",
+  "useCase": "Live speech with ring frequencies that are not known in advance",
+  "sourceType": "Live microphone",
+  "expectedResult": "Rings caught as they start; speech almost untouched",
+  "warnings": "Held notes of singing or instruments look like feedback to it: use it on speech. It is not a substitute for proper gain structure.",
+  "author": "ZYGOTE EQ factory",
+  "version": "2.0.0",
+  "bands": [
+    {
+      "shape": "Bell",
+      "frequency": 1600.0,
+      "gain": 0.0,
+      "q": 0.3,
+      "slope": 12,
+      "range": -12.0,
+      "detection": "Relative",
+      "threshold": 16.0,
+      "engine": 2,
+      "spectral": "1/12 Octave"
+    }
+  ],
+  "parameters": {}
+}

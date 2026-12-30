@@ -21,7 +21,8 @@
       "detection": "Relative",
       "threshold": -7.0,
       "attack": 20.0,
-      "release": 300.0
+      "release": 300.0,
+      "engine": 2
     }
   ],
   "parameters": {}
