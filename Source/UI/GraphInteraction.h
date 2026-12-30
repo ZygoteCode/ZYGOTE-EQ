@@ -53,7 +53,8 @@ public:
     void setHelp (bool on);
     void setAssist (bool on);
     void setMatchOverlay (std::vector<float> hz, std::vector<float> db);
-    void setExternalSpectrum (juce::String name, std::vector<float> hz, std::vector<float> db);
+    /** over: how much the other instance covers this one at each frequency, 0 .. 1. */
+    void setExternalSpectrum (juce::String name, std::vector<float> hz, std::vector<float> db, std::vector<float> over = {});
     void setLearning (juce::String text);
     void setNotice (const juce::String& text, double seconds = 2.2);
     void setDelta (bool on);
@@ -79,6 +80,8 @@ public:
     std::function<void (juce::Rectangle<float>, juce::String, std::function<void (juce::String)>)> onType;
     /** A right-click on a value of the read-out: MIDI learn and the like. */
     std::function<void (juce::String parameterId, juce::Rectangle<float>)> onParameterMenu;
+    /** The region of the match was changed on the graph. */
+    std::function<void()> onMatchChanged;
     /** The picture has to be drawn again. */
     std::function<void()> onChange;
     /** Width of a text (the view measures with the fonts of the picture). */
@@ -106,6 +109,11 @@ private:
         HighEdge,
         Range,
         Threshold,
+        Full,
+        DetectLow,
+        DetectHigh,
+        MatchLow,
+        MatchHigh,
         Rubber,
         Frequency, // the axis: zoom and pan
         Gain,      // the axis: range
@@ -113,7 +121,8 @@ private:
         Listen,
         Wheel,     // the round menu, right button held
         Sketch,
-        Output
+        Output,
+        Input
     };
     struct Hit
     {
@@ -123,6 +132,12 @@ private:
     };
 
     [[nodiscard]] Hit hitTest (Pt p) const;
+    /** The lines and sides of the zone of a dynamic band. */
+    [[nodiscard]] Part zoneAt (int band, Pt p) const;
+    [[nodiscard]] juce::Rectangle<float> zoneBox (int band) const;
+    /** Is the hand on (or drag) something that belongs to one band? */
+    [[nodiscard]] static bool belongsToBand (Part part) noexcept;
+    [[nodiscard]] bool dragsBand() const noexcept;
     void applyHover (Hit h, Pt p);
     void refreshBands();
     void updateFocus (double now);
@@ -138,6 +153,14 @@ private:
     void dragBands (Pt p, Mods m);
     int create (const dsp::BandSettings& b, const juce::String& name);
     void changeQ (const std::vector<int>& which, double factor);
+    void moveThreshold (const std::vector<int>& which, int leader, double db);
+    void moveFull (const std::vector<int>& which, double db);
+    void moveDetection (const std::vector<int>& which, bool high, float pixels);
+    void toggleSpectral (const std::vector<int>& which, dsp::BandSpectral mode);
+    void swapQuietAndLoud (const std::vector<int>& which);
+    void useNewDynamics (const std::vector<int>& which);
+    void cycleListening (int band);
+    void changeInput (double db);
     void stepSlope (const std::vector<int>& which, int steps);
     void setShape (const std::vector<int>& which, dsp::BandShape shape);
     [[nodiscard]] std::vector<int> targets (int band) const; // the selection when the band belongs to it
@@ -171,7 +194,7 @@ private:
     int primary = -1, dragBand = -1, dragItem = -1;
     std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands> before;
     std::array<std::uint32_t, (std::size_t) dsp::kNumBands> open {};
-    double outputBefore = 0.0, closeAt = 0.0, lingerUntil = 0.0, createdAt = -10.0;
+    double outputBefore = 0.0, inputBefore = 0.0, closeAt = 0.0, lingerUntil = 0.0, createdAt = -10.0;
     juce::String closeName;
     float slopeNotches = 0.0f, rangeNotches = 0.0f, hudNotches = 0.0f;
     double lowBefore = 10.0, highBefore = 30000.0, anchorHz = 1000.0;

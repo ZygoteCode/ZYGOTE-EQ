@@ -127,6 +127,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     for (const auto& [button, id] : { std::pair { &scaleButton, params::id::scale }, { &outputButton, params::id::outputGain }, { &bypassButton, params::id::bypass } })
         button->onRightClick = [this, b = button, id = id] { showParameterMenu (id, view.getLocalArea (b, b->getLocalBounds()).toFloat()); };
     mouse.onParameterMenu = [this] (juce::String id, juce::Rectangle<float> where) { showParameterMenu (id, where); };
+    mouse.onMatchChanged = [this] { updateMatch(); };
     mouse.setColourBlind (currentPalette() == Palette::ColourBlindSafe);
 
     // ---- preferences of the user, shared by every instance
@@ -175,6 +176,7 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
 ZygoteEqEditor::~ZygoteEqEditor()
 {
     view.onTick = nullptr;
+    view.interaction().onMatchChanged = nullptr;
     view.stop();
     saveUiSetting ("width", getWidth());
     saveUiSetting ("height", getHeight());
@@ -420,7 +422,7 @@ void ZygoteEqEditor::showAnalyserMenu()
     m.addSubMenu ("Resolution", resolution);
     choices ("Smoothing", o.smoothing, &GraphOptions::smoothing, { { "1/24 octave", 1.0f / 24.0f }, { "1/12 octave", 1.0f / 12.0f }, { "1/6 octave", 1.0f / 6.0f }, { "1/3 octave", 1.0f / 3.0f } });
     choices ("Speed", o.fall, &GraphOptions::fall, { { "Slow", 12.0f }, { "Medium", 30.0f }, { "Fast", 70.0f }, { "Very fast", 160.0f } });
-    choices ("Tilt", o.tilt, &GraphOptions::tilt, { { "0 dB per octave", 0.0f }, { "3 dB per octave (pink noise is flat)", 3.0f }, { "4.5 dB per octave (music is flat)", 4.5f }, { "6 dB per octave", 6.0f } });
+    choices ("Tilt", o.tilt, &GraphOptions::tilt, { { "0 dB per octave (white noise is flat)", 0.0f }, { "3 dB per octave (pink noise is flat)", 3.0f }, { "4.5 dB per octave (music is flat)", 4.5f }, { "6 dB per octave", 6.0f } });
     choices ("Range", o.span, &GraphOptions::span, { { "60 dB", 60.0f }, { "96 dB", 96.0f }, { "120 dB", 120.0f } });
     juce::PopupMenu others;
     others.addItem ("None", true, maskingTarget == 0, [this] { setMaskingTarget (0); });
@@ -607,7 +609,7 @@ void ZygoteEqEditor::showMatchMenu()
     m.addSectionHeader ("2. The sound to change" + seconds (spectra.sourceSeconds));
     m.addItem ("Listen to this track", true, source, [this, capturing, fromSide, source] { processor.setMatchCapture (capturing, fromSide, ! source); });
     m.addSectionHeader ("3. The curve");
-    juce::PopupMenu amount, detail;
+    juce::PopupMenu amount, detail, most;
     for (const int percent : { 25, 50, 75, 100 })
         amount.addItem (juce::String (percent) + " %", true, juce::roundToInt (s.amount * 100.0) == percent, [this, percent] {
             auto x = processor.getMatchSettings();
@@ -622,8 +624,24 @@ void ZygoteEqEditor::showMatchMenu()
             processor.setMatchSettings (x);
             updateMatch();
         });
+    for (const double db : { 3.0, 6.0, 9.0, 12.0, 18.0, 24.0 })
+        most.addItem (text::decibels (db), true, std::abs (s.rangeDb - db) < 0.05, [this, db] {
+            auto x = processor.getMatchSettings();
+            x.rangeDb = db;
+            processor.setMatchSettings (x);
+            updateMatch();
+        });
     m.addSubMenu ("Amount", amount);
     m.addSubMenu ("Detail", detail);
+    m.addSubMenu ("Largest change", most);
+    m.addItem ("From " + text::hertz (s.lowHz) + " to " + text::hertz (s.highHz) + "   (drag the sides on the graph; click: everything)", ready, false, [this] {
+        const dsp::SpectrumMatcher::Settings usual;
+        auto x = processor.getMatchSettings();
+        x.lowHz = usual.lowHz;
+        x.highHz = usual.highHz;
+        processor.setMatchSettings (x);
+        updateMatch();
+    });
     m.addItem ("Make the bands", ready, false, [this] {
         processor.setMatchCapture (false, false, false);
         const int n = processor.applyMatch (processor.getMatchSettings());
@@ -710,13 +728,18 @@ void ZygoteEqEditor::updateMasking()
     }
     if (! other.hasSpectrum)
         return;
-    std::vector<float> hz, db;
+    // Where the other one is within 3 dB of this one, or above it, it covers it: from there to 6 dB above the red grows.
+    MaskingRegistry::Entry own;
+    const bool both = MaskingRegistry::instance().find (processor.getMaskingId(), own) && own.hasSpectrum;
+    std::vector<float> hz, db, over;
     for (int k = 0; k < MaskingRegistry::kBands; ++k)
     {
+        const float theirs = other.db[(std::size_t) k], mine = own.db[(std::size_t) k];
         hz.push_back ((float) MaskingRegistry::bandHz (k));
-        db.push_back (other.db[(std::size_t) k]);
+        db.push_back (theirs);
+        over.push_back (both && theirs > -80.0f && mine > -80.0f ? juce::jlimit (0.0f, 1.0f, (theirs - mine + 3.0f) / 9.0f) : 0.0f);
     }
-    view.interaction().setExternalSpectrum (other.name, std::move (hz), std::move (db));
+    view.interaction().setExternalSpectrum (other.name, std::move (hz), std::move (db), std::move (over));
 }
 
 // ---- appearance ---------------------------------------------------------------------------------

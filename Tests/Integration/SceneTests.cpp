@@ -210,6 +210,80 @@ TEST_CASE ("A dynamic band is drawn where it is now: the level of a tone moves a
     }
 }
 
+TEST_CASE ("Bands that move with the music are drawn as they are heard: whole bands and spectral ones, in every phase", "[scene][one-to-one][dynamics]")
+{
+    const auto phase = GENERATE (dsp::PhaseMode::Minimum, dsp::PhaseMode::Natural, dsp::PhaseMode::Linear);
+    const auto kind = GENERATE (dsp::BandSpectral::Off, dsp::BandSpectral::Narrow, dsp::BandSpectral::Medium);
+    juce::ScopedJuceInitialiser_GUI juce;
+    TempFolder folder;
+    ZygoteEqProcessor proc;
+    proc.setNonRealtime (true);
+    proc.getBandModel().add (band (BandShape::LowCut, 60.0, 0.0, 0.7071, 24));
+    proc.getBandModel().add (band (BandShape::HighShelf, 7000.0, 3.0, 0.7071));
+    auto b = band (BandShape::Bell, 1500.0, 1.5, 0.5);
+    b.rangeDb = -10.0;
+    b.detection = dsp::BandDetection::Relative;
+    b.thresholdDb = 3.0;
+    b.spectral = kind;
+    if (kind == dsp::BandSpectral::Off)
+    {
+        b.detection = dsp::BandDetection::Fixed;
+        b.thresholdDb = -38.0;
+        b.q = 1.6;
+    }
+    proc.getBandModel().add (b);
+    auto side = band (BandShape::Bell, 4000.0, 0.0, 2.0);
+    side.rangeDb = 5.0;
+    side.detection = dsp::BandDetection::Fixed;
+    side.thresholdDb = -50.0;
+    proc.getBandModel().add (side);
+    setParam (proc, params::id::phase, params::phaseChoices().indexOf (dsp::phaseModeName (phase)));
+    prepare (proc);
+    Hand hand (proc);
+    // Seven tones a third of an octave and more apart; two of them stand out.
+    const double tones[] { 180.0, 520.0, 1010.0, 1490.0, 2230.0, 3950.0, 9100.0 }, levels[] { 0.02, 0.02, 0.15, 0.02, 0.12, 0.03, 0.02 };
+    std::vector<double> in, out;
+    juce::AudioBuffer<float> buffer (2, 480);
+    long n = 0;
+    juce::MidiBuffer midi;
+    for (int blk = 0; blk < 260; ++blk)
+    {
+        for (int i = 0; i < 480; ++i, ++n)
+        {
+            double x = 0.0;
+            for (int k = 0; k < 7; ++k)
+                x += levels[k] * std::sin (dsp::kTwoPi * tones[k] * (double) n / 48000.0 + 1.3 * k);
+            for (int c = 0; c < 2; ++c)
+                buffer.setSample (c, i, (float) x);
+            if (blk >= 210)
+                in.push_back (x);
+        }
+        proc.processBlock (buffer, midi);
+        if (blk < 60)
+            proc.runServiceOnce();
+        if (blk >= 210)
+            for (int i = 0; i < 480; ++i)
+                out.push_back (buffer.getSample (0, i));
+    }
+    Drawing drawing (proc);
+    drawing.settle (hand.state());
+    auto toneOf = [] (const std::vector<double>& x, double f) {
+        std::complex<double> sum (0.0, 0.0);
+        for (std::size_t i = 0; i < x.size(); ++i) // a window without side lobes between the tones
+            sum += x[i] * (0.5 - 0.5 * std::cos (dsp::kTwoPi * (double) i / (double) x.size())) * std::polar (1.0, -dsp::kTwoPi * f * (double) i / 48000.0);
+        return 20.0 * std::log10 (std::abs (sum));
+    };
+    double deepest = 0.0;
+    for (const double f : tones)
+    {
+        const double heard = toneOf (out, f) - toneOf (in, f), drawn = drawing.scene.drawnCurveDb (f);
+        INFO (dsp::phaseModeName (phase) << ", spectral " << (int) kind << ", " << f << " Hz: heard " << heard << " dB, drawn " << drawn << " dB");
+        CHECK (drawn == Approx (heard).margin (0.05));
+        deepest = std::min (deepest, heard);
+    }
+    CHECK (deepest < -3.0); // something did move
+}
+
 TEST_CASE ("The picture settles on the parameters exactly, whatever moved before", "[scene]")
 {
     juce::ScopedJuceInitialiser_GUI juce;

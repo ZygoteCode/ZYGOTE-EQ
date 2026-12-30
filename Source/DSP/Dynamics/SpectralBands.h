@@ -31,7 +31,10 @@ struct SpectralGrid
 
     /** The bell of a channel at a gain, exactly as it plays: designs at every whole dB, interpolated in between. */
     [[nodiscard]] SvfCoefficients bell (int channel, double gainDb) const noexcept;
-    /** Its squared magnitude at sin^2 (w/2) (any thread: the graph draws this). */
+    /** Its squared magnitude is a ratio of two polynomials in s2 = sin^2 (w / 2): three coefficients of the numerator, three of
+        the denominator (any thread: the graph draws this). */
+    [[nodiscard]] std::array<double, 6> polynomials (int channel, double gainDb) const noexcept;
+    /** The same at one angular frequency (radians per sample). */
     [[nodiscard]] double power (int channel, double gainDb, double w) const noexcept;
 
     /** One grid per sample rate, shared by every instance. Not for the audio thread. */

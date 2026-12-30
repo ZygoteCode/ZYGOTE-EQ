@@ -219,7 +219,7 @@ void GraphScene::drawSpectrum (const GraphState& s)
     int n = all; // up to half the sample rate
     while (n > 2 && spectrumHz[(std::size_t) n - 1] > 0.5 * sampleRate)
         --n;
-    const float tilt = s.options.tilt;
+    const float tilt = s.options.tilt - 3.0f; // the levels are those of bands of constant width in octaves (GraphOptions::lift)
     auto build = [&] (const std::vector<float>& db, std::vector<Pt>& p) {
         p.resize ((std::size_t) n);
         for (int i = 0; i < n; ++i)
@@ -270,29 +270,40 @@ void GraphScene::drawSpectrum (const GraphState& s)
         d.line (p.data(), n, thickness, tints.data(), true);
     };
 
-    // Another instance (masking) or the sidechain, behind everything.
+    // Another instance, behind everything; where it covers this one, in red.
     if (s.externalHz.size() > 1)
     {
+        const Rgba tone { 0.95f, 0.55f, 0.45f, 1.0f }, warn = colourBlind ? Rgba { 1.0f, 0.62f, 0.05f, 1.0f } : Rgba { 1.0f, 0.16f, 0.14f, 1.0f };
+        std::vector<float> over;
         pts.clear();
-        tints.clear();
-        tints2.clear();
-        ys.clear();
         for (std::size_t i = 0; i < s.externalHz.size(); ++i)
         {
             const float x = plane.x (s.externalHz[i]);
             if (x < plane.left - 40.0f || x > plane.right() + 40.0f)
                 continue;
-            const float y = std::clamp (plane.ySpectrum (s.externalDb[i] + tilt * std::log2 (s.externalHz[i] / 1000.0f)), plane.top, bottom);
-            pts.push_back ({ std::clamp (x, plane.left, plane.right()), y });
-            ys.push_back (bottom);
-            tints.push_back (Rgba { 0.95f, 0.55f, 0.45f, 1.0f }.alpha (0.16f));
-            tints2.push_back (Rgba { 0.95f, 0.55f, 0.45f, 1.0f }.alpha (0.02f));
+            pts.push_back ({ std::clamp (x, plane.left, plane.right()), std::clamp (plane.ySpectrum (s.externalDb[i] + s.options.lift (s.externalHz[i])), plane.top, bottom) });
+            over.push_back (i < s.externalOver.size() ? s.externalOver[i] : 0.0f);
         }
         if (pts.size() > 1)
         {
-            d.between (pts.data(), ys.data(), (int) pts.size(), tints.data(), tints2.data());
-            const Rgba c { 1.0f, 0.62f, 0.50f, 0.55f };
-            d.line (pts.data(), (int) pts.size(), 1.2f, &c, false);
+            const auto m = pts.size();
+            ys.assign (m, bottom);
+            tints.resize (m);
+            tints2.resize (m);
+            for (std::size_t i = 0; i < m; ++i)
+            {
+                tints[i] = tone.mix (warn, over[i]).alpha (0.16f + 0.24f * over[i]);
+                tints2[i] = tone.mix (warn, over[i]).alpha (0.02f + 0.10f * over[i]);
+            }
+            d.between (pts.data(), ys.data(), (int) m, tints.data(), tints2.data());
+            for (std::size_t i = 0; i < m; ++i)
+            {
+                tints[i] = Rgba { 1.0f, 0.62f, 0.50f, 0.55f }.mix (warn.bright (1.25f), over[i]);
+                tints2[i] = warn.alpha (0.55f * over[i]);
+            }
+            if (std::any_of (over.begin(), over.end(), [] (float o) { return o > 0.0f; }))
+                d.glow (pts.data(), (int) m, 12.0f, tints2.data(), true);
+            d.line (pts.data(), (int) m, 1.4f, tints.data(), true);
         }
     }
     if (s.spectrumKeeps != spectrumKeeps)
@@ -306,7 +317,7 @@ void GraphScene::drawSpectrum (const GraphState& s)
         pts2.clear();
         for (std::size_t i = 0; i < keptHz.size(); ++i)
             if (const float x = plane.x (keptHz[i]); x >= plane.left && x <= plane.right() && keptHz[i] < 0.5 * sampleRate)
-                pts2.push_back ({ x, std::clamp (plane.ySpectrum (keptDb[i] + tilt * std::log2 (keptHz[i] / 1000.0f)), plane.top, bottom) });
+                pts2.push_back ({ x, std::clamp (plane.ySpectrum (keptDb[i] + s.options.lift (keptHz[i])), plane.top, bottom) });
         d.dashes (pts2.data(), (int) pts2.size(), 1.2f, 5.0f, 4.0f, 0.0f, Rgba { 1.0f, 0.95f, 0.75f, 0.60f });
     }
     if (s.options.showSidechain)
@@ -603,12 +614,17 @@ void GraphScene::drawNodes (double now, const GraphState& s)
             d.ring (at, r, 1.2f, (v.active > 0.5f ? c.mix ({ 1.0f, 1.0f, 1.0f, 1.0f }, 0.55f) : Rgba { 0.55f, 0.60f, 0.70f, 1.0f }).alpha (0.92f * shown));
             if (v.select > 0.01f)
                 d.ring (at, r + 4.6f, 1.5f, c.mix ({ 1.0f, 1.0f, 1.0f, 1.0f }, 0.35f).alpha (0.95f * v.select * shown));
-            // Dynamic bands: a ring that fills with what they do now, and a bead where the band really is.
+            // Dynamic bands: a ring that fills with what they do now, and a bead where the band really is. The ring of a
+            // spectral band is made of beads: it moves pieces, not the whole.
             if (v.shown.rangeDb != 0.0 && shapeHasGain (v.shown.shape))
             {
                 const float ring = r + (v.select > 0.01f ? 8.4f : 4.8f);
-                d.arc (at, ring, 2.0f, -0.25f * kTau, 0.75f * kTau, c.alpha (0.20f * shown));
-                const auto part = (float) std::clamp (std::abs (v.liveDb / std::max (0.1, std::abs (v.shown.rangeDb * shownParameters.scale))), 0.0, 1.0);
+                if (zoneFollowsSpectrum (v.shown))
+                    for (int b = 0; b < 12; ++b)
+                        d.disc ({ at.x + ring * std::cos (kTau * (float) b / 12.0f), at.y + ring * std::sin (kTau * (float) b / 12.0f) }, 1.2f, c.alpha (0.55f * shown));
+                else
+                    d.arc (at, ring, 2.0f, -0.25f * kTau, 0.75f * kTau, c.alpha (0.20f * shown));
+                const auto part = (float) std::clamp (std::abs (v.actionDb / std::max (0.1, std::abs (v.shown.rangeDb * shownParameters.scale))), 0.0, 1.0);
                 if (part > 0.004f)
                 {
                     const float turn = (v.shown.rangeDb < 0.0 ? -1.0f : 1.0f) * part * kTau;
@@ -692,35 +708,206 @@ void GraphScene::drawHandles (const GraphState& s)
                 d.text (Font::Small, set ? "range " + text::decibels (v.shown.rangeDb) : "dynamic", x + 14.0f, y + 4.0f, light1.alpha (a));
         }
 
-        // Threshold and level of the detector, on the spectrum.
+        // When it acts, on the spectrum.
         if (v.dynamic && thresholdShown (v.shown))
         {
-            const auto span = thresholdSpan (plane, v.shown);
-            const float tilt = s.options.tilt * (float) std::log2 (v.shown.frequency / 1000.0);
-            const bool lit = mine && s.hoverPart == Part::Threshold;
-            const float t = v.shown.detection == BandDetection::Fixed ? (float) v.shown.thresholdDb : v.thresholdDb;
-            const float x0 = std::max (span.getStart(), plane.left), x1 = std::min (span.getEnd(), plane.right());
-            if (v.levelDb > -100.0f)
+            if (zoneFollowsSpectrum (v.shown))
+                drawSpectralZone (k, a, s);
+            else
+                drawZone (k, a, s);
+        }
+    }
+}
+
+void GraphScene::drawZone (int k, float a, const GraphState& s)
+{
+    auto& d = out->scene;
+    const auto& v = bands[(std::size_t) k];
+    const auto& b = v.shown;
+    const auto c = colourAt (detectionHz (b)), light1 = c.mix ({ 1.0f, 1.0f, 1.0f, 1.0f }, 0.6f);
+    const auto span = thresholdSpan (plane, b);
+    const float x0 = std::max (span.getStart(), plane.left), x1 = std::min (span.getEnd(), plane.right()), lift = s.options.lift (detectionHz (b));
+    if (x1 - x0 < 1.0f)
+        return;
+    const bool mine = s.hoverBand == k, startLit = mine && s.hoverPart == Part::Threshold, fullLit = mine && s.hoverPart == Part::Full;
+    const float start = b.detection == BandDetection::Fixed ? (float) b.thresholdDb : v.thresholdDb, above = (float) fullAbove (b, shownParameters.scale);
+    const auto y = [&] (float db) { return std::clamp (plane.ySpectrum (db + lift), plane.top + 2.0f, plane.bottom() - 2.0f); };
+    const bool known = start > -100.0f;
+    const float yStart = y (start), yFull = y (start + above), centre = 0.5f * (x0 + x1);
+
+    if (! b.classic)
+    {
+        // Where the level has been over the last seconds: the wider, the longer it stayed.
+        float most = 0.0f;
+        for (const float h : v.heat)
+            most = std::max (most, h);
+        if (most > 0.02f)
+        {
+            auto width = [&] (int bin) {
+                const float h = v.heat[(std::size_t) std::clamp (bin, 0, kHeatBins - 1)], l = v.heat[(std::size_t) std::max (0, bin - 1)], r = v.heat[(std::size_t) std::min (kHeatBins - 1, bin + 1)];
+                return 0.46f * (x1 - x0) * std::sqrt ((0.25f * l + 0.5f * h + 0.25f * r) / most);
+            };
+            const auto soft = c.alpha (0.17f * a);
+            for (int i = 0; i + 1 < kHeatBins; ++i)
             {
-                const float y = std::clamp (plane.ySpectrum (v.levelDb + tilt), plane.top, plane.bottom());
-                d.rect (x0, y, x1 - x0, std::max (0.0f, plane.bottom() - y), c.alpha (0.10f * a), c.alpha (0.0f));
-                d.line ({ x0, y }, { x1, y }, 1.4f, c.alpha (0.55f * a));
+                const float w0 = width (i), w1 = width (i + 1);
+                if (w0 < 0.5f && w1 < 0.5f)
+                    continue;
+                const float ya = plane.ySpectrum (-107.25f + 1.5f * (float) i + lift), yb = plane.ySpectrum (-105.75f + 1.5f * (float) i + lift);
+                if (yb > plane.bottom() || ya < plane.top)
+                    continue;
+                d.triangle ({ centre - w0, ya }, { centre + w0, ya }, { centre - w1, yb }, soft, soft, soft);
+                d.triangle ({ centre + w0, ya }, { centre + w1, yb }, { centre - w1, yb }, soft, soft, soft);
             }
-            if (t > -100.0f)
+        }
+        if (known)
+        {
+            // The deeper the colour, the more of the range is in use.
+            d.rect (x0, yFull, x1 - x0, yStart - yFull, c.alpha (0.26f * a), c.alpha (0.05f * a));
+            if (v.levelDb > start)
             {
-                const float y = std::clamp (plane.ySpectrum (t + tilt), plane.top + 2.0f, plane.bottom() - 2.0f);
-                if (lit)
-                {
-                    const Pt line[2] { { x0, y }, { x1, y } };
-                    const auto g = c.alpha (0.8f * a);
-                    d.glow (line, 2, 12.0f, &g, false);
-                }
-                d.line ({ x0, y }, { x1, y }, lit ? 2.4f : 1.7f, light1.alpha (a));
-                const bool fixed = v.shown.detection == BandDetection::Fixed;
-                d.text (Font::Tiny, (fixed ? juce::String ("threshold ") : juce::String (v.shown.detection == BandDetection::Auto ? "auto " : "relative ")) + text::decibels (t, 0), x1 + 6.0f, y + 4.0f, light1.alpha (0.9f * a));
+                const float top = y (std::min (v.levelDb, start + above)), part = std::clamp ((yStart - top) / std::max (1.0f, yStart - yFull), 0.0f, 1.0f);
+                d.rect (x0, top, x1 - x0, yStart - top, c.alpha ((0.12f + 0.40f * part) * a), c.alpha (0.10f * a), true);
             }
         }
     }
+    if (v.levelDb > -100.0f)
+    {
+        const float at = std::clamp (plane.ySpectrum (v.levelDb + lift), plane.top, plane.bottom());
+        d.rect (x0, at, x1 - x0, std::max (0.0f, plane.bottom() - at), c.alpha ((b.classic ? 0.10f : 0.07f) * a), c.alpha (0.0f));
+        if (! b.classic)
+        {
+            const Pt line[2] { { x0, at }, { x1, at } };
+            const auto g = c.alpha ((v.levelDb > start && known ? 0.75f : 0.30f) * a);
+            d.glow (line, 2, 8.0f, &g, false);
+        }
+        d.line ({ x0, at }, { x1, at }, b.classic ? 1.4f : 1.8f, b.classic ? c.alpha (0.55f * a) : c.mix ({ 1.0f, 1.0f, 1.0f, 1.0f }, 0.35f).bright (1.2f).alpha (0.85f * a));
+    }
+    if (! known)
+        return;
+    auto level = [&] (float at, bool lit, bool dashed, const juce::String& t) {
+        const Pt line[2] { { x0, at }, { x1, at } };
+        if (lit)
+        {
+            const auto g = c.alpha (0.8f * a);
+            d.glow (line, 2, 12.0f, &g, false);
+        }
+        if (dashed)
+            d.dashes (line, 2, lit ? 2.2f : 1.4f, 5.0f, 4.0f, 0.0f, light1.alpha ((lit ? 1.0f : 0.80f) * a));
+        else
+            d.line (line[0], line[1], lit ? 2.4f : 1.7f, light1.alpha (a));
+        const bool right = x1 + 80.0f < plane.right();
+        d.text (Font::Tiny, t, right ? x1 + 8.0f : x0 - 8.0f, at + 4.0f, light1.alpha ((lit ? 1.0f : 0.85f) * a), right ? Align::Left : Align::Right);
+    };
+    if (b.classic)
+        level (yStart, startLit, false, (b.detection == BandDetection::Fixed ? juce::String ("threshold ") : juce::String (b.detection == BandDetection::Auto ? "auto " : "relative ")) + text::decibels (start, 0));
+    else
+    {
+        juce::String t = text::decibels (start, startLit ? 1 : 0);
+        if (b.detection == BandDetection::Auto)
+            t = b.offsetDb == 0.0 ? juce::String ("auto") : "auto " + text::decibels (b.offsetDb);
+        else if (b.detection == BandDetection::Relative)
+            t = "relative " + text::decibels (b.thresholdDb);
+        if (startLit && b.detection != BandDetection::Fixed)
+            t << "  (" << text::decibels (start) << ")";
+        level (yStart, startLit, false, t);
+        if (yStart - yFull > 9.0f || fullLit)
+            level (yFull, fullLit, true, text::ratio (b.steepness));
+        // The sides: what it listens to.
+        const float middle = 0.5f * (yStart + yFull);
+        for (const bool high : { false, true })
+        {
+            const float x = high ? span.getEnd() : span.getStart();
+            if (x < plane.left + 3.0f || x > plane.right() - 3.0f)
+                continue;
+            const bool lit = mine && s.hoverPart == (high ? Part::DetectHigh : Part::DetectLow);
+            const float strength = a * (lit ? 1.0f : (b.freeDetection ? 0.85f : 0.45f)), h = lit ? 9.0f : 6.5f, w = lit ? 2.4f : 1.7f;
+            if (b.freeDetection || lit)
+                d.line ({ x, yFull }, { x, yStart }, 1.0f, light1.alpha (0.6f * strength));
+            if (lit)
+                d.softLight ({ x, middle }, 22.0f, c.alpha (0.8f * a));
+            d.roundedRect (x - w - 1.5f, middle - h - 1.5f, 2.0f * w + 3.0f, 2.0f * h + 3.0f, w + 1.5f, Rgba { 0.01f, 0.012f, 0.02f, 0.7f }.alpha (strength), Rgba { 0.01f, 0.012f, 0.02f, 0.7f }.alpha (strength));
+            d.roundedRect (x - w, middle - h, 2.0f * w, 2.0f * h, w, light1.alpha (strength), c.alpha (strength));
+            if (lit)
+                d.text (Font::Small, text::hertz (high ? detectionRegion (b).getEnd() : detectionRegion (b).getStart()), x, yStart + 16.0f, light1.alpha (a), Align::Centre);
+        }
+        if (detectsElsewhere (b))
+        {
+            // A thread from the zone to the band it moves.
+            const auto at = nodeAt (k);
+            const Pt thread[2] { { std::clamp (at.x, x0, x1), std::abs (at.y - yFull) < std::abs (at.y - yStart) ? yFull : yStart }, at };
+            d.dashes (thread, 2, 1.0f, 2.0f, 5.0f, (float) std::fmod (lastNow * 9.0, 7.0), c.alpha (0.55f * a));
+        }
+    }
+}
+
+void GraphScene::drawSpectralZone (int k, float a, const GraphState& s)
+{
+    // What the detector sees: the level of every twelfth of an octave, and the line above which each one starts to move.
+    constexpr auto relaxed = std::memory_order_relaxed;
+    auto& d = out->scene;
+    const auto& v = bands[(std::size_t) k];
+    const auto& m = processor.getMeters();
+    const int lo = m.watchedLow.load (relaxed), hi = std::min (m.watchedHigh.load (relaxed), grid != nullptr ? grid->count : 0);
+    if (hi - lo < 2 || s.focus != k)
+        return;
+    const auto c = colourAt (v.shown.frequency), light1 = c.mix ({ 1.0f, 1.0f, 1.0f, 1.0f }, 0.6f);
+    const float above = (float) fullAbove (v.shown, shownParameters.scale);
+    const bool fresh = rowBand != k;
+    rowBand = k;
+    std::vector<Pt> level, start, full;
+    std::vector<float> floor;
+    for (int i = lo; i < hi; ++i)
+    {
+        const auto j = (std::size_t) i;
+        const float wantedLevel = m.watchedLevelDb[j].load (relaxed), wantedStart = m.watchedThresholdDb[j].load (relaxed);
+        const bool jump = fresh || rowLevel[j] < -115.0f || ! motion;
+        rowLevel[j] = jump ? wantedLevel : rowLevel[j] + 0.45f * (wantedLevel - rowLevel[j]);
+        rowStart[j] = jump ? wantedStart : rowStart[j] + 0.18f * (wantedStart - rowStart[j]);
+        const float x = plane.x (grid->hz[j]), lift = s.options.lift (grid->hz[j]);
+        if (x < plane.left || x > plane.right())
+            continue;
+        const auto y = [&] (float db) { return std::clamp (plane.ySpectrum (db + lift), plane.top + 1.0f, plane.bottom() - 1.0f); };
+        level.push_back ({ x, y (rowLevel[j]) });
+        start.push_back ({ x, y (rowStart[j]) });
+        full.push_back ({ x, y (rowStart[j] + above) });
+        floor.push_back (y (rowStart[j]));
+    }
+    const auto n = level.size();
+    if (n < 2)
+        return;
+    // What stands out is lit.
+    std::vector<Pt> peak = level;
+    std::vector<Rgba> bright (n), base (n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const float over = std::max (0.0f, floor[i] - level[i].y);
+        peak[i].y = std::min (level[i].y, floor[i]);
+        bright[i] = c.mix ({ 1.0f, 1.0f, 1.0f, 1.0f }, 0.25f).alpha (std::clamp (over / 14.0f, 0.0f, 0.75f) * a);
+        base[i] = c.alpha (std::clamp (over / 14.0f, 0.0f, 0.35f) * a);
+    }
+    d.between (peak.data(), floor.data(), (int) n, bright.data(), base.data(), true);
+    const auto quiet = c.mix ({ 1.0f, 1.0f, 1.0f, 1.0f }, 0.35f).alpha (0.55f * a);
+    d.line (level.data(), (int) n, 1.2f, &quiet, false);
+    const bool startLit = s.hoverBand == k && s.hoverPart == Part::Threshold, fullLit = s.hoverBand == k && s.hoverPart == Part::Full;
+    if (startLit || fullLit)
+    {
+        const auto g = c.alpha (0.7f * a);
+        d.glow (startLit ? start.data() : full.data(), (int) n, 10.0f, &g, false);
+    }
+    const auto ink = light1.alpha (a);
+    d.line (start.data(), (int) n, startLit ? 2.3f : 1.6f, &ink, false);
+    d.dashes (full.data(), (int) n, fullLit ? 2.0f : 1.2f, 5.0f, 4.0f, 0.0f, light1.alpha ((fullLit ? 1.0f : 0.65f) * a));
+    const auto& b = v.shown;
+    const bool right = start.back().x + 80.0f < plane.right();
+    const auto end = right ? start.back() : start.front(), top = right ? full.back() : full.front();
+    const float x = end.x + (right ? 8.0f : -8.0f);
+    const auto align = right ? Align::Left : Align::Right;
+    const auto t = b.detection == BandDetection::Auto ? (b.offsetDb == 0.0 ? juce::String ("auto") : "auto " + text::decibels (b.offsetDb))
+                                                      : (b.detection == BandDetection::Relative ? "relative " : "") + text::decibels (b.thresholdDb);
+    d.text (Font::Tiny, t, x, end.y + 4.0f, light1.alpha (0.9f * a), align);
+    if (std::abs (top.y - end.y) > 11.0f)
+        d.text (Font::Tiny, text::ratio (b.steepness), x, top.y + 4.0f, light1.alpha (0.9f * a), align);
 }
 
 void GraphScene::drawGhost (double now, const GraphState& s)
@@ -755,8 +942,7 @@ void GraphScene::drawMarks (double now, const GraphState& s)
         const float hot = markHover[i], x = plane.x (m.hz);
         if (x < plane.left || x > plane.right())
             continue;
-        const float tilt = s.options.tilt * (float) std::log2 (m.hz / 1000.0);
-        const float y = std::clamp (plane.ySpectrum (m.levelDb + tilt), plane.top + 10.0f, plane.bottom() - 4.0f);
+        const float y = std::clamp (plane.ySpectrum (m.levelDb + s.options.lift (m.hz)), plane.top + 10.0f, plane.bottom() - 4.0f);
         const auto c = colourAt (m.hz);
         const Rgba white { 1.0f, 1.0f, 1.0f, 1.0f };
         if (m.kind == GraphMark::Kind::Peak)
@@ -810,6 +996,24 @@ void GraphScene::drawMarks (double now, const GraphState& s)
             d.dashes (pts2.data(), (int) pts2.size(), 1.8f, 6.0f, 5.0f, (float) std::fmod (-now * 14.0, 11.0), c.alpha (0.95f));
             moving = moving || motion;
         }
+        // The region it may change: two sides to drag, darker outside.
+        if (s.matchHighHz > s.matchLowHz)
+            for (const bool high : { false, true })
+            {
+                const float x = std::clamp (plane.x (high ? s.matchHighHz : s.matchLowHz), plane.left, plane.right());
+                const bool lit = s.hoverPart == (high ? Part::MatchHigh : Part::MatchLow);
+                const Rgba dark { 0.0f, 0.0f, 0.0f, 0.24f };
+                if (high)
+                    d.rectSides (x, plane.top, plane.right() - x, plane.height, dark, dark);
+                else
+                    d.rectSides (plane.left, plane.top, x - plane.left, plane.height, dark, dark);
+                const Pt edge[2] { { x, plane.top }, { x, plane.bottom() } };
+                d.dashes (edge, 2, lit ? 1.8f : 1.1f, 4.0f, 5.0f, 0.0f, c.alpha (lit ? 0.95f : 0.45f));
+                const float y = plane.middle();
+                d.roundedRect (x - (lit ? 3.2f : 2.4f), y - 13.0f, lit ? 6.4f : 4.8f, 26.0f, 2.4f, c.alpha (lit ? 1.0f : 0.75f), c.alpha (lit ? 0.8f : 0.5f));
+                if (lit)
+                    d.text (Font::Small, text::hertz (high ? s.matchHighHz : s.matchLowHz), x + (high ? -9.0f : 9.0f), y - 20.0f, c, high ? Align::Right : Align::Left);
+            }
     }
 }
 

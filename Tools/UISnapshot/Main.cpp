@@ -6,6 +6,7 @@
 // state: plain, empty, node (a dynamic band with its read-out), drag, wheel (the round menu), add (the menu on the
 // empty graph), help, sketch, browser, piano, assist, meter, phase, delay, placed (mid and side), linear, safe
 // (colour-blind palette), birth, death (moments of the animations), many (32 bands, with the time a picture takes),
+// zone, free, spectral, classic (dynamic bands with their zone on the spectrum), input, mask, match,
 // film (a demonstration, <out.mp4>, needs ffmpeg), gpu and gpu_... (drawn by the graphics card in a window on a
 // hidden desktop, with the rate). The mouse is moved, pressed and turned through the same code as in a host.
 
@@ -115,6 +116,29 @@ int main (int argc, char** argv)
         resonance.rangeDb = -7.0;
         resonance.detection = dsp::BandDetection::Fixed;
         resonance.thresholdDb = -34.0;
+        if (state == "zone" || state == "free" || state == "classic")
+            resonance.detection = dsp::BandDetection::Auto;
+        if (state == "classic")
+        {
+            resonance.classic = true;
+            resonance.detection = dsp::BandDetection::Relative;
+            resonance.thresholdDb = 3.0;
+        }
+        if (state == "free")
+        {
+            resonance.freeDetection = true;
+            resonance.detectLowHz = 45.0;
+            resonance.detectHighHz = 160.0;
+        }
+        if (state == "spectral")
+        {
+            resonance.q = 0.45;
+            resonance.frequency = 1500.0;
+            resonance.gainDb = 0.0;
+            resonance.rangeDb = -9.0;
+            resonance.detection = dsp::BandDetection::Auto;
+            resonance.spectral = dsp::BandSpectral::Medium;
+        }
         dynamicBand = model.add (resonance);
         auto presence = band (dsp::BandShape::Bell, 5400.0, 3.2, 1.2);
         if (state == "placed")
@@ -292,7 +316,34 @@ int main (int argc, char** argv)
         made.reset();
         return result;
     }
-    if (state == "node" || state == "drag" || state == "wheel")
+    if (state == "match")
+    {
+        processor.setMatchCapture (true, false, true);
+        play (5.0);
+        processor.runServiceOnce();
+        auto m = processor.getMatchSettings();
+        m.lowHz = 90.0;
+        m.highHz = 9000.0;
+        processor.setMatchSettings (m);
+    }
+    if (state == "mask")
+    {
+        std::vector<float> hz, db, over;
+        for (int k = 0; k < 61; ++k)
+        {
+            const double f = 20.0 * std::exp2 (k / 6.0);
+            hz.push_back ((float) f);
+            db.push_back ((float) (-38.0 - 6.0 * std::abs (std::log2 (f / 190.0)) + 3.0 * std::sin (0.9 * k)));
+            over.push_back (f > 120.0 && f < 420.0 ? 1.0f : (f > 85.0 && f < 700.0 ? 0.4f : 0.0f));
+        }
+        mouse.setExternalSpectrum ("Bass", hz, db, over);
+    }
+    if (state == "input")
+    {
+        processor.getBandModel().changeGlobal (params::id::inputGain, 3.5);
+        mouse.mouseMove ({ mouse.state().meter.getX() + 8.0f, 0.5f * (float) height }, none);
+    }
+    if (state == "node" || state == "drag" || state == "wheel" || state == "zone" || state == "free" || state == "spectral" || state == "classic")
     {
         const auto at = mouse.nodeAt (dynamicBand);
         mouse.mouseMove (at, none);
@@ -351,7 +402,7 @@ int main (int argc, char** argv)
                 list->preview (1);
             }
     }
-    int settle = 40;
+    int settle = 90;
     if (state == "birth" || state == "death")
     {
         // A moment of the animation: a new band 0.12 s after it appeared, a removed one 0.10 s after it went.
@@ -370,7 +421,7 @@ int main (int argc, char** argv)
         play (0.015);
         editor->graph().drawNow (1, 0.25f);
     }
-    const auto image = editor->drawPicture (settle == 40 ? 30 : 2, scale);
+    const auto image = editor->drawPicture (2, scale); // more pictures without sound would let the spectrum fall
     if (state == "many")
     {
         // Every band on the move: what one picture costs on the thread that draws.

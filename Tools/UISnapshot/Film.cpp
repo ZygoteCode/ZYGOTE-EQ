@@ -130,7 +130,7 @@ private:
         Pt best { s.plane.x (hz), s.plane.bottom() };
         for (std::size_t i = 0; i < f.size() && i < db.size(); ++i)
             if (std::abs (std::log2 (f[i] / hz)) < 0.12)
-                if (const float y = s.plane.ySpectrum (db[i] + s.options.tilt * std::log2 (f[i] / 1000.0f)); y < best.y)
+                if (const float y = s.plane.ySpectrum (db[i] + s.options.lift (f[i])); y < best.y)
                     best = { s.plane.x (f[i]), y };
         return best;
     }

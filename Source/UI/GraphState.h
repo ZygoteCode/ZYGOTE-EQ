@@ -58,20 +58,46 @@ struct GraphPlane
     return std::clamp (away, plane.top + 6.0f, plane.bottom() - 6.0f);
 }
 
-/** The threshold of a dynamic band is a line on the spectrum, as wide as the band. */
+/** A dynamic band shows where it listens and when it acts: a zone on the spectrum, as wide as the region its detector hears,
+    from the level where the band starts to move to the one where its whole range is in use (docs/DYNAMIC_EQ.md section 6). */
 [[nodiscard]] inline bool thresholdShown (const dsp::BandSettings& b) noexcept { return b.dynamic(); }
-[[nodiscard]] inline juce::Range<float> thresholdSpan (const GraphPlane& plane, const dsp::BandSettings& b) noexcept
+/** A spectral band compares every frequency with its surroundings: its zone follows the spectrum. */
+[[nodiscard]] inline bool zoneFollowsSpectrum (const dsp::BandSettings& b) noexcept { return ! b.classic && b.spectral != dsp::BandSpectral::Off; }
+[[nodiscard]] inline bool detectsElsewhere (const dsp::BandSettings& b) noexcept { return b.freeDetection && ! b.classic && b.spectral == dsp::BandSpectral::Off; }
+/** Where the detector listens, in Hz: a region of its own, or the place of the band. */
+[[nodiscard]] inline juce::Range<double> detectionRegion (const dsp::BandSettings& b) noexcept
 {
     using S = dsp::BandShape;
+    if (detectsElsewhere (b))
+        return { std::min (b.detectLowHz, b.detectHighHz), std::max (b.detectLowHz, b.detectHighHz) };
     if (b.shape == S::LowShelf)
-        return { plane.left, plane.x (b.frequency) };
+        return { dsp::kMinBandHz, b.frequency };
     if (b.shape == S::HighShelf)
-        return { plane.x (b.frequency), plane.right() };
+        return { b.frequency, dsp::kMaxBandHz };
     if (b.shape == S::Tilt || b.shape == S::FlatTilt)
-        return { plane.left, plane.right() };
+        return { dsp::kMinBandHz, dsp::kMaxBandHz };
     const double r = edgeRatio (b.q);
-    const float c = plane.x (b.frequency), l = std::min (plane.x (b.frequency / r), c - 28.0f), h = std::max (plane.x (b.frequency * r), c + 28.0f);
-    return { l, h };
+    return { b.frequency / r, b.frequency * r };
+}
+/** The frequency whose place on the tilted spectrum stands for the whole region. */
+[[nodiscard]] inline double detectionHz (const dsp::BandSettings& b) noexcept
+{
+    return detectsElsewhere (b) ? std::sqrt (b.detectLowHz * b.detectHighHz) : b.frequency;
+}
+/** The two sides of the zone on the screen, wide enough to be seen and taken. */
+[[nodiscard]] inline juce::Range<float> thresholdSpan (const GraphPlane& plane, const dsp::BandSettings& b) noexcept
+{
+    const auto region = detectionRegion (b);
+    const float l = std::max (plane.x (region.getStart()), plane.left), h = std::min (plane.x (region.getEnd()), plane.right());
+    if (b.shape != dsp::BandShape::Bell && ! detectsElsewhere (b))
+        return { l, std::max (l, h) };
+    const float c = plane.x (detectionHz (b));
+    return { std::min (plane.x (region.getStart()), c - 28.0f), std::max (plane.x (region.getEnd()), c + 28.0f) };
+}
+/** How many dB above its start a band uses its whole range (0 for the dynamics of 0.7, which have no such line). */
+[[nodiscard]] inline double fullAbove (const dsp::BandSettings& b, double scale) noexcept
+{
+    return b.classic ? 0.0 : dsp::dynamics::fullAt (std::abs (b.rangeDb * scale), b.steepness);
 }
 
 /** What the mouse is on. */
@@ -90,7 +116,13 @@ enum class Part : int
     Wheel,        // the round menu
     FrequencyAxis,
     GainAxis,
-    Meter,
+    Meter,        // the output meters
+    MeterIn,      // the input meters
+    Full,         // the level where the whole range of a dynamic band is in use
+    DetectLow,    // the sides of the region its detector listens to
+    DetectHigh,
+    MatchLow,     // the ends of the wanted curve of a match
+    MatchHigh,
     Background
 };
 
@@ -111,7 +143,14 @@ enum class HudKind : int
     Threshold,
     Attack,
     Release,
-    Sidechain
+    Sidechain,
+    Ratio,
+    Times,     // automatic or set by hand
+    Speed,     // of the automatic ones
+    Spectral,
+    Swap,      // what it does when quiet and what it does when loud change places
+    Update,    // a band of 0.7 takes the dynamics of today
+    Trace      // the last seconds of its level and of what it did
 };
 
 struct HudItem
@@ -139,7 +178,8 @@ enum class WheelAction : int
     Sketch,
     Undo,
     Redo,
-    Clear
+    Clear,
+    Spectral
 };
 
 struct WheelItem
@@ -158,12 +198,22 @@ struct GraphOptions
     int resolution = 13;           // order of the longest window at 48 kHz
     float smoothing = 1.0f / 12.0f;
     float fall = 30.0f;            // dB per second
-    float tilt = 4.5f;             // dB per octave that reads as flat
+    float tilt = 4.5f;             // dB per octave of a spectral density that reads as flat: 0 white, 3 pink, 4.5 music
     float span = 96.0f;            // dB of the spectrum scale
     bool piano = false, hints = true, motion = true;
     int phaseView = 0;             // 0 nothing, 1 the phase of the curve, 2 its group delay (latency included)
     bool assist = false;           // resonances and problems found by the detectors
     bool operator== (const GraphOptions&) const = default;
+
+    /** What the tilt adds at a frequency to the shown levels, which are those of bands of constant width in octaves: pink
+        noise is flat already. */
+    [[nodiscard]] float lift (double hz) const noexcept { return (tilt - 3.0f) * (float) std::log2 (hz / 1000.0); }
+};
+
+/** The meters at the right edge: input on the left side of the strip, scale, output. */
+struct MeterShape
+{
+    static constexpr float inputWidth = 21.0f;
 };
 
 /** A finding of the detectors, or a peak of the spectrum, on the graph. */
@@ -228,7 +278,9 @@ struct GraphState
     bool sketchMode = false;
 
     std::vector<float> overlayHz, overlayDb;      // a wanted curve (match), dashed
+    double matchLowHz = 0.0, matchHighHz = 0.0;   // and the region it may change; 0: no match
     std::vector<float> externalHz, externalDb;    // another instance's spectrum
+    std::vector<float> externalOver;              // 0 .. 1: how much it covers this one there
     juce::String externalName;
 
     dsp::Listening listening;

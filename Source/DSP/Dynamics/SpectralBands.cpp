@@ -99,18 +99,28 @@ SvfCoefficients SpectralGrid::bell (int channel, double gainDb) const noexcept
     return c;
 }
 
+std::array<double, 6> SpectralGrid::polynomials (int channel, double gainDb) const noexcept
+{
+    // The trapezoidal section as s' = A s + b x, y = d x + c s, whatever its coefficients are (interpolated ones too), then
+    // as a biquad: y / x = (b0 z^2 + b1 z + b2) / (z^2 + a1 z + a2).
+    const auto k = bell (channel, gainDb);
+    const double a11 = 2.0 * k.c1 - 1.0, a12 = -2.0 * k.c2, a21 = 2.0 * k.c2, a22 = 1.0 - 2.0 * k.c3, in1 = 2.0 * k.c2, in2 = 2.0 * k.c3;
+    const double d = k.m0 + k.m1 * k.c2 + k.m2 * k.c3, out1 = k.m1 * k.c1 + k.m2 * k.c2, out2 = k.m2 * (1.0 - k.c3) - k.m1 * k.c2;
+    const double a1 = -(a11 + a22), a2 = a11 * a22 - a12 * a21;
+    const double b0 = d, b1 = d * a1 + out1 * in1 + out2 * in2, b2 = d * a2 + out1 * (a12 * in2 - a22 * in1) + out2 * (a21 * in1 - a11 * in2);
+    auto squared = [] (double p, double q, double r) -> std::array<double, 3> {
+        const double sum = p + q + r;
+        return { sum * sum, -4.0 * (p * q + 4.0 * p * r + q * r), 16.0 * p * r };
+    };
+    const auto n = squared (b0, b1, b2), m = squared (1.0, a1, a2);
+    return { n[0], n[1], n[2], m[0], m[1], m[2] };
+}
+
 double SpectralGrid::power (int channel, double gainDb, double w) const noexcept
 {
-    // Outputs of the trapezoidal section at z = e^jw: with s1 and s2 eliminated, v1 and v2 are ratios of polynomials in
-    // z^-1 whose coefficients follow from c1, c2, c3 (whatever they are: interpolated ones too).
-    const auto c = bell (channel, gainDb);
-    const std::complex<double> z = std::polar (1.0, w);
-    // State update s' = A s + b x, with v1 = c1 s1 + c2 (x - s2), v2 = s2 + c2 s1 + c3 (x - s2).
-    const double a11 = 2.0 * c.c1 - 1.0, a12 = -2.0 * c.c2, a21 = 2.0 * c.c2, a22 = 1.0 - 2.0 * c.c3, b1 = 2.0 * c.c2, b2 = 2.0 * c.c3;
-    const std::complex<double> det = (z - a11) * (z - a22) - a12 * a21;
-    const std::complex<double> s1 = (b1 * (z - a22) + a12 * b2) / det, s2 = (b2 * (z - a11) + a21 * b1) / det;
-    const std::complex<double> v3 = 1.0 - s2, v1 = c.c1 * s1 + c.c2 * v3, v2 = s2 + c.c2 * s1 + c.c3 * v3;
-    return std::norm (c.m0 + c.m1 * v1 + c.m2 * v2);
+    const auto p = polynomials (channel, gainDb);
+    const double sine = std::sin (0.5 * w), s2 = sine * sine;
+    return (p[0] + s2 * (p[1] + s2 * p[2])) / (p[3] + s2 * (p[4] + s2 * p[5]));
 }
 
 //==================================================================================================

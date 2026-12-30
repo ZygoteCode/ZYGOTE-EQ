@@ -38,6 +38,9 @@ public:
     /** Smoothed level (dB, 0 dB = full-scale sine) at frequency f; octaveFraction = 1/6 for
         sixth-octave smoothing, 0 for the raw bin (interpolated). */
     [[nodiscard]] double smoothedDb (double f, double octaveFraction, bool usePeak) const noexcept;
+    /** The averaged level around f as the graph shows levels (LiveSpectrum): the power inside f 2^(+-octaves/2), at least three
+        bins wide, over the noise bandwidth of the window, carried to a twelfth of an octave. */
+    [[nodiscard]] double bandDb (double f, double octaves) const noexcept;
 
 private:
     void analyseFrame();

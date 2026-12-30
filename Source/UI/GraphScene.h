@@ -44,6 +44,8 @@ struct Spring
     moment. When nothing moves, what is drawn is exactly the response of the audio path. */
 class GraphScene
 {
+    static constexpr int kHeatBins = 72; // of 1.5 dB, up from -108 dBFS
+
 public:
     explicit GraphScene (ZygoteEqProcessor& processor);
 
@@ -71,10 +73,24 @@ private:
         float life = 0.0f;                   // 0 absent .. 1 there
         float hover = 0.0f, select = 0.0f, active = 1.0f, focus = 0.0f, handles = 0.0f;
         Spring size;
-        float liveDb = 0.0f, levelDb = -120.0f, thresholdDb = -120.0f;
+        float liveDb = 0.0f, actionDb = 0.0f; // what the whole band does now; the largest change it makes, spectral bands included
+        float levelDb = -120.0f, thresholdDb = -120.0f; // gliding, for the zone
+        std::array<float, kHeatBins> heat {};           // how long the level has stayed at each height, over some seconds
         double bornAt = -10.0;
         std::vector<float> db, delta, reach; // static curve, what the dynamics add now, the curve at full range
         bool dynamic = false;
+    };
+    /** The last seconds of a dynamic band, for its read-out: three numbers every 25 ms. */
+    struct Trace
+    {
+        static constexpr int kPoints = 180;
+        std::array<float, kPoints> level, start, action;
+        Trace()
+        {
+            level.fill (-120.0f);
+            start.fill (-120.0f);
+            action.fill (0.0f);
+        }
     };
     struct Spark
     {
@@ -103,6 +119,10 @@ private:
     [[nodiscard]] double onLine (const std::vector<float>& line, double frequency) const noexcept;
     void drawNodes (double now, const GraphState& s);
     void drawHandles (const GraphState& s);
+    void drawZone (int band, float alpha, const GraphState& s);
+    void drawSpectralZone (int band, float alpha, const GraphState& s);
+    void drawTrace (juce::Rectangle<float> box, int band, float alpha);
+    void readBells();
     void drawGhost (double now, const GraphState& s);
     void drawMarks (double now, const GraphState& s);
     void drawSketch (const GraphState& s);
@@ -139,6 +159,15 @@ private:
     dsp::EqParameters live, shownParameters;
     dsp::DesignFollower design;
     bool curvesDirty = true;
+    // The bells of the spectral bands, as they play now, by placement.
+    std::shared_ptr<const dsp::SpectralGrid> grid;
+    std::array<std::array<float, dsp::SpectralGrid::kMaxChannels>, (std::size_t) dsp::kNumStereoModes> bells {};
+    std::array<bool, (std::size_t) dsp::kNumStereoModes> ringing {};
+    std::array<float, dsp::SpectralGrid::kMaxChannels> rowLevel {}, rowStart {}; // of the spectral band under the hand
+    int rowBand = -1;
+    std::vector<Trace> traces { (std::size_t) dsp::kNumBands };
+    int traceAt = 0;
+    double traceTime = 0.0;
 
     // Sample points of the curves: every two pixels, more where the curve bends, and exactly on every band.
     std::vector<float> xs;
@@ -166,13 +195,14 @@ private:
     // Meters: input left and right, output left and right.
     std::array<float, 4> meterDb { -120.0f, -120.0f, -120.0f, -120.0f }, meterHold { -120.0f, -120.0f, -120.0f, -120.0f };
     std::array<double, 4> meterHoldAt {};
-    float peakDb = -120.0f, loudness = -120.0f, bypassShade = 0.0f, listenShade = 0.0f, meterAlpha = 0.0f;
+    float peakDb = -120.0f, loudness = -120.0f, bypassShade = 0.0f, listenShade = 0.0f, meterAlpha = 0.0f, inputHover = 0.0f, outputHover = 0.0f;
     std::vector<float> keptHz, keptDb; // a spectrum kept to compare
     int spectrumKeeps = 0;
     std::vector<float> delayMs;
     int meterResets = 0;
 
     std::array<float, 6> aurora {};
+    int hudBand = -1;
     float hudAlpha = 0.0f, helpAlpha = 0.0f, noticeAlpha = 0.0f, mouseLight = 0.0f, ghostAlpha = 0.0f, previewAlpha = 0.0f, flagAlpha = 0.0f;
     Spring wheelOpen;
     render::Pt light { -1000.0f, -1000.0f };

@@ -211,7 +211,7 @@ TEST_CASE ("The arrow handle makes a band dynamic; the threshold is a line on th
     play (t.proc, buffer, 40, [] (juce::AudioBuffer<float>& b, int) { b.clear(); }); // the detector tells its threshold
     h.wait (0.1);
     h.move (h.graph.nodeAt (k));
-    const render::Pt line { h.graph.nodeAt (k).x + 18.0f, h.plane().ySpectrum (-40.0 + h.state().options.tilt * std::log2 (h.band (k).frequency / 1000.0)) };
+    const render::Pt line { h.graph.nodeAt (k).x + 18.0f, h.plane().ySpectrum (-40.0 + h.state().options.lift (h.band (k).frequency)) };
     h.move (line);
     REQUIRE (h.state().hoverPart == Part::Threshold);
     h.pull (line, { line.x, line.y - 50.0f });
@@ -220,6 +220,299 @@ TEST_CASE ("The arrow handle makes a band dynamic; the threshold is a line on th
     h.move (h.graph.nodeAt (k));
     h.doubleClick (h.graph.rangeAt (k));
     CHECK (h.band (k).rangeDb == 0.0);
+}
+
+namespace
+{
+/** Plays a tone long enough for the detectors to know their levels. */
+void sound (ZygoteEqProcessor& proc, double hz, double amplitude, int blocks = 120)
+{
+    juce::AudioBuffer<float> buffer (2, 512);
+    long n = 0;
+    play (proc, buffer, blocks, [&] (juce::AudioBuffer<float>& b, int) {
+        for (int i = 0; i < 512; ++i, ++n)
+            for (int c = 0; c < 2; ++c)
+                b.setSample (c, i, (float) (amplitude * std::sin (dsp::kTwoPi * hz * (double) n / 48000.0)));
+    });
+}
+double level (ZygoteEqProcessor& proc, int band) { return proc.getMeters().bandThresholdDb[(std::size_t) band].load(); }
+} // namespace
+
+TEST_CASE ("The zone of a dynamic band: start line, full line and sides stay under the mouse", "[graph][zone]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    auto b = band (BandShape::Bell, 1000.0, 0.0, 1.0);
+    b.rangeDb = -8.0;
+    b.detection = BandDetection::Fixed;
+    b.thresholdDb = -40.0;
+    const int k = t.add (b);
+    sound (t.proc, 1000.0, 0.01, 20);
+    h.click (h.graph.nodeAt (k));
+    const float lift = h.state().options.lift (1000.0);
+    const auto line = [&] (double above) { return render::Pt { h.graph.nodeAt (k).x + 20.0f, h.plane().ySpectrum (h.band (k).thresholdDb + above + lift) }; };
+    const auto fullOf = [&] { return dsp::dynamics::fullAt (std::abs (h.band (k).rangeDb), h.band (k).steepness); };
+
+    // The start line.
+    h.move (line (0.0));
+    REQUIRE (h.state().hoverPart == Part::Threshold);
+    h.pull (line (0.0), { line (0.0).x, line (0.0).y + 37.0f });
+    const double perPixel = h.plane().spectrumSpanDb / h.plane().height;
+    CHECK (h.band (k).thresholdDb == Approx (-40.0 - 37.0 * perPixel).margin (0.05));
+    CHECK (h.band (k).steepness == Approx (0.75).epsilon (1.0e-4)); // the two lines move together
+
+    // The line of the whole range sets the ratio.
+    h.move (line (fullOf()));
+    REQUIRE (h.state().hoverPart == Part::Full);
+    const double before = fullOf();
+    h.pull (line (before), { line (before).x, line (before).y - 24.0f });
+    CHECK (fullOf() == Approx (before + 24.0 * perPixel).margin (0.05));
+    CHECK (h.band (k).steepness < 0.75);
+    h.pull (line (fullOf()), { line (fullOf()).x, line (fullOf()).y + 500.0f });
+    CHECK (h.band (k).steepness == Approx (dsp::dynamics::kMaxSlope).epsilon (1.0e-3)); // never through the start line
+    h.move (h.graph.nodeAt (k));
+    h.wait (1.0);
+    h.doubleClick (line (fullOf() + 0.6));
+    CHECK (h.band (k).steepness == Approx (0.75).epsilon (1.0e-3));
+
+    // The sides: another region to listen to.
+    const auto side = [&] (bool high) {
+        const auto span = ui::thresholdSpan (h.plane(), h.band (k));
+        const float middle = 0.5f * (line (0.0).y + line (fullOf()).y);
+        return render::Pt { high ? span.getEnd() : span.getStart(), middle + (h.state().options.lift (ui::detectionHz (h.band (k))) - lift) * -h.plane().height / h.plane().spectrumSpanDb };
+    };
+    h.move (h.graph.nodeAt (k));
+    h.move (side (true));
+    REQUIRE (h.state().hoverPart == Part::DetectHigh);
+    const double low = ui::detectionRegion (h.band (k)).getStart();
+    h.pull (side (true), h.at (6000.0, 0.0));
+    CHECK (h.band (k).freeDetection);
+    CHECK (h.band (k).detectHighHz == Approx (6000.0).epsilon (0.01));
+    CHECK (h.band (k).detectLowHz == Approx (low).epsilon (0.001));
+    CHECK (h.band (k).frequency == Approx (1000.0)); // the band itself stays
+    h.move (h.graph.nodeAt (k));
+    h.pull (side (false), { side (false).x + 2000.0f, side (false).y });
+    CHECK (h.band (k).detectLowHz < h.band (k).detectHighHz);
+    h.move (h.graph.nodeAt (k));
+    h.wait (1.0);
+    h.doubleClick (side (true));
+    CHECK_FALSE (h.band (k).freeDetection);
+    // One gesture, one step back.
+    h.graph.undo();
+    CHECK (h.band (k).freeDetection);
+}
+
+TEST_CASE ("The automatic threshold stays automatic when it is moved: the hand sets its offset", "[graph][zone]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    auto b = band (BandShape::Bell, 1000.0, 0.0, 1.0);
+    b.rangeDb = -8.0;
+    const int k = t.add (b);
+    sound (t.proc, 1000.0, 0.1, 300);
+    REQUIRE (level (t.proc, k) > -60.0);
+    h.click (h.graph.nodeAt (k));
+    render::Pt line { h.graph.nodeAt (k).x + 20.0f, h.plane().ySpectrum (level (t.proc, k) + h.state().options.lift (1000.0)) };
+    h.move (line);
+    REQUIRE (h.state().hoverPart == Part::Threshold);
+    h.pull (line, { line.x, line.y - 30.0f });
+    CHECK (h.band (k).detection == BandDetection::Auto);
+    CHECK (h.band (k).offsetDb == Approx (30.0 * h.plane().spectrumSpanDb / h.plane().height).margin (0.05));
+    h.move (h.graph.nodeAt (k));
+    h.wheel (h.hud (HudKind::Threshold), -2.0f);
+    CHECK (h.band (k).offsetDb == Approx (30.0 * h.plane().spectrumSpanDb / h.plane().height - 2.0).margin (0.05));
+    // A band of 0.7 has no offset: there the hand fixes the threshold, as it did.
+    b.classic = true;
+    b.frequency = 4000.0;
+    const int old = t.add (b);
+    sound (t.proc, 4000.0, 0.1, 300);
+    h.click (h.graph.nodeAt (old));
+    line = { h.graph.nodeAt (old).x + 20.0f, h.plane().ySpectrum (level (t.proc, old) + h.state().options.lift (4000.0)) };
+    h.move (line);
+    REQUIRE (h.state().hoverPart == Part::Threshold);
+    h.pull (line, { line.x, line.y - 30.0f });
+    CHECK (h.band (old).detection == BandDetection::Fixed);
+    CHECK (h.band (old).offsetDb == 0.0);
+}
+
+TEST_CASE ("Alt + pull on the curve makes a band that moves; Ctrl + Alt + wheel trades gain for range", "[graph][zone]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    const auto p = h.at (800.0, 0.0);
+    h.pull (p, { p.x + 3.0f, p.y + 90.0f }, Hand::mods (false, false, true));
+    REQUIRE (h.count() == 1);
+    CHECK (h.band (0).gainDb == 0.0);
+    CHECK (h.band (0).rangeDb == Approx (-90.0 * h.plane().dbPerPixel()).margin (0.02));
+    CHECK (h.band (0).frequency == Approx (800.0).epsilon (1.0e-3));
+    CHECK_FALSE (h.band (0).classic);
+    h.graph.undo();
+    CHECK (h.count() == 0); // one gesture
+
+    const int k = t.add (band (BandShape::Bell, 1000.0, -6.0, 1.0));
+    h.wheel (h.graph.nodeAt (k), 4.0f, Hand::mods (false, true, true));
+    CHECK (h.band (k).gainDb == Approx (-4.0).margin (1.0e-3));
+    CHECK (h.band (k).rangeDb == Approx (-2.0).margin (1.0e-3)); // the deepest point stays where it is
+    h.wheel (h.graph.nodeAt (k), -4.0f, Hand::mods (false, true, true));
+    CHECK (h.band (k).gainDb == Approx (-6.0).margin (1.0e-3));
+    CHECK (h.band (k).rangeDb == 0.0);
+}
+
+TEST_CASE ("The read-out of a dynamic band: ratio, times, spectral, swap, typing; a band of 0.7 can be updated", "[graph][zone]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    auto b = band (BandShape::Bell, 1000.0, 2.0, 1.0);
+    b.rangeDb = -5.0;
+    const int k = t.add (b);
+    h.click (h.graph.nodeAt (k));
+    h.wheel (h.hud (HudKind::Ratio), 2.0f);
+    CHECK (h.band (k).steepness > 0.8);
+    h.click (h.hud (HudKind::Spectral));
+    CHECK (h.band (k).spectral == dsp::BandSpectral::Wide);
+    h.click (h.hud (HudKind::Spectral));
+    h.click (h.hud (HudKind::Spectral));
+    CHECK (h.band (k).spectral == dsp::BandSpectral::Narrow);
+    h.click (h.hud (HudKind::Spectral));
+    CHECK (h.band (k).spectral == dsp::BandSpectral::Off);
+    h.wheel (h.hud (HudKind::Speed), 4.0f);
+    CHECK (h.band (k).speed == Approx (2.0).epsilon (1.0e-3));
+    h.click (h.hud (HudKind::Times));
+    CHECK_FALSE (h.band (k).autoTime);
+    CHECK (h.band (k).attackMs == Approx (1.25).epsilon (0.01)); // what the automatic ones were: 2.5 periods, twice as fast
+    h.wheel (h.hud (HudKind::Release), 1.0f);
+    h.click (h.hud (HudKind::Times));
+    CHECK (h.band (k).autoTime);
+    h.click (h.hud (HudKind::Swap));
+    CHECK (h.band (k).gainDb == Approx (-3.0).margin (1.0e-3));
+    CHECK (h.band (k).rangeDb == Approx (5.0).margin (1.0e-3));
+    h.click (h.hud (HudKind::Swap));
+    CHECK (h.band (k).gainDb == Approx (2.0).margin (1.0e-3));
+
+    std::function<void (juce::String)> answer;
+    h.graph.onType = [&] (juce::Rectangle<float>, juce::String, std::function<void (juce::String)> done) { answer = std::move (done); };
+    h.move (h.graph.nodeAt (k));
+    h.doubleClick (h.hud (HudKind::Ratio));
+    REQUIRE (answer);
+    answer ("2:1");
+    CHECK (h.band (k).steepness == Approx (0.5).epsilon (1.0e-3));
+    h.move (h.graph.nodeAt (k));
+    h.doubleClick (h.hud (HudKind::Threshold));
+    answer ("+3");
+    CHECK (h.band (k).offsetDb == Approx (3.0).margin (1.0e-3));
+
+    auto old = b;
+    old.frequency = 5000.0;
+    old.classic = true;
+    old.detection = BandDetection::Relative;
+    old.thresholdDb = 5.0;
+    const int o = t.add (old);
+    h.click (h.graph.nodeAt (o));
+    CHECK (std::none_of (h.state().hudItems.begin(), h.state().hudItems.end(), [] (const ui::HudItem& i) { return i.kind == HudKind::Ratio; }));
+    h.click (h.hud (HudKind::Update));
+    CHECK_FALSE (h.band (o).classic);
+    CHECK (h.band (o).autoTime); // its times had never been touched
+    CHECK (h.band (o).detection == BandDetection::Relative);
+    CHECK (h.band (o).thresholdDb == Approx (5.0).margin (1.0e-3));
+}
+
+TEST_CASE ("The round menu makes a band dynamic, spectral, static again", "[graph][zone]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    const int k = t.add (band (BandShape::Bell, 1000.0, 0.0, 1.0));
+    auto choose = [&] (WheelAction a) {
+        h.click (h.graph.nodeAt (k), {}, 'r');
+        REQUIRE (h.state().wheel);
+        h.click (h.wheelItem (a));
+        CHECK_FALSE (h.state().wheel);
+    };
+    choose (WheelAction::Spectral);
+    CHECK (h.band (k).spectral == dsp::BandSpectral::Medium);
+    CHECK (h.band (k).rangeDb == Approx (-6.0));
+    choose (WheelAction::Dynamic); // the whole band now
+    CHECK (h.band (k).spectral == dsp::BandSpectral::Off);
+    CHECK (h.band (k).rangeDb == Approx (-6.0));
+    choose (WheelAction::Dynamic);
+    CHECK (h.band (k).rangeDb == 0.0);
+    choose (WheelAction::Spectral);
+    choose (WheelAction::Spectral);
+    CHECK (h.band (k).rangeDb == 0.0);
+    CHECK (h.band (k).spectral == dsp::BandSpectral::Off);
+}
+
+TEST_CASE ("The threshold of a spectral band is a line over the spectrum that can be pulled anywhere", "[graph][zone][spectral]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    auto b = band (BandShape::Bell, 1000.0, 0.0, 0.4);
+    b.rangeDb = -9.0;
+    b.spectral = dsp::BandSpectral::Medium;
+    const int k = t.add (b);
+    h.click (h.graph.nodeAt (k));
+    sound (t.proc, 700.0, 0.2);
+    h.wait (0.1);
+    const auto& m = t.proc.getMeters();
+    REQUIRE (m.watchedHigh.load() > m.watchedLow.load() + 20);
+    const int c = m.watchedHigh.load() - 12;
+    const double hz = 20.0 * std::exp2 (c / 12.0);
+    const render::Pt line { h.plane().x (hz), h.plane().ySpectrum (m.watchedThresholdDb[(std::size_t) c].load() + h.state().options.lift (hz)) };
+    if (line.y < h.plane().bottom() - 4.0f)
+    {
+        h.move (line);
+        REQUIRE (h.state().hoverPart == Part::Threshold);
+        h.pull (line, { line.x, line.y - 20.0f });
+        CHECK (h.band (k).offsetDb == Approx (20.0 * h.plane().spectrumSpanDb / h.plane().height).margin (0.05));
+    }
+    h.graph.deselect();
+    h.move (h.at (30.0, 11.0));
+    h.wait (1.0);
+    sound (t.proc, 700.0, 0.2, 4);
+    CHECK (m.watchedHigh.load() == 0); // nobody looks: nothing is copied
+}
+
+TEST_CASE ("The meters set the gains: input at the left, output at the right", "[graph]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    const render::Pt in { h.state().meter.getX() + 9.0f, 300.0f }, out { h.state().meter.getRight() - 12.0f, 300.0f };
+    h.move (in);
+    CHECK (h.state().hoverPart == Part::MeterIn);
+    h.move (out);
+    CHECK (h.state().hoverPart == Part::Meter);
+    h.wheel (in, 3.0f);
+    CHECK (getParam (t.proc, params::id::inputGain) == Approx (1.5).margin (0.01));
+    CHECK (getParam (t.proc, params::id::outputGain) == 0.0);
+    h.pull (in, { in.x, in.y + 50.0f });
+    CHECK (getParam (t.proc, params::id::inputGain) == Approx (1.5 - 4.0).margin (0.06));
+    h.graph.undo();
+    CHECK (getParam (t.proc, params::id::inputGain) == Approx (1.5).margin (0.01));
+    h.doubleClick (in);
+    CHECK (getParam (t.proc, params::id::inputGain) == 0.0);
+    h.wheel (out, -2.0f);
+    CHECK (getParam (t.proc, params::id::outputGain) == Approx (-1.0).margin (0.01));
+}
+
+TEST_CASE ("The sides of the wanted curve limit what the match may change", "[graph]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    h.graph.setMatchOverlay ({ 20.0f, 1000.0f, 20000.0f }, { 0.0f, 3.0f, 0.0f });
+    auto s = t.proc.getMatchSettings();
+    int told = 0;
+    h.graph.onMatchChanged = [&] { ++told; };
+    const render::Pt high { h.plane().x (s.highHz), h.plane().y (8.0) };
+    h.move (high);
+    REQUIRE (h.state().hoverPart == Part::MatchHigh);
+    h.pull (high, { h.plane().x (5000.0), high.y });
+    s = t.proc.getMatchSettings();
+    CHECK (s.highHz == Approx (5000.0).epsilon (0.01));
+    CHECK (told > 0);
+    const render::Pt low { h.plane().x (s.lowHz), h.plane().y (8.0) };
+    h.pull (low, { h.plane().right() - 50.0f, low.y });
+    CHECK (t.proc.getMatchSettings().lowHz <= 0.5 * t.proc.getMatchSettings().highHz + 0.01); // never through the other side
+    h.graph.setMatchOverlay ({}, {});
+    CHECK (h.state().matchHighHz == 0.0);
 }
 
 TEST_CASE ("Selection: click, Ctrl + click, box, all, group drag, remove", "[graph]")
@@ -409,6 +702,11 @@ TEST_CASE ("The read-out next to the point: wheel, clicks, typing", "[graph]")
     h.click (h.hud (HudKind::Power));
     h.click (h.hud (HudKind::Solo));
     CHECK (t.proc.getListening().mode == dsp::Listening::Mode::Band);
+    CHECK (t.proc.getListening().band == k);
+    h.click (h.hud (HudKind::Solo));
+    CHECK (t.proc.getListening().mode == dsp::Listening::Mode::Trigger); // what moves a dynamic band
+    h.click (h.hud (HudKind::Solo));
+    CHECK (t.proc.getListening().mode == dsp::Listening::Mode::Change); // what it changes
     CHECK (t.proc.getListening().band == k);
     h.click (h.hud (HudKind::Solo));
     CHECK (t.proc.getListening().mode == dsp::Listening::Mode::Off);
@@ -739,7 +1037,7 @@ TEST_CASE ("A peak of the spectrum can be pulled; the band is as wide as the pea
         {
             const double f = h.plane().hz (2.0f * (float) i);
             hz.push_back ((float) f);
-            db.push_back ((float) (-45.0 - h.state().options.tilt * std::log2 (f / 1000.0) + 10.0 * std::log10 (d.analogPower (f))));
+            db.push_back ((float) (-45.0 - h.state().options.lift (f) + 10.0 * std::log10 (d.analogPower (f))));
         }
     };
     const render::Pt peak { h.plane().x (700.0), h.plane().ySpectrum (-31.0) };

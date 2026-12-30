@@ -587,7 +587,7 @@ bool ZygoteEqProcessor::serviceMasking (std::vector<float>& scratch)
     std::lock_guard<std::mutex> lock (maskMutex);
     if (std::abs (fs - maskRate) > 0.5)
     {
-        maskAnalyzer.configure (fs, 12, 4, 1.0, 20.0);
+        maskAnalyzer.configure (fs, fs > 100000.0 ? 15 : (fs > 50000.0 ? 14 : 13), 4, 1.0, 20.0);
         maskRate = fs;
     }
     int got;
@@ -602,7 +602,7 @@ bool ZygoteEqProcessor::serviceMasking (std::vector<float>& scratch)
         lastMaskPublish = now;
         std::array<float, MaskingRegistry::kBands> db {};
         for (int k = 0; k < MaskingRegistry::kBands; ++k)
-            db[(std::size_t) k] = (float) maskAnalyzer.smoothedDb (MaskingRegistry::bandHz (k), 1.0 / 6.0, false);
+            db[(std::size_t) k] = (float) maskAnalyzer.bandDb (MaskingRegistry::bandHz (k), 1.0 / 6.0);
         MaskingRegistry::instance().publish (maskingId, db);
     }
     return false; // never keeps the thread awake by itself

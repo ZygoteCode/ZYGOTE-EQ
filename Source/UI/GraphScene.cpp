@@ -371,6 +371,15 @@ void GraphScene::glide (double now, double dt, const GraphState& s)
             a.attackMs = w.attackMs;
             a.releaseMs = w.releaseMs;
             a.sidechain = w.sidechain;
+            a.classic = w.classic;
+            a.autoTime = w.autoTime;
+            a.speed = w.speed;
+            a.spectral = w.spectral;
+            a.freeDetection = w.freeDetection;
+            log (a.steepness, w.steepness);
+            lin (a.offsetDb, w.offsetDb);
+            log (a.detectLowHz, w.detectLowHz);
+            log (a.detectHighHz, w.detectHighHz);
             if (! (old == a))
             {
                 curvesDirty = true;
@@ -399,10 +408,57 @@ void GraphScene::glide (double now, double dt, const GraphState& s)
         if (d != v.liveDb)
             curvesDirty = true;
         v.liveDb = d;
-        v.levelDb = meters.bandLevelDb[i].load (std::memory_order_relaxed);
-        v.thresholdDb = meters.bandThresholdDb[i].load (std::memory_order_relaxed);
+        v.actionDb = v.dynamic ? meters.bandActionDb[i].load (std::memory_order_relaxed) : 0.0f;
         dynamicNow = dynamicNow || v.liveDb != 0.0f;
+        // The two heights of the zone glide between the measurements of the audio thread.
+        const auto follow = [&] (float& value, float target, double tau) {
+            if (target <= -100.0f || value <= -100.0f || ! motion)
+                value = target;
+            else if (value != target)
+            {
+                value = target + (value - target) * (float) std::exp (-dt / tau);
+                if (std::abs (value - target) < 0.02f)
+                    value = target;
+                moving = true;
+            }
+        };
+        const float level = v.dynamic ? meters.bandLevelDb[i].load (std::memory_order_relaxed) : -120.0f, from = v.levelDb;
+        follow (v.levelDb, level, 0.012);
+        follow (v.thresholdDb, v.dynamic ? meters.bandThresholdDb[i].load (std::memory_order_relaxed) : -120.0f, 0.040);
+        if (v.dynamic && heardAudio)
+        {
+            // Where the level has been: it fades over four seconds, and a jump marks the way it took.
+            const auto fade = (float) std::exp (-dt / 4.0);
+            for (auto& h : v.heat)
+                h *= fade;
+            const auto bin = [] (float db) { return std::clamp ((int) ((db + 108.0f) / 1.5f), 0, kHeatBins - 1); };
+            if (level > -100.0f)
+            {
+                const int a = bin (from > -100.0f ? std::min (from, level) : level), b = bin (std::max (from, level));
+                for (int h = a; h <= b; ++h)
+                    v.heat[(std::size_t) h] += (float) dt / (float) (b - a + 1);
+            }
+        }
     }
+    traceTime += dt;
+    if (traceTime > 0.5)
+        traceTime = 0.5;
+    while (traceTime >= 0.025)
+    {
+        traceTime -= 0.025;
+        traceAt = (traceAt + 1) % Trace::kPoints;
+        for (int k = 0; k < kNumBands; ++k)
+        {
+            const auto i = (std::size_t) k;
+            auto& t = traces[i];
+            const auto at = (std::size_t) traceAt;
+            const bool on = bands[i].dynamic;
+            t.level[at] = on ? meters.bandLevelDb[i].load (std::memory_order_relaxed) : -120.0f;
+            t.start[at] = on ? meters.bandThresholdDb[i].load (std::memory_order_relaxed) : -120.0f;
+            t.action[at] = on ? bands[i].actionDb : 0.0f;
+        }
+    }
+    readBells();
 
     {
         const auto old = shownParameters.scale;
@@ -433,12 +489,42 @@ void GraphScene::glide (double now, double dt, const GraphState& s)
     }
 }
 
+void GraphScene::readBells()
+{
+    constexpr auto relaxed = std::memory_order_relaxed;
+    const auto& meters = processor.getMeters();
+    if (grid == nullptr || grid->fs != sampleRate)
+        grid = SpectralGrid::forRate (sampleRate);
+    bool wanted = false;
+    for (const auto& v : bands)
+        wanted = wanted || (v.dynamic && zoneFollowsSpectrum (v.shown));
+    for (int p = 0; p < kNumStereoModes; ++p)
+    {
+        const auto i = (std::size_t) p;
+        const bool on = wanted && meters.spectralActing[i].load (relaxed);
+        if (on != ringing[i])
+            curvesDirty = true;
+        ringing[i] = on;
+        if (! on)
+            continue;
+        dynamicNow = true;
+        for (std::size_t c = 0; c < bells[i].size(); ++c)
+            if (const float g = meters.spectralGainDb[i][c].load (relaxed); g != bells[i][c])
+            {
+                bells[i][c] = g;
+                curvesDirty = true;
+            }
+    }
+}
+
 void GraphScene::computeSamples (bool fir)
 {
     const double nyquist = 0.5 * sampleRate;
     std::vector<std::pair<float, double>> points; // x, exact frequency
-    points.reserve ((std::size_t) plane.width / 2 + 64);
-    const int n = std::max (2, (int) (plane.width / 2.0f) + 1);
+    points.reserve ((std::size_t) plane.width + 64);
+    // The bells of the spectral bands are narrow: a point on every pixel follows them.
+    const bool narrow = std::any_of (ringing.begin(), ringing.end(), [] (bool on) { return on; });
+    const int n = std::max (2, (int) (plane.width / (narrow ? 1.0f : 2.0f)) + 1);
     for (int i = 0; i < n; ++i)
     {
         const float x = plane.left + plane.width * (float) i / (float) (n - 1);
@@ -740,6 +826,34 @@ void GraphScene::computeCurves()
                 still += (float) fastPowerDb (product[(std::size_t) p][i]);
                 placedLive[(std::size_t) p][i] += still;
             }
+    // The spectral bands: every bell that plays, exactly as it plays. Those of the whole signal are heard in every part of it.
+    if (std::any_of (ringing.begin(), ringing.end(), [] (bool on) { return on; }))
+        for (int p = 0; p < kNumStereoModes; ++p)
+        {
+            if (! placedUsed[(std::size_t) p])
+                continue;
+            power.assign (n, 1.0);
+            bool any = false;
+            for (int part = 0; part <= p; part += std::max (p, 1))
+            {
+                if (! ringing[(std::size_t) part])
+                    continue;
+                for (int c = 0; c < grid->count; ++c)
+                    if (const float g = bells[(std::size_t) part][(std::size_t) c]; g != 0.0f)
+                    {
+                        const auto k = grid->polynomials (c, g);
+                        for (std::size_t i = 0; i < n; ++i)
+                        {
+                            const double s2 = halfSine[i];
+                            power[i] *= (k[0] + s2 * (k[1] + s2 * k[2])) / (k[3] + s2 * (k[4] + s2 * k[5]));
+                        }
+                        any = true;
+                    }
+            }
+            if (any)
+                for (std::size_t i = 0; i < n; ++i)
+                    placedLive[(std::size_t) p][i] += (float) fastPowerDb (power[i]);
+        }
     if (firShare > 0.0f)
         for (int p = 0; p < kNumStereoModes; ++p)
         {

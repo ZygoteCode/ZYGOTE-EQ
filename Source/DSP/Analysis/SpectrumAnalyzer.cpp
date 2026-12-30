@@ -106,4 +106,19 @@ double SpectrumAnalyzer::smoothedDb (double f, double octaveFraction, bool usePe
     return powerToDb (power);
 }
 
+double SpectrumAnalyzer::bandDb (double f, double octaves) const noexcept
+{
+    if (average.empty())
+        return kFloorDb;
+    constexpr double kHannNoiseBandwidth = 1.5, kReference = 1.0 / 12.0;
+    const double bin = f / binHz(), half = std::exp2 (0.5 * octaves);
+    auto below = [this] (double x) { // power of everything below bin position x; bin b covers b - 0.5 .. b + 0.5
+        x = std::clamp (x + 0.5, 0.0, (double) numBins());
+        const auto i = std::min ((std::size_t) x, average.size() - 1);
+        return prefixAverage[i] + (x - (double) i) * (prefixAverage[i + 1] - prefixAverage[i]);
+    };
+    const double lo = std::max (0.5, std::min (bin / half, bin - 1.5)), hi = std::min (0.5 * n, std::max (bin * half, bin + 1.5));
+    return powerToDb (std::max (0.0, below (hi) - below (lo)) / kHannNoiseBandwidth * std::min (1.0, kReference / octaves));
+}
+
 } // namespace zygote::eq::dsp

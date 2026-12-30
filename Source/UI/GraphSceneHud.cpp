@@ -62,6 +62,7 @@ void GraphScene::drawHud (double dt, const GraphState& s)
         else
             hudBox = b;
         hudItems = s.hudItems;
+        hudBand = s.focus;
         hudColour = s.focus >= 0 ? colourAt (bands[(std::size_t) s.focus].shown.frequency) : kInk;
     }
     if (hudAlpha <= 0.01f)
@@ -82,7 +83,7 @@ void GraphScene::drawHud (double dt, const GraphState& s)
         const auto b = item.box.translated (x, y);
         const bool hot = wanted && (int) i == s.hudHot;
         const float cx = b.getCentreX(), cy = b.getCentreY();
-        if (hot)
+        if (hot && item.kind != HudKind::Trace)
             d.roundedRect (b.getX() + 1.0f, b.getY() + 1.0f, b.getWidth() - 2.0f, b.getHeight() - 2.0f, 6.0f, kWhite.alpha (0.13f * a), kWhite.alpha (0.08f * a));
         const auto bright = kWhite.alpha ((hot ? 1.0f : 0.93f) * a), quiet = kInk.alpha ((hot ? 0.95f : 0.66f) * a);
         const float base = cy + 4.6f;
@@ -101,9 +102,26 @@ void GraphScene::drawHud (double dt, const GraphState& s)
                 break;
             }
             case HudKind::Power: powerIcon (d, cx, cy, 5.2f, 1.7f, item.on ? hudColour.mix (kWhite, 0.45f).alpha (a) : kInk.alpha ((hot ? 0.8f : 0.40f) * a)); break;
-            case HudKind::Solo: headphoneIcon (d, cx, cy - 1.0f, 5.4f, 1.6f, item.on ? Rgba { 1.0f, 0.86f, 0.35f, a } : quiet); break;
+            case HudKind::Solo:
+            {
+                // What is heard: the band, what makes it move (an ear to the left), what it changes (a triangle).
+                const auto ink = item.on ? Rgba { 1.0f, 0.86f, 0.35f, a } : quiet;
+                const auto mode = static_cast<Listening::Mode> (item.value);
+                headphoneIcon (d, cx, cy - 1.0f, 5.4f, 1.6f, ink);
+                if (mode == Listening::Mode::Trigger)
+                    d.disc ({ cx, cy + 2.4f }, 1.9f, ink);
+                else if (mode == Listening::Mode::Change)
+                    d.triangle ({ cx - 2.6f, cy + 4.4f }, { cx, cy - 0.2f }, { cx + 2.6f, cy + 4.4f }, ink, ink, ink);
+                break;
+            }
+            case HudKind::Trace:
+                if (hudBand >= 0)
+                    drawTrace (b, hudBand, a);
+                break;
             case HudKind::Delete: crossIcon (d, cx, cy, 4.2f, 1.6f, hot ? Rgba { 1.0f, 0.42f, 0.40f, a } : quiet); break;
             case HudKind::Range:
+            case HudKind::Spectral:
+            case HudKind::Update:
                 d.text (Font::Small, item.text, cx, base - 0.4f, item.on ? hudColour.mix (kWhite, 0.45f).alpha (a) : quiet, Align::Centre);
                 break;
             case HudKind::Sidechain:
@@ -112,6 +130,61 @@ void GraphScene::drawHud (double dt, const GraphState& s)
             default: d.text (Font::Small, item.text, cx, base - 0.4f, item.kind == HudKind::Note ? quiet : kInk.mix (kWhite, 0.5f).alpha ((hot ? 1.0f : 0.80f) * a), Align::Centre); break;
         }
     }
+}
+
+void GraphScene::drawTrace (juce::Rectangle<float> box, int band, float a)
+{
+    // Level (filled), threshold (line), what the band did (from the top, over its range): the last four and a half seconds.
+    auto& d = out->overlay;
+    const auto& t = traces[(std::size_t) band];
+    const auto& v = bands[(std::size_t) band];
+    const auto b = box.reduced (4.0f, 2.0f);
+    const float x0 = b.getX(), w = b.getWidth(), top = b.getY(), h = b.getHeight(), bottom = b.getBottom();
+    d.roundedRect (x0, top, w, h, 4.0f, Rgba { 0.0f, 0.0f, 0.0f, 0.30f * a }, Rgba { 0.0f, 0.0f, 0.0f, 0.42f * a });
+    constexpr int n = Trace::kPoints;
+    // The scale follows the level: 36 dB, with the loudest moment near the top and room for the start line.
+    float high = -200.0f;
+    for (int i = 0; i < n; ++i)
+        high = std::max (high, t.level[(std::size_t) i]);
+    if (high < -100.0f)
+        return;
+    const float start1 = t.start[(std::size_t) traceAt], ceiling = std::max (high + 3.0f, std::min (start1 + 3.0f, high + 15.0f)), span = 36.0f, range = (float) std::max (0.5, std::abs (v.shown.rangeDb * shownParameters.scale));
+    std::vector<Pt> level, start, action;
+    std::vector<float> floor, roof;
+    const auto y = [&] (float db) { return std::clamp (bottom - h * (db - ceiling + span) / span, top, bottom); };
+    for (int i = 0; i < n; ++i)
+    {
+        const auto k = (std::size_t) ((traceAt + 1 + i) % n);
+        const float x = x0 + w * (float) i / (float) (n - 1);
+        level.push_back ({ x, y (t.level[k]) });
+        floor.push_back (bottom);
+        if (t.start[k] > -100.0f)
+            start.push_back ({ x, y (t.start[k]) });
+        action.push_back ({ x, top + (h - 3.0f) * std::clamp (std::abs (t.action[k]) / range, 0.0f, 1.0f) });
+        roof.push_back (top);
+    }
+    const auto c = hudColour;
+    std::vector<Rgba> fill ((std::size_t) n), low ((std::size_t) n), done ((std::size_t) n), none ((std::size_t) n);
+    for (int i = 0; i < n; ++i)
+    {
+        const auto k = (std::size_t) i;
+        const float age = 0.25f + 0.75f * (float) i / (float) (n - 1);
+        fill[k] = c.mix (kInk, 0.55f).alpha (0.34f * age * a);
+        low[k] = c.mix (kInk, 0.55f).alpha (0.10f * age * a);
+        done[k] = c.alpha (0.62f * age * a);
+        none[k] = c.alpha (0.18f * age * a);
+    }
+    d.between (level.data(), floor.data(), n, fill.data(), low.data());
+    d.between (action.data(), roof.data(), n, done.data(), none.data());
+    if (start.size() > 1)
+    {
+        const auto ink = kWhite.alpha (0.55f * a);
+        d.dashes (start.data(), (int) start.size(), 1.0f, 3.0f, 3.0f, 0.0f, ink);
+    }
+    const auto ink = c.mix (kWhite, 0.45f).alpha (0.95f * a);
+    d.line (action.data(), n, 1.3f, &ink, false);
+    if (std::abs (v.actionDb) > 0.05f)
+        d.text (Font::Tiny, text::decibels (v.actionDb), x0 + w - 5.0f, bottom - 4.0f, kWhite.alpha (0.9f * a), Align::Right);
 }
 
 void GraphScene::drawWheel (double, double dt, const GraphState& s)
@@ -212,23 +285,32 @@ void GraphScene::drawMeters (double, double dt, const GraphState& s)
         if (hold > kLow)
             d.rect (x, y (hold) - 1.0f, w, 1.6f, tone (hold).mix (kWhite, 0.3f).alpha (output ? 1.0f : 0.6f));
     };
-    const float right = m.getRight() - 7.0f;
+    // Input at the left, the scale, output at the right; the half under the hand is lit: each one sets its own gain.
+    const float right = m.getRight() - 7.0f, left = m.getX() + 6.0f;
+    ease (inputHover, s.hoverPart == Part::MeterIn ? 1.0f : 0.0f, dt, 0.05);
+    ease (outputHover, s.hoverPart == Part::Meter ? 1.0f : 0.0f, dt, 0.05);
+    if (inputHover > 0.01f)
+        d.roundedRect (left - 3.0f, top - 5.0f, 15.0f, span + 10.0f, 4.0f, kWhite.alpha (0.10f * inputHover), kWhite.alpha (0.05f * inputHover));
+    if (outputHover > 0.01f)
+        d.roundedRect (right - 20.0f, top - 5.0f, 23.0f, span + 10.0f, 4.0f, kWhite.alpha (0.10f * outputHover), kWhite.alpha (0.05f * outputHover));
     bar (right - 8.0f, 8.0f, 3, true);
     bar (right - 17.0f, 8.0f, 2, true);
-    bar (right - 23.0f, 3.0f, 1, false);
-    bar (right - 27.0f, 3.0f, 0, false);
+    bar (left, 4.0f, 0, false);
+    bar (left + 5.0f, 4.0f, 1, false);
     for (const int db : { 0, -6, -12, -24, -36, -48 })
-        d.text (Font::Tiny, db == 0 ? juce::String ("0") : juce::String::charToString (0x2212) + juce::String (-db), right - 31.0f, y ((float) db) + 4.0f, kInk.alpha (db == 0 ? 0.55f : 0.34f), Align::Right);
+        d.text (Font::Tiny, db == 0 ? juce::String ("0") : juce::String::charToString (0x2212) + juce::String (-db), right - 20.0f, y ((float) db) + 4.0f, kInk.alpha (db == 0 ? 0.55f : 0.34f), Align::Right);
+    if (std::abs (live.inputGainDb) > 0.04)
+        d.text (Font::Tiny, juce::String (live.inputGainDb > 0.0 ? "+" : juce::String::charToString (0x2212)) + juce::String (std::abs (live.inputGainDb), 1), left + 4.5f, m.getY() + 19.0f, kInk.alpha (0.90f), Align::Centre);
     const bool over = peakDb > 0.0f;
     const auto peakText = peakDb > -100.0f ? (peakDb < 0.0f ? juce::String::charToString (0x2212) : juce::String()) + juce::String (std::abs (peakDb), 1) : juce::String::charToString (0x2212) + juce::String::charToString (0x221e);
-    d.text (Font::Small, peakText, m.getCentreX() + 1.0f, m.getY() + 19.0f, over ? high.bright (1.15f) : kWhite.alpha (0.80f), Align::Centre);
+    d.text (Font::Small, peakText, right - 9.0f, m.getY() + 19.0f, over ? high.bright (1.15f) : kWhite.alpha (0.80f), Align::Centre);
     if (over)
-        d.softLight ({ m.getCentreX(), m.getY() + 15.0f }, 30.0f, high.alpha (0.45f));
-    d.text (Font::Small, loudness > -70.0f ? juce::String::charToString (0x2212) + juce::String (std::abs (loudness), 1) : juce::String ("--"), m.getCentreX() + 1.0f, m.getBottom() - 16.0f, kWhite.alpha (0.80f), Align::Centre);
-    d.text (Font::Tiny, "LUFS", m.getCentreX() + 1.0f, m.getBottom() - 4.0f, kInk.alpha (0.42f), Align::Centre);
+        d.softLight ({ right - 9.0f, m.getY() + 15.0f }, 30.0f, high.alpha (0.45f));
+    d.text (Font::Small, loudness > -70.0f ? juce::String::charToString (0x2212) + juce::String (std::abs (loudness), 1) : juce::String ("--"), right - 13.0f, m.getBottom() - 16.0f, kWhite.alpha (0.80f), Align::Centre);
+    d.text (Font::Tiny, "LUFS", right - 13.0f, m.getBottom() - 4.0f, kInk.alpha (0.42f), Align::Centre);
 
     // With the mouse on it: every reading.
-    ease (meterAlpha, s.hoverPart == Part::Meter && ! s.help && ! s.wheel ? 1.0f : 0.0f, dt, 0.05);
+    ease (meterAlpha, (s.hoverPart == Part::Meter || s.hoverPart == Part::MeterIn) && ! s.help && ! s.wheel ? 1.0f : 0.0f, dt, 0.05);
     if (meterAlpha <= 0.01f)
         return;
     const auto& r = processor.getMeters();
@@ -243,7 +325,7 @@ void GraphScene::drawMeters (double, double dt, const GraphState& s)
     };
     const Line lines[] { { "LUFS", "in", "out" }, { "momentary", lufs (r.inMomentary), lufs (r.outMomentary) }, { "short term", lufs (r.inShortTerm), lufs (r.outShortTerm) },
                          { "integrated", lufs (r.inIntegrated), lufs (r.outIntegrated) }, { "true peak", {}, peakDb > -100.0f ? (peakDb < 0.0f ? minus : juce::String ("+")) + juce::String (std::abs (peakDb), 1) + " dB" : juce::String ("--") },
-                         { "output gain", {}, text::decibels (live.outputGainDb) }, { "auto gain", {}, live.gainComp == GainCompMode::Off ? juce::String ("off") : text::decibels (r.gainCompDb.load (std::memory_order_relaxed)) } };
+                         { "gain", text::decibels (live.inputGainDb), text::decibels (live.outputGainDb) }, { "auto gain", {}, live.gainComp == GainCompMode::Off ? juce::String ("off") : text::decibels (r.gainCompDb.load (std::memory_order_relaxed)) } };
     constexpr float kWidth = 196.0f, kRow = 19.0f;
     const float h = kRow * (float) std::size (lines) + 14.0f, x = m.getX() - kWidth - 10.0f, y0 = std::clamp (s.mouse.y - 0.5f * h, m.getY() + 6.0f, m.getBottom() - h - 6.0f), a = smooth (meterAlpha);
     out->glass.roundedRect (x, y0, kWidth, h, 11.0f, kGlassTop.alpha (a), kGlassBottom.alpha (a));
@@ -377,14 +459,22 @@ void GraphScene::drawTexts (double now, double dt, const GraphState& s)
         const auto& l = s.listening;
         juce::String t = l.mode == Listening::Mode::Delta ? juce::String ("listening to what the equalizer changes") : "listening around " + text::hertz (l.frequency);
         double f = l.frequency, q = l.q;
-        if (l.mode == Listening::Mode::Band && l.band >= 0)
+        const bool one = l.band >= 0 && (l.mode == Listening::Mode::Band || l.mode == Listening::Mode::Trigger || l.mode == Listening::Mode::Change);
+        if (one)
         {
             const auto& b = bands[(std::size_t) l.band].shown;
-            t = "listening to the band at " + text::hertz (b.frequency);
+            const auto place = text::hertz (b.frequency);
+            t = l.mode == Listening::Mode::Band ? "listening to the band at " + place
+                                                : (l.mode == Listening::Mode::Trigger ? "listening to what moves the band at " + place : "listening to what the band at " + place + " changes");
             f = b.frequency;
             q = b.q;
+            if (l.mode == Listening::Mode::Trigger && detectsElsewhere (b))
+            {
+                f = detectionHz (b);
+                q = qFromEdgeRatio (std::sqrt (std::max (1.05, b.detectHighHz / b.detectLowHz)));
+            }
         }
-        if (l.mode != Listening::Mode::Delta)
+        if (l.mode != Listening::Mode::Delta && l.mode != Listening::Mode::Change)
         {
             const double r = edgeRatio (std::max (0.3, q));
             const float x0 = std::max (plane.left, plane.x (f / r)), x1 = std::min (plane.right(), plane.x (f * r));
@@ -433,30 +523,41 @@ void GraphScene::drawHelp (double dt, const GraphState& s)
         { "CREATE",
           { { "Double-click the graph", "a new band; its shape follows the place" },
             { "Pull the curve", "a new bell that follows the hand" },
+            { "Alt + pull the curve", "a bell that moves with the music" },
             { "Pull a peak of the spectrum", "a cut as wide as that peak" },
             { "D, then draw", "a curve by hand: the bands follow it" } } },
         { "SHAPE",
           { { "Drag a point", "frequency and gain (cuts: resonance)" },
             { "Wheel", "width of a band, slope of a cut" },
-            { "Ctrl + wheel, Alt + wheel", "gain, dynamic range" },
-            { "Side handles, arrow handle", "width, dynamic range" },
+            { "Ctrl + wheel", "gain" },
+            { "Side handles", "width" },
             { "Shift, Alt while dragging", "fine steps, one direction only" },
-            { "Right-click", "the wheel: shape, placement, slope and more" },
+            { "Right-click", "the wheel: shape, placement and more" },
             { "Double-click a point or a value", "type it: 2k, A4, +3.5" } } },
-    };
-    static const Block right[] {
         { "SELECT",
           { { "Click, Ctrl + click, drag a box", "one, more, all inside the box" },
             { "Ctrl + A, C, X, V, D", "all, copy, cut, paste, duplicate" },
             { "Alt + click", "switch a band off and on" },
-            { "Delete, or drop it outside", "remove" },
-            { "Ctrl + Z, Ctrl + Y", "undo, redo" } } },
+            { "Delete, or drop it outside", "remove" } } },
+    };
+    static const Block right[] {
+        { "MOVE WITH THE MUSIC",
+          { { "Arrow handle, Alt + wheel", "how far a band moves" },
+            { "Ctrl + Alt + wheel", "always becomes only when it acts" },
+            { "Solid line on the spectrum", "where it starts to act" },
+            { "Dashed line", "where its whole range is in use" },
+            { "Sides of the zone", "what it listens to" },
+            { "Right-click, Spectral", "only what stands out moves" } } },
         { "LISTEN",
-          { { "Alt + hold on the empty graph", "only what is around the mouse" }, { "Middle button on a point", "only what that band acts on" } } },
+          { { "Alt + hold on the empty graph", "only what is around the mouse" },
+            { "Middle button on a point", "only what that band acts on" },
+            { "Headphones, again and again", "the band, what moves it, what it changes" } } },
         { "VIEW",
           { { "Wheel on the frequency scale", "zoom; drag it to move" },
             { "Wheel on the gain scale", "from 3 to 30 dB" },
+            { "Wheel on the meters", "input gain, output gain" },
             { "Double-click a scale", "the whole view again" },
+            { "Ctrl + Z, Ctrl + Y", "undo, redo" },
             { "H, or ?", "this page" } } },
     };
     auto& g = out->glass;
@@ -464,11 +565,15 @@ void GraphScene::drawHelp (double dt, const GraphState& s)
     const float a = smooth (helpAlpha);
     g.rect (0.0f, 0.0f, s.width, s.height, Rgba { 0.015f, 0.018f, 0.028f, 0.88f * a });
     const float column = std::min (450.0f, 0.46f * s.width), gap = 36.0f, x0 = 0.5f * s.width - column - 0.5f * gap, x1 = 0.5f * s.width + 0.5f * gap;
+    // As tall as it needs, closer together in a small window.
+    const float row = std::clamp ((s.height - 74.0f - 24.0f - 3.0f * 34.0f) / 17.0f, 16.0f, 22.0f), gap2 = 0.9f * row, whole = 3.0f * (29.0f + gap2) + 16.0f * row;
+    const float first = std::max (66.0f, 0.5f * (s.height - whole) + 26.0f);
     auto draw = [&] (const Block* blocks, std::size_t count, float x) {
-        float y = std::max (74.0f, 0.5f * s.height - 200.0f) + (1.0f - a) * 14.0f;
+        float y = first + (1.0f - a) * 14.0f;
         for (std::size_t b = 0; b < count; ++b)
         {
-            const auto tone = colourAt (b == 0 ? (x < x1 - 1.0f ? 60.0 : 2500.0) : (b == 1 ? (x < x1 - 1.0f ? 400.0 : 7000.0) : 14000.0));
+            const bool second = x > x1 - 1.0f;
+            const auto tone = colourAt (b == 0 ? (second ? 2500.0 : 60.0) : (b == 1 ? (second ? 7000.0 : 400.0) : (second ? 14000.0 : 1100.0)));
             d.text (Font::Strong, blocks[b].title, x, y, tone.mix (kWhite, 0.25f).alpha (a));
             y += 9.0f;
             d.rectSides (x, y, column, 1.0f, tone.alpha (0.7f * a), tone.alpha (0.0f));
@@ -477,12 +582,13 @@ void GraphScene::drawHelp (double dt, const GraphState& s)
             {
                 d.text (Font::Body, l.what, x, y, kWhite.alpha (0.95f * a));
                 d.text (Font::Body, l.does, x + 0.475f * column, y, kInk.alpha (0.72f * a));
-                y += 22.0f;
+                y += row;
             }
-            y += 20.0f;
+            y += gap2;
         }
     };
-    d.text (Font::Title, "Everything happens on the graph", 0.5f * s.width, std::max (74.0f, 0.5f * s.height - 200.0f) - 32.0f, kWhite.alpha (a), Align::Centre);
+    if (first > 90.0f)
+        d.text (Font::Title, "Everything happens on the graph", 0.5f * s.width, first - 32.0f, kWhite.alpha (a), Align::Centre);
     draw (left, std::size (left), x0);
     draw (right, std::size (right), x1);
 }

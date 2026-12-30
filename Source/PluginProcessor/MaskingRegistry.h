@@ -10,8 +10,8 @@
 
 namespace zygote::eq
 {
-/** Instances of ZYGOTE EQ in one host process publish their output spectrum here (1/6-octave bands, about
-    4 times a second, from their service thread), so each instance can show where another one covers it
+/** Instances of ZYGOTE EQ in one host process publish their output spectrum here (1/6-octave bands on the scale of the
+    graph, SpectrumAnalyzer::bandDb, about 4 times a second, from their service thread), so each instance can show where another one covers it
     (masking). Process-wide and thread-safe; hosts that run every plug-in in its own process (sandboxing)
     simply show no other instance. */
 class MaskingRegistry
