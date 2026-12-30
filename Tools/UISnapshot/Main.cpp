@@ -19,6 +19,9 @@
 
 /** HiddenDesktop.cpp: runs this program again, with one more argument, on a desktop nobody sees. */
 int runOnHiddenDesktop (const char* marker, int timeoutSeconds);
+/** RealMouse.cpp: a Windows mouse message. */
+void postMouse (void* window, char kind, int x, int y);
+bool answerForWindow (void* window, void* module);
 
 using namespace zygote::eq;
 
@@ -207,6 +210,26 @@ int main (int argc, char** argv)
             ms = editor->graph().millisecondsPerFrame();
             juce::MessageManager::getInstance()->stopDispatchLoop();
         });
+        if (state == "gpu_mouse")
+        {
+            // Real messages, with the inside of the plug-in in view.
+            auto* w = editor->getWindowHandle();
+            auto say = [&] (const char* what) {
+                const auto& s = editor->graph().interaction().state();
+                std::printf ("%-18s part %d band %d used %d mouse %.0f %.0f inside %d down %d wheel %d\n", what, (int) s.hoverPart, s.hoverBand, processor.getBandModel().numUsed(), s.mouse.x, s.mouse.y,
+                             (int) s.mouseInside, (int) s.mouseDown, (int) s.wheel);
+            };
+            int at = 1600;
+            auto later = [&] (std::function<void()> f) { juce::Timer::callAfterDelay (at += 40, std::move (f)); };
+            answerForWindow (w, nullptr);
+            later ([=] { postMouse (w, 'm', 700, 150); });
+            later ([=] { say ("move"); postMouse (w, 'd', 700, 150); });
+            later ([=] { say ("down"); postMouse (w, 'u', 700, 150); });
+            later ([=] { say ("up"); postMouse (w, 'd', 700, 150); });
+            later ([=] { say ("down"); postMouse (w, 'u', 700, 150); });
+            later ([=] { say ("up"); });
+            later ([=] { say ("after"); });
+        }
         juce::MessageManager::getInstance()->runDispatchLoop();
         std::printf ("%s | %.0f pictures per second, %.2f ms each | gpu %d\n", editor->graph().getGraphicsInfo().toRawUTF8(), rate, ms, (int) editor->graph().isUsingGpu());
         run = false;

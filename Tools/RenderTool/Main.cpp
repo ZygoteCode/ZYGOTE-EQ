@@ -1,22 +1,20 @@
-// zygote_eq_render - offline access to the ZYGOTE EQ DSP for the Python validation harness.
+// zygote_eq_render - offline access to the ZYGOTE EQ engine for the Python validation (Research/Python).
 //
 //   zygote_eq_render <out-prefix> [options]
-//     --fs <Hz>                 sample rate (default 48000)
-//     --len <samples>           impulse-response length (default 65536)
-//     --layout 10|15|31         band layout (default 31)
-//     --mode classic|precision|musical
-//     --gains g1,g2,...         slider gains in dB (as many as the layout has bands)
-//     --width <x> --scale <x>   musical width, curve scale
-//     --hp <Hz>,<dB/oct>        enable the high-pass filter
-//     --lp <Hz>,<dB/oct>        enable the low-pass filter
+//     --band <shape>,<Hz>,<dB>,<Q>[,<dB/oct>[,<placement>]]   one free band; repeat for more (shape and placement
+//                                                             as in the presets: "High Shelf", "Mid")
+//     --model sum|proportional|exact   --phase zero|natural|linear   --quality <index>   --scale <x>
+//     --fs <Hz>    sample rate (default 48000)      --len <samples>   impulse response length (default 65536)
 //
-// Writes <out-prefix>.json (the solved band filters and the solver diagnostics) and
-// <out-prefix>_ir.npy (impulse response of the real audio path, float64, mono).
+//   zygote_eq_render --batch <in> <out>
+//     every line of <in> is one setting, "<fs> <bands separated by ;>"; every line of <out> the magnitude (dB) of the real
+//     audio path at 160 frequencies from 12 Hz to 0.497 fs, "f:dB f:dB ..."
+//
+// Writes <out-prefix>_ir.npy: the impulse response of the real audio path (float64, left channel).
 
 #include "DSP/EqProcessor.h"
 
 #include <cstdio>
-#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -45,58 +43,96 @@ bool writeNpy (const std::string& path, const std::vector<double>& data)
     return (bool) f;
 }
 
-std::vector<double> parseList (const std::string& s)
+std::vector<std::string> split (const std::string& s, char by)
 {
-    std::vector<double> v;
+    std::vector<std::string> v;
     std::stringstream ss (s);
     std::string item;
-    while (std::getline (ss, item, ','))
-        if (! item.empty())
-            v.push_back (std::stod (item));
+    while (std::getline (ss, item, by))
+        v.push_back (item);
     return v;
 }
-} // namespace
 
-/** Batch solve: each input line is "<layout> <mode> <fs> <g1,g2,...>"; each output line is a JSON
-    object with the solved filter gains and Q and the solver diagnostics (no audio rendering). */
-static int runBatch (const std::string& inPath, const std::string& outPath)
+bool parseBand (const std::string& text, BandSettings& b)
+{
+    const auto v = split (text, ',');
+    if (v.size() < 4)
+        return false;
+    b = {};
+    b.used = true;
+    bool known = false;
+    for (int s = 0; s < kNumBandShapes; ++s)
+        if (v[0] == bandShapeName (static_cast<BandShape> (s)))
+        {
+            b.shape = static_cast<BandShape> (s);
+            known = true;
+        }
+    b.frequency = std::stod (v[1]);
+    b.gainDb = std::stod (v[2]);
+    b.q = std::stod (v[3]);
+    if (v.size() > 4)
+        b.slope = std::stoi (v[4]);
+    if (v.size() > 5)
+        for (int m = 0; m < kNumStereoModes; ++m)
+            if (v[5] == stereoModeName (static_cast<StereoMode> (m)))
+                b.placement = static_cast<StereoMode> (m);
+    return known;
+}
+
+/** Left output for an impulse on both channels, settled filters. */
+std::vector<double> impulse (const EqParameters& p, double fs, int length)
+{
+    EqProcessor eq;
+    eq.setParameters (p);
+    eq.prepare (fs, 4096, 2);
+    std::vector<float> l ((std::size_t) length, 0.0f), r ((std::size_t) length, 0.0f);
+    l[0] = r[0] = 1.0f;
+    for (int s = 0; s < length; s += 4096)
+    {
+        float* ch[2] = { l.data() + s, r.data() + s };
+        eq.process (ch, 2, std::min (4096, length - s));
+    }
+    return { l.begin(), l.end() };
+}
+
+int runBatch (const std::string& inPath, const std::string& outPath)
 {
     std::ifstream in (inPath);
     std::ofstream out (outPath);
     if (! in || ! out)
         return 1;
-    out.precision (17);
-    GraphicSolver solver;
+    out.precision (10);
+    constexpr int kOrder = 17;
+    RealFft fft (kOrder);
+    std::vector<std::complex<double>> bins ((std::size_t) fft.size() / 2 + 1);
     std::string line;
     int count = 0;
     while (std::getline (in, line))
     {
-        if (line.empty())
+        const auto space = line.find (' ');
+        if (space == std::string::npos)
             continue;
-        std::stringstream ss (line);
-        std::string layoutStr, modeStr, gainsStr;
-        double fs = 48000.0;
-        ss >> layoutStr >> modeStr >> fs >> gainsStr;
-        const auto layout = layoutStr == "10" ? LayoutId::Octave10 : (layoutStr == "15" ? LayoutId::TwoThirds15 : LayoutId::Third31);
-        const auto mode = modeStr == "classic" ? BandMode::Classic : (modeStr == "musical" ? BandMode::Musical : BandMode::Precision);
-        const auto gains = parseList (gainsStr);
-        std::array<double, kMaxBands> sliders {};
-        for (std::size_t b = 0; b < gains.size() && b < sliders.size(); ++b)
-            sliders[b] = gains[b];
-        const auto set = solver.solve (layout, mode, sliders.data(), 1.0, fs);
-        out << "{\"iterations\": " << set.iterations << ", \"maxCentreErrorDb\": " << set.maxCentreErrorDb
-            << ", \"clamped\": " << (set.clamped ? "true" : "false") << ", \"gainDb\": [";
-        for (int b = 0; b < set.numBands; ++b)
-            out << set.gainDb[(std::size_t) b] << (b + 1 < set.numBands ? ", " : "");
-        out << "], \"q\": [";
-        for (int b = 0; b < set.numBands; ++b)
-            out << set.q[(std::size_t) b] << (b + 1 < set.numBands ? ", " : "");
-        out << "]}\n";
+        const double fs = std::stod (line.substr (0, space));
+        EqParameters p;
+        std::size_t k = 0;
+        for (const auto& b : split (line.substr (space + 1), ';'))
+            if (k >= kNumBands || ! parseBand (b, p.bands[k++]))
+                return 2;
+        auto ir = impulse (p, fs, fft.size());
+        fft.forward (ir.data(), bins.data());
+        for (int i = 0; i < 160; ++i)
+        {
+            const double f = 12.0 * std::pow (0.497 * fs / 12.0, i / 159.0);
+            const auto bin = (std::size_t) std::lround (f * fft.size() / fs); // exactly on a bin: no interpolation
+            out << (i > 0 ? " " : "") << (double) bin * fs / fft.size() << ":" << 20.0 * std::log10 (std::max (std::abs (bins[bin]), 1.0e-12));
+        }
+        out << "\n";
         ++count;
     }
-    std::printf ("solved %d settings\n", count);
+    std::printf ("rendered %d settings\n", count);
     return out ? 0 : 1;
 }
+} // namespace
 
 int main (int argc, char** argv)
 {
@@ -104,60 +140,29 @@ int main (int argc, char** argv)
         return runBatch (argv[2], argv[3]);
     if (argc < 2)
     {
-        std::printf ("usage: zygote_eq_render <out-prefix> [--fs Hz] [--len n] [--layout 10|15|31] [--mode classic|precision|musical]\n"
-                     "                        [--gains g1,g2,...] [--width x] [--scale x] [--hp Hz,slope] [--lp Hz,slope]\n");
+        std::printf ("usage: zygote_eq_render <out-prefix> --band <shape>,<Hz>,<dB>,<Q>[,<dB/oct>[,<placement>]] [--band ...]\n"
+                     "                        [--model sum|proportional|exact] [--phase zero|natural|linear] [--quality n] [--scale x] [--fs Hz] [--len n]\n"
+                     "       zygote_eq_render --batch <in> <out>\n");
         return 2;
     }
     const std::string out = argv[1];
     double fs = 48000.0;
-    int len = 65536;
+    int len = 65536, bands = 0;
     EqParameters p;
-    std::vector<double> gains;
     for (int i = 2; i + 1 < argc; i += 2)
     {
         const std::string key = argv[i], value = argv[i + 1];
         if (key == "--fs") fs = std::stod (value);
         else if (key == "--len") len = std::stoi (value);
-        else if (key == "--layout") p.layout = value == "10" ? LayoutId::Octave10 : (value == "15" ? LayoutId::TwoThirds15 : LayoutId::Third31);
-        else if (key == "--mode") p.mode = value == "classic" ? BandMode::Classic : (value == "musical" ? BandMode::Musical : BandMode::Precision);
-        else if (key == "--gains") gains = parseList (value);
-        else if (key == "--width") p.width = std::stod (value);
         else if (key == "--scale") p.scale = std::stod (value);
-        else if (key == "--hp") { const auto v = parseList (value); p.hpOn = true; p.hpFreq = v.at (0); p.hpSlope = (int) v.at (1); }
-        else if (key == "--lp") { const auto v = parseList (value); p.lpOn = true; p.lpFreq = v.at (0); p.lpSlope = (int) v.at (1); }
-        else { std::fprintf (stderr, "unknown option %s\n", key.c_str()); return 2; }
+        else if (key == "--model") p.model = value == "exact" ? GainModel::Exact : (value == "proportional" ? GainModel::Proportional : GainModel::Sum);
+        else if (key == "--phase") p.phase = value == "linear" ? PhaseMode::Linear : (value == "natural" ? PhaseMode::Natural : PhaseMode::Minimum);
+        else if (key == "--quality") p.linearQuality = static_cast<LinearQuality> (std::stoi (value));
+        else if (key == "--band" && bands < kNumBands && parseBand (value, p.bands[(std::size_t) bands])) ++bands;
+        else { std::fprintf (stderr, "cannot read %s %s\n", key.c_str(), value.c_str()); return 2; }
     }
-    auto& set = p.gains[(std::size_t) static_cast<int> (p.layout)];
-    for (std::size_t b = 0; b < gains.size() && b < set.size(); ++b)
-        set[b] = gains[b];
-
-    EqProcessor eq;
-    eq.setParameters (p);
-    eq.prepare (fs, 4096, 1);
-    std::vector<float> buffer ((std::size_t) len, 0.0f);
-    buffer[0] = 1.0f;
-    for (int s = 0; s < len; s += 4096)
-    {
-        float* ch[1] = { buffer.data() + s };
-        eq.process (ch, 1, std::min (4096, len - s));
-    }
-    std::vector<double> ir (buffer.begin(), buffer.end());
-    if (! writeNpy (out + "_ir.npy", ir))
+    if (! writeNpy (out + "_ir.npy", impulse (p, fs, len)))
         return 1;
-
-    GraphicSolver solver;
-    const auto design = makeDesign (p, fs, solver);
-    std::ofstream j (out + ".json");
-    j.precision (17);
-    j << "{\n  \"fs\": " << fs << ",\n  \"mode\": \"" << bandModeName (p.mode) << "\",\n  \"numBands\": " << design.bands.numBands
-      << ",\n  \"iterations\": " << design.bands.iterations << ",\n  \"maxCentreErrorDb\": " << design.bands.maxCentreErrorDb
-      << ",\n  \"clamped\": " << (design.bands.clamped ? "true" : "false") << ",\n  \"bands\": [\n";
-    for (int b = 0; b < design.bands.numBands; ++b)
-        j << "    {\"centreHz\": " << design.bands.centreHz[(std::size_t) b] << ", \"q\": " << design.bands.q[(std::size_t) b]
-          << ", \"gainDb\": " << design.bands.gainDb[(std::size_t) b] << ", \"sliderDb\": " << set[(std::size_t) b] * p.scale << "}"
-          << (b + 1 < design.bands.numBands ? ",\n" : "\n");
-    j << "  ],\n  \"hp\": " << (p.hpOn ? "[" + std::to_string (p.hpFreq) + ", " + std::to_string (p.hpSlope) + "]" : "null")
-      << ",\n  \"lp\": " << (p.lpOn ? "[" + std::to_string (p.lpFreq) + ", " + std::to_string (p.lpSlope) + "]" : "null") << "\n}\n";
-    std::printf ("wrote %s.json and %s_ir.npy (%d samples)\n", out.c_str(), out.c_str(), len);
-    return j ? 0 : 1;
+    std::printf ("wrote %s_ir.npy (%d bands, %d samples)\n", out.c_str(), bands, len);
+    return 0;
 }

@@ -189,19 +189,19 @@ void GraphView::renderOpenGL()
     juce::gl::glGetIntegerv (juce::gl::GL_VIEWPORT, view);
     if (view[2] <= 0 || view[3] <= 0 || local.width < 10.0f)
         return;
-    grab (view[2], view[3]);
     {
         const std::lock_guard<std::mutex> guard (sceneLock);
         scene.frame (now, local, p->frame, scale);
         still = scene.isMoving() ? 0 : still + 1;
     }
+    grab (view[2], view[3], scale, p->frame);
     renderer.render (context.getFrameBufferID(), view[2], view[3], (float) view[2] / scale, (float) view[3] / scale, p->frame);
     frameMs = frameMs.load() + 0.05 * (1000.0 * (seconds() - now) - frameMs.load());
     resting = still > 40;
     countFrame (now);
 }
 
-void GraphView::grab (int w, int h)
+void GraphView::grab (int w, int h, float scale, const render::Frame& frame)
 {
     std::function<void (juce::Image)> receiver;
     {
@@ -210,12 +210,23 @@ void GraphView::grab (int w, int h)
     }
     if (! receiver)
         return;
-    // The front buffer: the last complete picture, with the components over the graph.
+    // The same picture once more, into a buffer of its own: what is on a window or on the screen is never read.
+    using namespace juce::gl;
+    GLuint texture = 0, buffer = 0;
+    glGenTextures (1, &texture);
+    glGenFramebuffers (1, &buffer);
+    glBindTexture (GL_TEXTURE_2D, texture);
+    glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glBindFramebuffer (GL_FRAMEBUFFER, buffer);
+    glFramebufferTexture2D (GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    renderer.render (buffer, w, h, (float) w / scale, (float) h / scale, frame);
+    glBindFramebuffer (GL_FRAMEBUFFER, buffer);
     std::vector<std::uint8_t> bytes ((std::size_t) (w * h * 4));
-    juce::gl::glBindFramebuffer (juce::gl::GL_FRAMEBUFFER, context.getFrameBufferID());
-    juce::gl::glReadBuffer (juce::gl::GL_FRONT);
-    juce::gl::glReadPixels (0, 0, w, h, juce::gl::GL_RGBA, juce::gl::GL_UNSIGNED_BYTE, bytes.data());
-    juce::gl::glReadBuffer (juce::gl::GL_BACK);
+    glReadPixels (0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data());
+    glBindFramebuffer (GL_FRAMEBUFFER, context.getFrameBufferID());
+    glDeleteFramebuffers (1, &buffer);
+    glDeleteTextures (1, &texture);
     juce::Image image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
     {
         juce::Image::BitmapData bits (image, juce::Image::BitmapData::writeOnly);

@@ -12,7 +12,7 @@ set_target_properties(zygote_eq_perf PROPERTIES FOLDER "ZYGOTE EQ")
 
 # zygote_eq_ui_snapshot: renders the editor off-screen to a PNG (UI review without a host).
 if (ZYGOTE_EQ_HAS_PLUGIN)
-    add_executable(zygote_eq_ui_snapshot UISnapshot/Main.cpp UISnapshot/HiddenDesktop.cpp)
+    add_executable(zygote_eq_ui_snapshot UISnapshot/Main.cpp UISnapshot/HiddenDesktop.cpp UISnapshot/RealMouse.cpp)
     target_link_libraries(zygote_eq_ui_snapshot PRIVATE zygote_eq_plugin_shared)
     if (MSVC) # symbols, for the stack it prints when something goes wrong
         target_compile_options(zygote_eq_ui_snapshot PRIVATE /Zi)
@@ -27,4 +27,13 @@ if (ZYGOTE_EQ_HAS_PLUGIN)
     target_link_libraries(zygote_eq_bench PRIVATE
         zygote_eq_dsp juce::juce_audio_processors juce::juce_audio_formats juce::juce_recommended_config_flags)
     set_target_properties(zygote_eq_bench PROPERTIES FOLDER "ZYGOTE EQ")
+endif()
+
+# zygote_eq_host_check: the built VST3 in a host window on a hidden desktop, worked on with real mouse messages.
+if (ZYGOTE_EQ_HAS_PLUGIN AND WIN32)
+    add_executable(zygote_eq_host_check HostCheck/Main.cpp UISnapshot/HiddenDesktop.cpp UISnapshot/RealMouse.cpp)
+    target_compile_definitions(zygote_eq_host_check PRIVATE
+        JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=0)
+    target_link_libraries(zygote_eq_host_check PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_recommended_config_flags)
+    set_target_properties(zygote_eq_host_check PROPERTIES FOLDER "ZYGOTE EQ")
 endif()
