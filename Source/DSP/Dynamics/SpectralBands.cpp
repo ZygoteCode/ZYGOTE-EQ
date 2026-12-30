@@ -62,11 +62,22 @@ std::shared_ptr<const SpectralGrid> SpectralGrid::forRate (double rate)
             const auto c = SvfCoefficients::fromBiquad (d.digital[0]);
             g->table[(std::size_t) (i * kGains + k)] = { c.c1, c.c2, c.c3, gain == 0.0 ? 1.0 : c.m0, gain == 0.0 ? 0.0 : c.m1, gain == 0.0 ? 0.0 : c.m2 };
         }
-    // Overlap of the bells, from the analog shape at a moderate gain (it hardly depends on the gain).
-    std::array<AnalogSection, kMaxBandSections> a;
-    analogBand (BandShape::Bell, 12, 1000.0, q, 6.0, a);
-    for (int d = 0; d <= kReach; ++d)
-        g->reach[(std::size_t) d] = (float) (10.0 * std::log10 (a[0].magnitudeSquared (std::exp2 ((double) d / kPerOctave))) / 6.0);
+    // Overlap of the bells, from the analog shape at each gain: |H|^2 = (u + A^2) / (u + 1 / A^2), u = Q^2 (x - 1 / x)^2.
+    auto share = [q] (int channels, double gain) {
+        const double x = std::exp2 ((double) channels / kPerOctave), u = std::pow (q * (x - 1.0 / x), 2.0), a2 = std::pow (10.0, gain / 20.0);
+        return 10.0 * std::log10 ((u + a2) / (u + 1.0 / a2)) / gain;
+    };
+    for (int r = 0; r < kRows; ++r)
+    {
+        const double gain = std::max (0.05, 0.5 * r);
+        for (int d = -kReach; d <= kReach; ++d)
+            g->reach[(std::size_t) r][(std::size_t) (d + kReach)] = (float) share (d, gain);
+        g->far[(std::size_t) r] = (float) share (kReach + 1, gain);
+    }
+    double tail = 0.0;
+    for (int d = kReach + 1; d < 200; ++d)
+        tail += share (d, 1.0);
+    g->fall = (float) (1.0 - share (kReach + 1, 1.0) / tail);
     made[rate] = g;
     return g;
 }
@@ -318,12 +329,41 @@ void SpectralBands::measure (int input, StereoMode part) noexcept
     }
 }
 
+double SpectralBands::thresholdAt (const Band& b, const Levels& l, int channel) const noexcept
+{
+    const auto i = (std::size_t) channel;
+    switch (b.now.detection)
+    {
+        case BandDetection::Fixed: return b.now.thresholdDb + kFixedTiltDb * (std::log (grid->hz[i]) - b.logF) / std::numbers::ln2;
+        case BandDetection::Relative: return l.around[i] + std::clamp (b.now.thresholdDb, -24.0, 24.0);
+        case BandDetection::Auto:
+        case BandDetection::Count: break;
+    }
+    return l.around[i] + kAutoMarginDb + b.now.offsetDb;
+}
+
+void SpectralBands::look (int band, float* levelDb, float* thresholdDb, int& lo, int& hi) const noexcept
+{
+    const auto& b = bands[(std::size_t) band];
+    const auto& l = levels[levelIndex (b.now.sidechain, b.now.placement)];
+    lo = hi = 0;
+    if (! b.awake || b.hi <= b.lo)
+        return;
+    lo = b.lo;
+    hi = b.hi;
+    for (int c = lo; c < hi; ++c)
+    {
+        levelDb[c] = l.db[(std::size_t) c];
+        thresholdDb[c] = (float) thresholdAt (b, l, c);
+    }
+}
+
 void SpectralBands::act (Band& b) noexcept
 {
     const auto& l = levels[levelIndex (b.now.sidechain, b.now.placement)];
     auto& part = parts[(std::size_t) static_cast<int> (b.now.placement)];
     const bool leaving = ! b.wanted || ! sameStructure (b.now, b.next);
-    const double size = std::abs (b.range), slope = b.now.steepness, f = std::exp (b.logF);
+    const double size = std::abs (b.range), slope = b.now.steepness;
     Row asked {};
     const int spread = b.now.spectral == BandSpectral::Wide ? 4 : (b.now.spectral == BandSpectral::Medium ? 2 : 0);
     if (! leaving)
@@ -332,12 +372,7 @@ void SpectralBands::act (Band& b) noexcept
             const auto i = (std::size_t) c;
             if (l.db[i] <= -100.0f)
                 continue;
-            double threshold = b.now.thresholdDb;
-            if (b.now.detection == BandDetection::Fixed)
-                threshold += kFixedTiltDb * std::log2 (grid->hz[i] / f);
-            else
-                threshold = l.around[i] + (b.now.detection == BandDetection::Auto ? kAutoMarginDb + b.now.offsetDb : std::clamp (threshold, -24.0, 24.0));
-            asked[i] = (float) dynamics::change (l.db[i] - threshold, size, slope);
+            asked[i] = (float) dynamics::change (l.db[i] - thresholdAt (b, l, c), size, slope);
         }
     if (spread > 0 && ! leaving)
     {
@@ -392,16 +427,15 @@ void SpectralBands::act (Band& b) noexcept
                 at = c;
     if (at >= 0)
     {
-        b.level = std::max (-120.0, (double) l.db[(std::size_t) at]);
-        b.threshold = b.now.detection == BandDetection::Fixed ? b.now.thresholdDb
-                                                              : l.around[(std::size_t) at] + (b.now.detection == BandDetection::Auto ? kAutoMarginDb + b.now.offsetDb : std::clamp (b.now.thresholdDb, -24.0, 24.0));
+        const double carried = kFixedTiltDb * (std::log (grid->hz[(std::size_t) at]) - b.logF) / std::numbers::ln2;
+        b.level = std::max (-120.0, l.db[(std::size_t) at] - carried);
+        b.threshold = thresholdAt (b, l, at) - carried;
     }
 }
 
 void SpectralBands::aim (Part& p) noexcept
 {
     constexpr int reach = SpectralGrid::kReach;
-    const auto& a = grid->reach;
     int lo = grid->count, hi = 0;
     for (int c = 0; c < grid->count; ++c)
         if (p.wanted[(std::size_t) c] != 0.0f)
@@ -412,21 +446,37 @@ void SpectralBands::aim (Part& p) noexcept
     Row next {};
     if (hi > lo)
     {
-        auto sumOf = [&] (const Row& g, int c, bool size) {
-            float s = 0.0f;
-            for (int d = std::max (lo, c - reach); d <= std::min (hi - 1, c + reach); ++d)
-                s += a[(std::size_t) std::abs (d - c)] * (size ? std::abs (g[(std::size_t) d]) : g[(std::size_t) d]);
-            return s;
+        // What bells with these gains do together, in dB at every channel. size: as if all went the same way.
+        auto together = [&] (const Row& g, bool size) {
+            Row sum {};
+            std::array<float, (std::size_t) kMaxChannels> far {};
+            for (int d = lo; d < hi; ++d)
+            {
+                const float v = size ? std::abs (g[(std::size_t) d]) : g[(std::size_t) d];
+                if (v == 0.0f)
+                    continue;
+                const auto row = SpectralGrid::rowOf (v);
+                const float* a = grid->reach[row].data() + (reach - d);
+                const int from = std::max (lo, d - reach), to = std::min (hi, d + reach + 1);
+                for (int c = from; c < to; ++c)
+                    sum[(std::size_t) c] += v * a[c];
+                far[(std::size_t) d] = v * grid->far[row];
+            }
+            float up = 0.0f, down = 0.0f;
+            for (int c = lo + reach + 1; c < hi; ++c)
+                sum[(std::size_t) c] += up = up * grid->fall + far[(std::size_t) (c - reach - 1)];
+            for (int c = hi - reach - 2; c >= lo; --c)
+                sum[(std::size_t) c] += down = down * grid->fall + far[(std::size_t) (c + reach + 1)];
+            return sum;
         };
+        const Row most = together (p.wanted, true);
         for (int c = lo; c < hi; ++c)
             if (const float g = p.wanted[(std::size_t) c]; g != 0.0f)
-                next[(std::size_t) c] = g * std::abs (g) / sumOf (p.wanted, c, true);
-        // Two corrections by what is still missing: the sum of the bells is the wanted change within a few hundredths of a dB.
-        for (int pass = 0; pass < 2; ++pass)
+                next[(std::size_t) c] = g * std::abs (g) / most[(std::size_t) c];
+        // Corrections by what is still missing: the sum of the bells is the wanted change within a few hundredths of a dB.
+        for (int pass = 0; pass < 3; ++pass)
         {
-            Row total {};
-            for (int c = lo; c < hi; ++c)
-                total[(std::size_t) c] = sumOf (next, c, false);
+            const Row total = together (next, false);
             for (int c = lo; c < hi; ++c)
             {
                 const auto i = (std::size_t) c;

@@ -291,6 +291,7 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     eq.setParameters (groupParameters (p, 0));
     const auto listening = getListening();
     eq.setListening (listening);
+    eq.setWatchedBand (watchedBand.load (std::memory_order_relaxed));
     {
         float* mainPointers[2] = { buffer.getWritePointer (mainGroup.channel[0]),
                                    buffer.getWritePointer (mainGroup.count > 1 ? mainGroup.channel[1] : mainGroup.channel[0]) };
@@ -471,6 +472,13 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
                 meters.spectralGainDb[m][c].store (t.spectralGainDb[m][c], relaxed);
         meters.spectralActing[m].store (t.spectralActing[m], relaxed);
     }
+    for (int c = t.watchedLow; c < t.watchedHigh; ++c)
+    {
+        meters.watchedLevelDb[(std::size_t) c].store (t.watchedLevelDb[(std::size_t) c], relaxed);
+        meters.watchedThresholdDb[(std::size_t) c].store (t.watchedThresholdDb[(std::size_t) c], relaxed);
+    }
+    meters.watchedLow.store (t.watchedLow, relaxed);
+    meters.watchedHigh.store (t.watchedHigh, relaxed);
     meters.dynamicsActive.store (t.dynamicsActive, relaxed);
     meters.gainCompDb.store (t.gainCompDb, relaxed);
     meters.playingLatency.store (t.latencySamples, relaxed);

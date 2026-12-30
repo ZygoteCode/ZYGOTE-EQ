@@ -21,8 +21,13 @@ struct SpectralGrid
     double fs = 0.0;
     int count = 0;
     std::array<double, kMaxChannels> hz {};
-    /** Response (dB, per dB of gain) of a channel's bell d channels away from its centre. */
-    std::array<float, kReach + 1> reach {};
+    /** Response (dB, per dB of gain) of a channel's bell kReach channels below its centre to kReach above it; it widens a
+        little with the gain: one row every half dB. Beyond, it falls by `fall` per channel from `far`. */
+    static constexpr int kRows = 2 * (int) kMaxGainDb + 1;
+    std::array<std::array<float, 2 * kReach + 1>, kRows> reach {};
+    std::array<float, kRows> far {};
+    float fall = 0.0f;
+    [[nodiscard]] static std::size_t rowOf (float gainDb) noexcept { return (std::size_t) std::min (kRows - 1, (int) (2.0f * std::abs (gainDb) + 0.5f)); }
 
     /** The bell of a channel at a gain, exactly as it plays: designs at every whole dB, interpolated in between. */
     [[nodiscard]] SvfCoefficients bell (int channel, double gainDb) const noexcept;
@@ -47,8 +52,8 @@ private:
     octave, the way music does.
 
     Action: one narrow bell per channel (1.75 / 12 octave between its half-gain points), in series, whose gains are divided so
-    that the sum in dB is the wanted change: the change of a whole region is flat within 1 % and never deeper than the
-    range, a single channel reaches its full depth. Wide and Medium spread each action over a third and a sixth of an octave.
+    that the sum in dB is the wanted change at every channel: a whole region moves by the range (between two channels by 2 to 3 %
+    less, never more), a single channel reaches its full depth. Wide and Medium spread each action over a third and a sixth of an octave.
 
     Every bell is an ordinary section, so the response at any moment is known exactly and the graph draws it (SpectralGrid).
     Real-time safe after prepare(). */
@@ -66,11 +71,14 @@ public:
     void tick() noexcept;
     void process (const AnalyticInput& input, const AnalyticInput& sidechain, double* const* audio, int channels, int n) noexcept;
 
-    /** The largest change band b makes now (dB, signed), and the level of the channel that makes it. */
+    /** The largest change band b makes now (dB, signed), the level of the channel that makes it and the one above which it
+        acts, both carried to the frequency of the band along the line of the fixed threshold. */
     [[nodiscard]] double gainDb (int b) const noexcept { return bands[(std::size_t) b].largest; }
     [[nodiscard]] double levelDb (int b) const noexcept { return bands[(std::size_t) b].awake ? bands[(std::size_t) b].level : -120.0; }
     [[nodiscard]] double thresholdDb (int b) const noexcept { return bands[(std::size_t) b].awake ? bands[(std::size_t) b].threshold : -120.0; }
     [[nodiscard]] bool awake (int b) const noexcept { return bands[(std::size_t) b].awake; }
+    /** What band b compares, for the graph: the level of every channel it covers (lo <= c < hi) and the one above which it acts. */
+    void look (int b, float* levelDb, float* thresholdDb, int& lo, int& hi) const noexcept;
     /** Gains of the bells that act on one part of the signal; null while none does. */
     [[nodiscard]] const float* gainsOf (StereoMode part) const noexcept
     {
@@ -129,6 +137,7 @@ private:
     void setTiming (Band& b) noexcept;
     void measure (int input, StereoMode part) noexcept;
     void act (Band& b) noexcept;
+    [[nodiscard]] double thresholdAt (const Band& b, const Levels& l, int channel) const noexcept;
     void aim (Part& p) noexcept;
     void runBank (Bank& bank, const double* frames, int n) noexcept;
     static void runPart (Part& p, double* const* x, int lanes, int rampAt, int n) noexcept;

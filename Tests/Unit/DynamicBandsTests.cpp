@@ -505,23 +505,25 @@ TEST_CASE ("Spectral bands: only what stands out moves, and the response is exac
 TEST_CASE ("Spectral bands: a whole region over the threshold moves by the range, flat and never more", "[dynamicbands][spectral]")
 {
     const auto spectral = GENERATE (BandSpectral::Narrow, BandSpectral::Medium, BandSpectral::Wide);
-    auto l = noise (144000, 31, 0.8f), r = l;
-    auto b = moving (2000.0, -8.0, BandDetection::Fixed, -90.0, 0.25);
+    const double range = GENERATE (-8.0, 5.0, -28.0);
+    auto l = noise (96000, 31, 0.8f), r = l;
+    auto b = moving (2000.0, range, BandDetection::Fixed, -90.0, 0.25);
     b.spectral = spectral;
     EqBlockTelemetry last;
     run (setting ({ b }), l, r, [&] (double, const EqBlockTelemetry& t) { last = t; });
     const auto grid = SpectralGrid::forRate (kRate);
     BandDesign d;
-    designBand (band (BandShape::Bell, 2000.0, -8.0, 0.25), -8.0, 0.25, kRate, d);
+    designBand (band (BandShape::Bell, 2000.0, 6.0, 0.25), 6.0, 0.25, kRate, d); // the share of the range at each frequency
     for (double f = 700.0; f < 6000.0; f *= 1.03)
     {
         double drawn = 0.0;
         for (int c = 0; c < grid->count; ++c)
             if (const float g = last.spectralGainDb[0][(std::size_t) c]; g != 0.0f)
                 drawn += 10.0 * std::log10 (grid->power (c, g, kTwoPi * f / kRate));
-        INFO (f << " Hz: " << drawn << " dB, the band itself " << 10.0 * std::log10 (d.analogPower (f)));
-        CHECK (drawn == Approx (10.0 * std::log10 (d.analogPower (f))).margin (0.12));
-        CHECK (drawn > -8.12);
+        const double wanted = range * 10.0 * std::log10 (d.analogPower (f)) / 6.0;
+        INFO (f << " Hz: " << drawn << " dB, wanted " << wanted << " dB of " << range);
+        CHECK (drawn == Approx (wanted).margin (0.032 * std::abs (range)));
+        CHECK (std::abs (drawn) < std::abs (range) + 0.03);
     }
 }
 

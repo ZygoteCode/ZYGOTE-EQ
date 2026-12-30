@@ -29,6 +29,9 @@ struct EqBlockTelemetry
     bool dynamicsActive = false;
     std::array<bool, kNumStereoModes> spectralActing {}; // the bells of the spectral bands (SpectralGrid), by placement
     std::array<std::array<float, SpectralGrid::kMaxChannels>, kNumStereoModes> spectralGainDb {};
+    // The band under the hand (setWatchedBand), when it is spectral: the level of its channels and where each one starts to act.
+    int watchedLow = 0, watchedHigh = 0;
+    std::array<float, SpectralGrid::kMaxChannels> watchedLevelDb {}, watchedThresholdDb {};
     float gainCompDb = 0.0f;
     float sidechainPeak = 0.0f;
     bool sidechainPresent = false;
@@ -97,6 +100,8 @@ public:
     [[nodiscard]] EqParameters sanitised (const EqParameters& p) const noexcept;
 
     void setListening (const Listening& l) noexcept;
+    /** The band whose detector the graph shows in detail, or -1. */
+    void setWatchedBand (int band) noexcept { watchedBand = band >= 0 && band < kNumBands ? band : -1; }
 
     void process (float* const* channels, int numChannels, int numSamples) noexcept
     {
@@ -248,7 +253,7 @@ private:
     std::array<AnalyticInput, 2> analytic; // input, sidechain
     std::array<bool, 2> analyticLive { false, false };
     std::array<std::vector<double>, kMaxChannels> inDelay; // the input after its gain
-    int maxLookAhead = 0;
+    int maxLookAhead = 0, watchedBand = -1;
     Saturator character;
 
     // Gain compensation.

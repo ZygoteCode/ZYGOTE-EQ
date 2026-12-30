@@ -1056,6 +1056,8 @@ void EqProcessor::process (float* const* channels, int numChannels, int numSampl
                 telemetry.spectralActing[(std::size_t) m] = true;
                 std::copy (g, g + SpectralGrid::kMaxChannels, telemetry.spectralGainDb[(std::size_t) m].begin());
             }
+    if (watchedBand >= 0 && spectral.awake (watchedBand))
+        spectral.look (watchedBand, telemetry.watchedLevelDb.data(), telemetry.watchedThresholdDb.data(), telemetry.watchedLow, telemetry.watchedHigh);
     telemetry.gainCompDb = (float) amplitudeToDb (gcLin);
     telemetry.sidechainPeak = (float) scPeak;
     telemetry.sidechainPresent = scChannels > 0;

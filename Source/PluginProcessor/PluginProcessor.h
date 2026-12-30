@@ -43,6 +43,9 @@ struct MeterState
     // The bells of the spectral bands (dsp::SpectralGrid), by placement; the gains count only while the flag is set.
     std::array<std::atomic<bool>, dsp::kNumStereoModes> spectralActing {};
     std::array<std::array<std::atomic<float>, dsp::SpectralGrid::kMaxChannels>, dsp::kNumStereoModes> spectralGainDb {};
+    // The band under the hand (setWatchedBand), when it is spectral: the channels it covers, their levels and thresholds.
+    std::atomic<int> watchedLow { 0 }, watchedHigh { 0 };
+    std::array<std::atomic<float>, dsp::SpectralGrid::kMaxChannels> watchedLevelDb {}, watchedThresholdDb {};
     std::atomic<bool> dynamicsActive { false };
     std::atomic<float> gainCompDb { 0.0f };
     std::atomic<int> playingLatency { 0 };
@@ -135,6 +138,8 @@ public:
     // ---- listening (GUI) ----------------------------------------------------------------------
     void setListening (const dsp::Listening& l) noexcept;
     [[nodiscard]] dsp::Listening getListening() const noexcept;
+    /** The band whose detector the graph shows in detail (MeterState::watchedLevelDb), or -1. */
+    void setWatchedBand (int band) noexcept { watchedBand.store (band); }
     /** Linear and natural phase: what the designed FIR really does (not the audio thread). */
     void getLinearRealised (dsp::LinearPhaseEngine::Realised& out) const { eq.getLinearRealised (out); }
     [[nodiscard]] std::uint32_t linearRealisedVersion() const noexcept { return eq.linearRealisedVersion(); }
@@ -270,7 +275,7 @@ private:
     dsp::ProblemFinder finder;
     std::atomic<bool> resonanceOn { false }, problemsOn { false }, analysisReset { false };
 
-    std::atomic<int> listenMode { 0 }, listenBand { -1 };
+    std::atomic<int> listenMode { 0 }, listenBand { -1 }, watchedBand { -1 };
     std::atomic<double> listenHz { 1000.0 }, listenQ { 2.0 };
 
     dsp::LoudnessMeter loudnessIn, loudnessOut;
