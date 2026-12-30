@@ -22,6 +22,7 @@ int runOnHiddenDesktop (const char* marker, int timeoutSeconds);
 /** RealMouse.cpp: a Windows mouse message. */
 void postMouse (void* window, char kind, int x, int y);
 bool answerForWindow (void* window, void* module);
+double processSeconds();
 
 using namespace zygote::eq;
 
@@ -200,12 +201,19 @@ int main (int argc, char** argv)
             };
             stress.startTimer (70);
         }
+        // gpu_calm: the mouse stays away and the picture slows down to half the rate.
+        const int length = state == "gpu_calm" ? 9000 : 4000;
+        double usedBefore = 0.0, usedAfter = 0.0;
+        juce::Timer::callAfterDelay (length - 2000, [&] { usedBefore = processSeconds(); });
+        juce::Timer::callAfterDelay (length - 100, [&] { usedAfter = processSeconds(); });
         juce::Timer::callAfterDelay (1500, [&] {
+            if (state == "gpu_calm")
+                return;
             const auto at = editor->graph().interaction().nodeAt (std::max (0, dynamicBand));
             editor->graph().interaction().mouseMove (at, {});
         });
-        juce::Timer::callAfterDelay (3300, [&] { editor->graph().grabNext ([&] (juce::Image i) { grabbed = i; }); });
-        juce::Timer::callAfterDelay (4000, [&] {
+        juce::Timer::callAfterDelay (1700, [&] { editor->graph().grabNext ([&] (juce::Image i) { grabbed = i; }); });
+        juce::Timer::callAfterDelay (length, [&] {
             rate = editor->graph().framesPerSecond();
             ms = editor->graph().millisecondsPerFrame();
             juce::MessageManager::getInstance()->stopDispatchLoop();
@@ -231,7 +239,8 @@ int main (int argc, char** argv)
             later ([=] { say ("after"); });
         }
         juce::MessageManager::getInstance()->runDispatchLoop();
-        std::printf ("%s | %.0f pictures per second, %.2f ms each | gpu %d\n", editor->graph().getGraphicsInfo().toRawUTF8(), rate, ms, (int) editor->graph().isUsingGpu());
+        std::printf ("%s | %.0f pictures per second, %.2f ms each, program %.0f %% of one core (audio included) | gpu %d\n", editor->graph().getGraphicsInfo().toRawUTF8(), rate, ms,
+                     100.0 * (usedAfter - usedBefore) / 1.9, (int) editor->graph().isUsingGpu());
         run = false;
         audio.join();
         stress.stopTimer();

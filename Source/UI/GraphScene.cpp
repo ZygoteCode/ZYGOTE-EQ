@@ -150,17 +150,27 @@ void GraphScene::readAudio (double now, double dt, const GraphState& s)
         if (a->sampleRate() != fs || ! (a->getSettings() == set) || a->levels().empty())
             a->configure (fs, set);
     const int n = std::max (2, (int) (plane.width / 2.0f) + 1);
-    if ((int) spectrumHz.size() != n || curvesDirty)
+    if ((int) spectrumHz.size() != n || ! (spectrumPlane == plane) || spectrumSafe != colourBlind)
     {
+        spectrumPlane = plane;
+        spectrumSafe = colourBlind;
         spectrumHz.resize ((std::size_t) n);
+        spectrumOctave.resize ((std::size_t) n);
+        spectrumColour.resize ((std::size_t) n);
         for (int i = 0; i < n; ++i)
-            spectrumHz[(std::size_t) i] = (float) plane.hz (plane.left + plane.width * (float) i / (float) (n - 1));
+        {
+            const auto k = (std::size_t) i;
+            const double f = plane.hz (plane.left + plane.width * (float) i / (float) (n - 1));
+            spectrumHz[k] = (float) f;
+            spectrumOctave[k] = (float) std::log2 (f / 1000.0);
+            spectrumColour[k] = colourAt (f);
+        }
         for (auto* a : { &pre, &post, &side })
             a->setFrequencies (spectrumHz);
     }
     const bool feed = ! s.options.frozen;
     bool any = false;
-    auto drain = [&] (SpscRing& ring, LiveSpectrum& a, bool shown) {
+    auto drain = [&] (SpscRing& ring, LiveSpectrum& a, bool shown, double every) {
         for (int got; (got = ring.pop (fifo.data(), (int) fifo.size())) > 0;)
         {
             any = true;
@@ -169,14 +179,14 @@ void GraphScene::readAudio (double now, double dt, const GraphState& s)
         }
         if (feed && shown)
         {
-            a.update (dt);
+            a.update (dt, every);
             if (a.isAlive())
                 moving = true;
         }
     };
-    drain (processor.getAnalyzerInput(), pre, s.options.showPre);
-    drain (processor.getAnalyzerOutput(), post, true);
-    drain (processor.getAnalyzerSidechain(), side, s.options.showSidechain);
+    drain (processor.getAnalyzerInput(), pre, s.options.showPre, 1.0 / 70.0); // the quiet one behind: half as many transforms
+    drain (processor.getAnalyzerOutput(), post, true, 1.0 / 140.0);
+    drain (processor.getAnalyzerSidechain(), side, s.options.showSidechain, 1.0 / 70.0);
     heardAudio = any;
 
     if (now - sharedAt > 0.05)

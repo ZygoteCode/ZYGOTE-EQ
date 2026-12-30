@@ -113,7 +113,7 @@ private:
     GraphState local;
     std::uint32_t localVersion = ~0u;
     render::GlRenderer renderer;
-    double lastFrame = 0.0, rateFrom = 0.0;
+    double lastFrame = 0.0, rateFrom = 0.0, lastHand = 0.0, fastRate = 0.0;
     int rateCount = 0, still = 0;
     std::atomic<double> shownRate { 0.0 }, frameMs { 0.0 };
     std::mutex grabLock;

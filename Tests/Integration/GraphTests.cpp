@@ -253,6 +253,28 @@ TEST_CASE ("Selection: click, Ctrl + click, box, all, group drag, remove", "[gra
     CHECK (h.count() == 3);
 }
 
+TEST_CASE ("A band can be pulled by its own line; the rest of its area is empty graph", "[graph]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    // Two bells whose sum is far from the line of the first at 700 Hz.
+    const int a = t.add (band (BandShape::Bell, 1000.0, 9.0, 1.0));
+    t.add (band (BandShape::Bell, 700.0, -9.0, 2.0));
+    const auto d = dsp::makeDesign (t.proc.getBandModel().read(), 48000.0);
+    const auto line = h.at (700.0, d.bandMagnitudeDb (a, 700.0));
+    h.move (line);
+    REQUIRE (h.state().hoverPart == Part::Area);
+    CHECK (h.state().hoverBand == a);
+    const auto node = h.graph.nodeAt (a);
+    h.pull (line, { line.x + 30.0f, line.y + 40.0f });
+    CHECK (h.graph.nodeAt (a).x == Approx (node.x + 30.0f).margin (0.1));
+    CHECK (h.graph.nodeAt (a).y == Approx (node.y + 40.0f).margin (0.1));
+    CHECK (h.graph.selection() == std::vector<int> { a });
+    // Inside the coloured area, away from every line: a click deselects.
+    h.click (h.at (1000.0, 2.2));
+    CHECK (h.graph.selection().empty());
+}
+
 TEST_CASE ("Alt + click switches a band off, Ctrl + Alt + click changes its shape, Alt + Shift + click its slope", "[graph]")
 {
     Bench t;

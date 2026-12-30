@@ -295,17 +295,17 @@ GraphInteraction::Hit GraphInteraction::hitTest (Pt p) const
     if (peakOn && ! s.marks.empty() && s.marks.back().kind == GraphMark::Kind::Peak)
         return { Part::Peak, -1, (int) s.marks.size() - 1 };
 
-    // The coloured area of a band: between its curve and 0 dB; the largest share wins.
-    const double f = s.plane.hz (p.x), db = s.plane.db (p.y);
-    double share = 0.35;
+    // The thin line of a band, where it leaves 0 dB: the nearest one. The rest of its area belongs to the empty graph.
+    const double f = s.plane.hz (p.x);
+    nearest = 6.5f;
     if (f < 0.5 * designRate)
         for (int k = 0; k < kNumBands; ++k)
             if (now.bands[(std::size_t) k].active())
             {
-                const double y = design.bandMagnitudeDb (k, f, isFirPhase (now.phase));
-                if (std::abs (y) > share && y * db > 0.0 && std::abs (db) <= std::abs (y))
+                const double db = design.bandMagnitudeDb (k, f, isFirPhase (now.phase));
+                if (const float d = std::abs (s.plane.y (db) - p.y); std::abs (db) > 0.35 && d < nearest)
                 {
-                    share = std::abs (y);
+                    nearest = d;
                     best = k;
                 }
             }
@@ -322,6 +322,7 @@ juce::MouseCursor::StandardCursorType GraphInteraction::cursor() const noexcept
     switch (s.hoverPart)
     {
         case Part::Node:
+        case Part::Area:
         case Part::Curve:
         case Part::Peak: return C::PointingHandCursor;
         case Part::LowEdge:
@@ -588,7 +589,7 @@ void GraphInteraction::updateHint()
             case Part::Peak:
                 h = s.markHot >= 0 && s.markHot < (int) s.marks.size() && s.marks[(std::size_t) s.markHot].kind == GraphMark::Kind::Peak ? "pull this peak down, or up" : "click: apply this correction";
                 break;
-            case Part::Area: h = join ({ "click: select the band", "wheel: width", "double-click: a new band" }); break;
+            case Part::Area: h = join ({ "drag: move this band", "wheel: width", "right-click: shape and more" }); break;
             case Part::FrequencyAxis: h = join ({ "wheel: zoom", "drag: move", "double-click: the whole range" }); break;
             case Part::GainAxis: h = join ({ "wheel or drag: range of the graph", "double-click: fit" }); break;
             case Part::Meter: h = join ({ "wheel or drag: output gain", "click: reset the peak and the loudness" }); break;
@@ -1344,6 +1345,19 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
             break;
         }
         case Part::Area:
+            if (! m.alt)
+            {
+                // Pulled by its line, a band moves like by its point.
+                selectedOnPress = s.selected[(std::size_t) h.band];
+                if (! selectedOnPress)
+                    select (h.band, m.ctrl || m.shift);
+                else
+                    primary = h.band;
+                beginBandDrag (p, h.band);
+                closeName = "Move band";
+                break;
+            }
+            [[fallthrough]];
         case Part::Background:
             if (m.alt)
             {
@@ -1357,7 +1371,6 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
                 break;
             }
             drag = Drag::Rubber;
-            dragBand = h.part == Part::Area ? h.band : -1;
             break;
         case Part::FrequencyAxis:
             drag = Drag::Frequency;
@@ -1581,9 +1594,7 @@ void GraphInteraction::mouseUp (Pt p, Mods)
         case Drag::Rubber:
             if (! moved)
             {
-                if (dragBand >= 0)
-                    select (dragBand, pressCtrl);
-                else if (! pressCtrl && ! pressShift)
+                if (! pressCtrl && ! pressShift)
                     deselect();
             }
             s.rubberOn = false;

@@ -124,6 +124,8 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
     bypassButton.setTooltip ("Equalizer on or off, without a click and at the same latency");
     bypassButton.onClick = [this] { processor.getBandModel().changeGlobal (params::id::bypass, global (params::id::bypass) > 0.5 ? 0.0 : 1.0); };
 
+    for (const auto& [button, id] : { std::pair { &scaleButton, params::id::scale }, { &outputButton, params::id::outputGain }, { &bypassButton, params::id::bypass } })
+        button->onRightClick = [this, b = button, id = id] { showParameterMenu (id, view.getLocalArea (b, b->getLocalBounds()).toFloat()); };
     mouse.onParameterMenu = [this] (juce::String id, juce::Rectangle<float> where) { showParameterMenu (id, where); };
     mouse.setColourBlind (currentPalette() == Palette::ColourBlindSafe);
 
@@ -440,6 +442,7 @@ void ZygoteEqEditor::showCharacterMenu()
             model.changeGlobal (params::id::character, i);
             model.closeUndoStep ("Character");
         });
+    m.addItem ("MIDI learn for the drive...", true, false, [this] { showParameterMenu (params::id::drive, view.getLocalArea (&characterButton, characterButton.getLocalBounds()).toFloat()); });
     m.addSeparator();
     m.addSectionHeader ("Drive (or the wheel on the button)");
     for (const double d : { 0.0, 3.0, 6.0, 9.0, 12.0, 18.0 })

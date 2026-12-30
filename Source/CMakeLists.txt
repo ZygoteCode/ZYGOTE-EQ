@@ -24,6 +24,7 @@ target_sources(zygote_eq_plugin_shared INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/Parameters/ValueText.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Parameters/LegacyState.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Presets/PresetManager.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Utilities/PreciseSleep.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Render/Atlas.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Render/DrawList.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Render/GlRenderer.cpp"

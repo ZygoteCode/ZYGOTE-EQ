@@ -225,7 +225,7 @@ void GraphScene::drawSpectrum (const GraphState& s)
         for (int i = 0; i < n; ++i)
         {
             const auto k = (std::size_t) i;
-            const float y = plane.ySpectrum (db[k] + tilt * std::log2 (spectrumHz[k] / 1000.0f));
+            const float y = plane.ySpectrum (db[k] + tilt * spectrumOctave[k]);
             p[k] = { plane.left + width * (float) i, std::clamp (y, plane.top, bottom) };
         }
         // Three-point smoothing: single-pixel teeth of the noise go, every real peak stays.
@@ -246,7 +246,7 @@ void GraphScene::drawSpectrum (const GraphState& s)
         for (int i = 0; i < n; ++i)
         {
             const auto k = (std::size_t) i;
-            const auto c = colourAt (spectrumHz[k]).mix (kInk, white);
+            const auto c = spectrumColour[k].mix (kInk, white);
             const float height = std::clamp ((bottom - p[k].y) / (0.62f * plane.height), 0.0f, 1.0f);
             tints[k] = c.alpha (bottomAlpha + (topAlpha - bottomAlpha) * height);
             tints2[k] = c.alpha (bottomAlpha);
@@ -258,7 +258,7 @@ void GraphScene::drawSpectrum (const GraphState& s)
         for (int i = 0; i < n; ++i)
         {
             const auto k = (std::size_t) i;
-            tints[k] = colourAt (spectrumHz[k]).mix (kInk, white).alpha (alpha * std::clamp ((bottom - p[k].y) / 8.0f, 0.0f, 1.0f));
+            tints[k] = spectrumColour[k].mix (kInk, white).alpha (alpha * std::clamp ((bottom - p[k].y) / 8.0f, 0.0f, 1.0f));
         }
         if (glow > 0.0f)
         {

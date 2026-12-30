@@ -149,7 +149,10 @@ private:
 
     // Spectra: every two pixels.
     dsp::LiveSpectrum pre, post, side;
-    std::vector<float> spectrumHz, fifo;
+    std::vector<float> spectrumHz, spectrumOctave, fifo; // octaves from 1 kHz, for the tilt
+    std::vector<render::Rgba> spectrumColour;
+    GraphPlane spectrumPlane;
+    bool spectrumSafe = false;
     bool heardAudio = false;
     mutable std::mutex spectrumLock;
     std::vector<float> sharedHz, sharedDb;

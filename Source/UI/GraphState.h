@@ -83,7 +83,7 @@ enum class Part : int
     HighEdge,
     Range,        // the handle of the dynamic range
     Threshold,    // the threshold line of a dynamic band, on the spectrum
-    Area,         // the coloured area of a band
+    Area,         // the thin line of a band
     Curve,        // the total curve: a new band can be pulled out of it
     Peak,         // a peak of the spectrum that can be pulled into a band
     Hud,          // the read-out of a band

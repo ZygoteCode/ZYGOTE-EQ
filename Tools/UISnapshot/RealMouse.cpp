@@ -79,6 +79,15 @@ bool answerForWindow (void* window, void* module)
     return true;
 }
 
+/** Processor time this program has used so far, in seconds. */
+double processSeconds()
+{
+    FILETIME a {}, b {}, kernel {}, user {};
+    GetProcessTimes (GetCurrentProcess(), &a, &b, &kernel, &user);
+    auto s = [] (FILETIME f) { return 1.0e-7 * (double) (((std::uint64_t) f.dwHighDateTime << 32) | f.dwLowDateTime); };
+    return s (kernel) + s (user);
+}
+
 /** kind: m move, d left down, u left up, D right down, U right up, w wheel up. */
 void postMouse (void* window, char kind, int x, int y)
 {
@@ -100,4 +109,5 @@ void postMouse (void* window, char kind, int x, int y)
 #else
 void postMouse (void*, char, int, int) {}
 bool answerForWindow (void*, void*) { return false; }
+double processSeconds() { return 0.0; }
 #endif

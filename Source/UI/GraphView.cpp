@@ -1,6 +1,7 @@
 #include "UI/GraphView.h"
 
 #include "UI/Theme.h"
+#include "Utilities/PreciseSleep.h"
 
 #include <algorithm>
 #include <cmath>
@@ -160,10 +161,18 @@ void GraphView::renderOpenGL()
         context.setSwapInterval (interval);
     }
     double now = seconds();
+    if (local.mouseInside || local.mouseDown || lastHand == 0.0)
+        lastHand = now;
+    // With the hand elsewhere for a while, every second refresh of a fast monitor (100 Hz and more) is enough for the
+    // spectrum and leaves the processor to the music.
+    const bool calm = now - lastHand > 4.0 && fastRate > 98.0;
+    if (! calm && shownRate.load() > 1.0 && now - lastHand < 3.0)
+        fastRate = shownRate.load();
     // A hidden window does not wait for the monitor: never more than about 360 pictures a second.
-    if (const double wait = lastFrame + 1.0 / 360.0 - now; wait > 0.0 && wait < 0.01)
+    const double least = calm ? 1.55 / fastRate : 1.0 / 360.0;
+    if (const double wait = lastFrame + least - now; wait > 0.0 && wait <= least)
     {
-        std::this_thread::sleep_for (std::chrono::duration<double> (wait));
+        preciseSleep (wait);
         now = seconds();
     }
     lastFrame = now;
