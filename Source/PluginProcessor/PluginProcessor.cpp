@@ -267,11 +267,12 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     auto p = reader.read();
     if (isPreviewHeard())
     {
-        // Never waits: while the message thread writes a new preview, the last one plays on.
+        // Never waits: while the message thread writes the next one, this one plays on (and before the first one, the parameters).
         const juce::SpinLock::ScopedTryLockType guard (previewLock);
         if (guard.isLocked())
             previewPlaying = preview;
-        applyPreview (p, previewPlaying);
+        if (previewPlaying.session == previewSession.load (std::memory_order_relaxed))
+            applyPreview (p, previewPlaying);
     }
     if (levelMatched.load (std::memory_order_relaxed))
     {
@@ -333,10 +334,13 @@ void ZygoteEqProcessor::applyPreview (dsp::EqParameters& p, const Preview& what)
 
 void ZygoteEqProcessor::setPreview (const std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands>& bands, double trimDb)
 {
+    if (! previewOn.load())
+        ++previewSession;
     {
         const juce::SpinLock::ScopedLockType guard (previewLock);
         preview.bands = bands;
         preview.trimDb = juce::jlimit (-24.0, 24.0, trimDb);
+        preview.session = previewSession.load();
     }
     previewOn.store (true, std::memory_order_release);
 }
@@ -522,6 +526,7 @@ void ZygoteEqProcessor::publish (const juce::AudioBuffer<float>& input, const ju
     }
     meters.watchedLow.store (t.watchedLow, relaxed);
     meters.watchedHigh.store (t.watchedHigh, relaxed);
+    meters.shownBand.store (t.watchedBand, relaxed);
     meters.dynamicsActive.store (t.dynamicsActive, relaxed);
     meters.gainCompDb.store (t.gainCompDb, relaxed);
     meters.playingLatency.store (t.latencySamples, relaxed);
@@ -877,6 +882,7 @@ void ZygoteEqProcessor::selectSlot (int slot)
     slot = juce::jlimit (0, kNumSlots - 1, slot);
     if (slot == activeSlot && ! liveIsBlend.load())
         return;
+    model.closeUndoStep ({}); // what was done in the other slot is a step of its own
     // A morph blend belongs to no slot: it is not written over the active slot.
     if (! liveIsBlend.load())
         slots[(std::size_t) activeSlot] = snapshot();
@@ -884,8 +890,18 @@ void ZygoteEqProcessor::selectSlot (int slot)
         applySnapshot (slots[(std::size_t) slot]);
     else
         slots[(std::size_t) slot] = snapshot(); // an empty slot starts as a copy of the current curve
-    activeSlot = slot;
+    // Taken back together with the values: the curve of the other slot returns to the other slot.
+    struct Switch final : public juce::UndoableAction
+    {
+        Switch (int& v, int a, int b) : value (v), from (a), to (b) {}
+        bool perform() override { value = to; return true; }
+        bool undo() override { value = from; return true; }
+        int& value;
+        const int from, to;
+    };
+    undoManager.perform (new Switch (activeSlot, activeSlot, slot));
     liveIsBlend.store (false);
+    model.closeUndoStep (juce::String ("Curve ") + (slot == 0 ? "A" : (slot == 1 ? "B" : "C")));
 }
 
 void ZygoteEqProcessor::copySlot (int from, int to)
@@ -1191,8 +1207,8 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
             ms.amount = juce::jlimit (0.0, 1.0, (double) match.getProperty ("amount", ms.amount));
             ms.smoothingOctaves = juce::jlimit (1.0 / 24.0, 3.0, (double) match.getProperty ("smoothing", ms.smoothingOctaves));
             ms.rangeDb = juce::jlimit (1.0, 24.0, (double) match.getProperty ("range", ms.rangeDb));
-            ms.lowHz = juce::jlimit (16.0, 1000.0, (double) match.getProperty ("low", ms.lowHz));
-            ms.highHz = juce::jlimit (1000.0, 22000.0, (double) match.getProperty ("high", ms.highHz));
+            ms.lowHz = juce::jlimit (16.0, 10000.0, (double) match.getProperty ("low", ms.lowHz));
+            ms.highHz = juce::jlimit (2.0 * ms.lowHz, 22000.0, (double) match.getProperty ("high", ms.highHz));
             matchSettings = ms;
         }
     }
@@ -1201,24 +1217,13 @@ void ZygoteEqProcessor::setStateInformation (const void* data, int sizeInBytes)
 
 void ZygoteEqProcessor::keepDynamicsOf070 (juce::ValueTree& tree, juce::ValueTree& abc) const
 {
+    // Every band, also one that is static or not in use: the automation of the session may give it a range later. A band that
+    // gets its range by hand moves to the dynamics of today (GraphInteraction::put).
     using params::Field;
     for (int b = 0; b < dsp::kNumBands; ++b)
     {
-        auto old = [b] (const std::function<bool (Field, double&)>& read) {
-            dsp::BandSettings s;
-            for (int f = 0; f < params::kNumFields070; ++f)
-                if (double v = 0.0; read (static_cast<Field> (f), v) && std::isfinite (v))
-                    params::setFieldValue (s, static_cast<Field> (f), v);
-            return params::usesDynamicsOf070 (s);
-        };
-        // The live setting: natural values, one child per parameter.
         const auto classic = params::bandId (b, Field::Classic);
-        if (old ([&] (Field f, double& v) {
-                const auto child = tree.getChildWithProperty ("id", params::bandId (b, f));
-                v = (double) child.getProperty ("value");
-                return child.isValid();
-            })
-            && ! tree.getChildWithProperty ("id", classic).isValid())
+        if (! tree.getChildWithProperty ("id", classic).isValid())
         {
             juce::ValueTree child ("PARAM");
             child.setProperty ("id", classic, nullptr);
@@ -1228,17 +1233,9 @@ void ZygoteEqProcessor::keepDynamicsOf070 (juce::ValueTree& tree, juce::ValueTre
         // The A/B/C slots: normalised values, one property per parameter. The fields that did not exist take their usual values.
         for (auto slot : abc)
         {
-            const bool keeps = old ([&] (Field f, double& v) {
-                const juce::Identifier pid (params::bandId (b, f));
-                if (! slot.hasProperty (pid))
-                    return false;
-                v = model.parameter (b, f)->convertFrom0to1 (juce::jlimit (0.0f, 1.0f, (float) (double) slot.getProperty (pid)));
-                return true;
-            });
             for (int f = params::kNumFields070; f < params::kNumFields; ++f)
                 slot.setProperty (juce::Identifier (params::bandId (b, static_cast<Field> (f))), model.parameter (b, static_cast<Field> (f))->getDefaultValue(), nullptr);
-            if (keeps)
-                slot.setProperty (juce::Identifier (classic), 1.0, nullptr);
+            slot.setProperty (juce::Identifier (classic), 1.0, nullptr);
         }
     }
 }

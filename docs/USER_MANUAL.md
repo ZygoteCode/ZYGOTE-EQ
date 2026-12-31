@@ -95,8 +95,8 @@ curva di adesso.
 - ***Fixed***: quando supera un livello in dBFS.
 
 **I tempi** sono automatici (*Auto times*): veloci dopo un colpo, lenti dopo qualcosa che è durato, più rapidi in alto. La rotellina su
-*×1.0* li accelera o rallenta. Un clic su *Auto times* li mette a mano: *in* attacco, *out* rilascio. In fase naturale e lineare la
-banda vede arrivare l'evento un attimo prima.
+*×1.0* li accelera o rallenta. Un clic su *Auto times* li mette a mano (*By hand*): *in* attacco, *out* rilascio. In fase naturale e
+lineare la banda vede arrivare l'evento un attimo prima.
 
 ***Spectral***: dentro la banda si muovono **solo le frequenze che sporgono**, ognuna per conto suo, larghe un terzo, un sesto o un
 dodicesimo d'ottava. La linea segue lo spettro e si trascina in qualunque punto. Per fischi, risonanze che cambiano con le note, o
@@ -162,16 +162,18 @@ misura. Quello che propone **si sente e si vede subito**, ma non è scritto da n
 
 - ***Try settings and propose the best***: cerca che cosa disturba (rimbombo sotto il suono, ronzii e fischi, risonanze fisse, S dure e
   note che rimbombano, troppo fango o asprezza), prova una quarantina di impostazioni sul suono vero e propone le migliori. Sul
-  grafico compaiono i punti in attesa, ognuno con il suo perché; **un clic su un punto lo lascia fuori**. *Before* e *After*
-  confrontano a parità di volume. ***Keep*** (Invio) le trasforma in bande normali, in un solo passo di annullamento; ***No, thanks***
+  grafico compaiono i punti in attesa, ognuno con il suo perché; **un clic su un punto (o Canc) lo lascia fuori**. *Before* e *After*
+  confrontano a parità di volume. ***Keep*** (Invio) le trasforma in bande normali, in un solo passo di annullamento, e regola *Out* perché
+  il volume resti quello che si sentiva; ***No, thanks***
   (Esc) le toglie. Su una buona registrazione dice che non c'è niente da correggere: è una risposta vera. Se il plug-in è in
   fase lineare e la curva non ne ha bisogno, propone anche *Zero Latency*.
 - ***My sound***: si danno tre o più brani finiti che suonano come si vuole (dal menu, o **trascinandoli sul grafico**), con un nome.
   *Bring this sound closer* propone le bande che avvicinano la traccia a quei brani, solo dove quei brani sono d'accordo tra
   loro; *Show it over the spectrum* li disegna come un nastro dietro allo spettro.
 - ***Which one sounds better?***: due suoni ugualmente forti, A e B, con la curva nascosta. Il mouse sopra uno lo fa sentire, un clic lo
-  sceglie; *I hear no difference* è una risposta. Bastano da sette a dodici scelte: alla fine propone la curva che piace, con
-  quanto ne è sicuro. Il gusto resta per la volta dopo (*Forget what I chose before* lo cancella).
+  sceglie; *I hear no difference* è una risposta. Al più dodici scelte: le ultime due mettono la curva trovata contro il suono com'è, e
+  solo se vince tutte e due le volte viene proposta, con quanto ne è sicuro. Il gusto resta per la volta dopo (*Forget what I chose
+  before* lo cancella).
 
 ***Assist*** è lo stesso orecchio sempre acceso: ogni pochi secondi segna sul grafico quello che disturba. Passando su un segno se ne
 legge il motivo; un clic mette la banda.
@@ -192,7 +194,8 @@ muovere. *Make the bands* la trasforma in al più otto bande normali, in un solo
   Stella: preferiti. Freccia in giù: salva.
 - **A, B, C**: tre curve. Tasto destro: copia, conserva, stessa loudness per tutte e tre. La striscia sotto fonde una
   nell'altra.
-- **Annulla e ripeti**: frecce in alto, Ctrl + Z / Ctrl + Y; tasto destro: la cronologia con i nomi. Un gesto è un passo.
+- **Annulla e ripeti**: frecce in alto, Ctrl + Z / Ctrl + Y; tasto destro: la cronologia con i nomi. Un gesto è un passo; lo sono anche
+  un preset e il passaggio da A a B: annullandolo si torna ad A.
 
 ## 13. Finestra e aspetto
 

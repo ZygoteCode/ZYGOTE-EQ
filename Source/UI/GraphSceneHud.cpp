@@ -532,18 +532,19 @@ void GraphScene::drawHelp (double dt, const GraphState& s)
             { "Ctrl + wheel", "gain" },
             { "Side handles", "width" },
             { "Shift, Alt while dragging", "fine steps, one direction only" },
-            { "Right-click", "the wheel: shape, placement and more" },
+            { "Right-click", "a round menu: shape, placement and more" },
             { "Double-click a point or a value", "type it: 2k, A4, +3.5" } } },
         { "SELECT",
           { { "Click, Ctrl + click, drag a box", "one, more, all inside the box" },
             { "Ctrl + A, C, X, V, D", "all, copy, cut, paste, duplicate" },
             { "Alt + click", "switch a band off and on" },
-            { "Delete, or drop it outside", "remove" } } },
+            { "Delete, or drop it outside", "remove" },
+            { "Enter, Esc on a proposal", "keep it, drop it" } } },
     };
     static const Block right[] {
         { "MOVE WITH THE MUSIC",
           { { "Arrow handle, Alt + wheel", "how far a band moves" },
-            { "Ctrl + Alt + wheel", "always becomes only when it acts" },
+            { "Ctrl + Alt + wheel", "fixed gain turns into dynamic range" },
             { "Solid line on the spectrum", "where it starts to act" },
             { "Dashed line", "where its whole range is in use" },
             { "Sides of the zone", "what it listens to" },
@@ -559,6 +560,7 @@ void GraphScene::drawHelp (double dt, const GraphState& s)
             { "Wheel on the meters", "input gain, output gain" },
             { "Double-click a scale", "the whole view again" },
             { "Ctrl + Z, Ctrl + Y", "undo, redo" },
+            { "Wheel on the spectrum", "zoom, when no band is chosen" },
             { "H, or ?", "this page" } } },
     };
     auto& g = out->glass;
@@ -567,7 +569,14 @@ void GraphScene::drawHelp (double dt, const GraphState& s)
     g.rect (0.0f, 0.0f, s.width, s.height, Rgba { 0.015f, 0.018f, 0.028f, 0.88f * a });
     const float column = std::min (450.0f, 0.46f * s.width), gap = 36.0f, x0 = 0.5f * s.width - column - 0.5f * gap, x1 = 0.5f * s.width + 0.5f * gap;
     // As tall as it needs, closer together in a small window.
-    const float row = std::clamp ((s.height - 74.0f - 24.0f - 3.0f * 34.0f) / 17.0f, 16.0f, 22.0f), gap2 = 0.9f * row, whole = 3.0f * (29.0f + gap2) + 16.0f * row;
+    const auto rows = [] (const Block* blocks, std::size_t count) {
+        std::size_t n = 0;
+        for (std::size_t b = 0; b < count; ++b)
+            n += blocks[b].lines.size();
+        return (float) n;
+    };
+    const float most = std::max (rows (left, std::size (left)), rows (right, std::size (right)));
+    const float row = std::clamp ((s.height - 74.0f - 24.0f - 3.0f * 34.0f) / (most + 1.0f), 15.0f, 22.0f), gap2 = 0.9f * row, whole = 3.0f * (29.0f + gap2) + most * row;
     const float first = std::max (66.0f, 0.5f * (s.height - whole) + 26.0f);
     auto draw = [&] (const Block* blocks, std::size_t count, float x) {
         float y = first + (1.0f - a) * 14.0f;

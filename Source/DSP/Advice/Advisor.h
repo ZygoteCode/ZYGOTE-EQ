@@ -22,17 +22,18 @@ struct AdviceItem
         Colour     // the balance of the whole, broad and constant
     };
     Kind kind = Kind::Colour;
-    BandSettings band;
+    BandSettings band;                     // what it does to the sound; bandsFor() turns it into parameters
     double lowHz = 20.0, highHz = 20000.0; // the region it is about
     double share = 1.0;                    // the part of the time it is there
     double sizeDb = 0.0;                   // how far it stands out when it is there
-    double solved = 0.0;                   // 0 .. 1: the part of it this band takes away, measured on the recording
+    double solved = 0.0;                   // 0 .. 1: the part of it that is gone, measured on the recording with everything in place
     double roomDb = 0.0;                   // LowCut: how much lower the highest peak is
 };
 
 struct Advice
 {
     bool enough = false; // there were five seconds of sound at least
+    bool full = false;   // but every band is in use: nothing can be added
     double seconds = 0.0;
     std::vector<AdviceItem> items; // the most useful first
     int tried = 0;                 // settings played through the equalizer and measured
@@ -40,6 +41,11 @@ struct Advice
     double trimDb = 0.0;              // gain that makes the advice as loud as what plays now
     Signature::Levels levels {};      // the average levels of what plays now
 };
+
+/** Bands that make a change of the sound on top of a setting. The change is given as it should be heard; as parameters, gains
+    and ranges are divided by the strength of the curve (scale), bells are narrowed where small gains play wide (Proportional),
+    and where the curve passes through every point (Exact) a point goes on the curve of now plus the change. */
+[[nodiscard]] std::vector<BandSettings> bandsFor (const EqParameters& now, const std::vector<BandSettings>& change);
 
 /** The phase question, answered by numbers: does the zero-latency curve delay some frequencies enough to be heard? */
 struct PhaseAdvice

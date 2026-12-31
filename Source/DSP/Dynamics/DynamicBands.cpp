@@ -31,10 +31,13 @@ namespace
         return ratio * (1.0 - 1.0 / s2) + 1.0 / s2;
     }
 
-    /** The part of the band structure that the moving filter and its input depend on. */
+    /** The part of the band structure that the moving filter and its input depend on. A band that is more than an octave away
+        from one moment to the next (another preset, a step of the automation) is another band too: gliding there, it would act
+        on everything it passes. */
     bool sameStructure (const BandSettings& a, const BandSettings& b) noexcept
     {
-        return a.shape == b.shape && effectiveSlope (a.shape, a.slope) == effectiveSlope (b.shape, b.slope) && a.placement == b.placement && a.sidechain == b.sidechain;
+        return a.shape == b.shape && effectiveSlope (a.shape, a.slope) == effectiveSlope (b.shape, b.slope) && a.placement == b.placement && a.sidechain == b.sidechain
+            && a.frequency <= 2.0 * b.frequency && b.frequency <= 2.0 * a.frequency;
     }
     bool sameDetector (const BandSettings& a, const BandSettings& b) noexcept
     {
@@ -120,7 +123,10 @@ void OctaveLevels::prepare (double sampleRate) noexcept
         smoothing[(std::size_t) k] = std::exp (-1.0 / (std::clamp (2.0 / f, 0.002, 0.040) * sampleRate));
         ++count;
     }
-    fall = 4.0 * DynamicBands::kInterval / sampleRate; // the memory of the loudest falls 4 dB a second
+    rise = std::exp (-1.0 / (0.001 * sampleRate));
+    wholeSmoothing = std::exp (-1.0 / (0.005 * sampleRate));
+    tickSeconds = DynamicBands::kInterval / sampleRate;
+    fall = 4.0 * tickSeconds; // the memory of the loudest falls 4 dB a second
     reset();
 }
 
@@ -133,13 +139,24 @@ void OctaveLevels::reset() noexcept
         p.fill (0.0);
     for (auto& l : level)
         l.fill (-120.0);
+    whole.fill (0.0);
     loudest.fill (-120.0);
+    loudestWhole.fill (-120.0);
+    onset.fill (0.0);
     awake.fill (false);
+    on.fill (false);
 }
 
 void OctaveLevels::process (const double* frames, int n) noexcept
 {
     double x[DynamicBands::kInterval * kLanes];
+    for (int s = 0; s < n; ++s)
+    {
+        const double* f = frames + s * kLanes;
+        const double e0 = f[0] * f[0] + f[1] * f[1], e1 = f[2] * f[2] + f[3] * f[3];
+        whole[0] = e0 + wholeSmoothing * (whole[0] - e0);
+        whole[1] = e1 + wholeSmoothing * (whole[1] - e1);
+    }
     for (int k = 0; k < count; ++k)
     {
         const auto i = (std::size_t) k;
@@ -152,8 +169,8 @@ void OctaveLevels::process (const double* frames, int n) noexcept
         {
             const double* f = x + s * kLanes;
             const double e0 = f[0] * f[0] + f[1] * f[1], e1 = f[2] * f[2] + f[3] * f[3];
-            p0 = e0 + a * (p0 - e0);
-            p1 = e1 + a * (p1 - e1);
+            p0 = e0 + (e0 > p0 ? rise : a) * (p0 - e0);
+            p1 = e1 + (e1 > p1 ? rise : a) * (p1 - e1);
         }
         power[i][0] = p0;
         power[i][1] = p1;
@@ -171,10 +188,14 @@ void OctaveLevels::tick() noexcept
         for (std::size_t j = 0; j < 3; ++j)
             top[j] = std::max (top[j], l[j]);
     }
+    const double now[3] { fastPowerDb (std::max (whole[0], 1.0e-12)), fastPowerDb (std::max (whole[1], 1.0e-12)), fastPowerDb (std::max (0.5 * (whole[0] + whole[1]), 1.0e-12)) };
     for (std::size_t j = 0; j < 3; ++j)
     {
         loudest[j] = std::max (top[j], loudest[j] - fall);
         awake[j] = top[j] > -85.0 && top[j] > loudest[j] - 35.0;
+        loudestWhole[j] = std::max (now[j], loudestWhole[j] - fall);
+        on[j] = now[j] > loudestWhole[j] - 20.0;
+        onset[j] = on[j] ? std::min (onset[j] + tickSeconds, 10.0) : 0.0;
     }
 }
 
@@ -184,7 +205,8 @@ bool OctaveLevels::around (StereoMode part, double lowHz, double highHz, double&
     double sum = 0.0;
     int n = 0;
     for (int k = 0; k < count; ++k)
-        if (const double f = centre (k); f <= 0.5 * lowHz || f >= 2.0 * highHz)
+        // Not the octaves far below the band either: they take their time to rise, and say little about it.
+        if (const double f = centre (k); (f <= 0.5 * lowHz && f >= lowHz / 12.0) || f >= 2.0 * highHz)
         {
             sum += std::max (level[(std::size_t) k][lane], -90.0);
             ++n;
@@ -249,28 +271,29 @@ void DynamicBands::designDetector (Band& b) noexcept
     const double f = std::min (std::exp (b.logF), 0.45 * fs), q = std::clamp (std::exp (b.logQ), 0.5, 20.0), top = 0.45 * fs;
     b.flanked = false;
     b.detectorGain = 1.0;
-    double seconds = 0.010;
-    auto design4 = [] (DetectorSection* s, bool high, double hz, double rate) {
+    double seconds = 0.010, ringing = 0.0; // of the level; how long the filters take to forget how they started
+    double at = 0.0, through = 1.0;        // power of the sections at one angular frequency
+    auto design4 = [&] (DetectorSection* s, bool high, double hz) {
         for (int k = 0; k < 2; ++k)
         {
             const double bq = design::butterworthSectionQ (4, k);
-            s[k].set (high ? design::highPass (hz, bq, rate) : design::lowPass (hz, bq, rate));
+            const auto c = high ? design::highPass (hz, bq, fs) : design::lowPass (hz, bq, fs);
+            s[k].set (c);
+            through *= std::norm (c.response (at));
         }
     };
     if (b.now.freeDetection)
     {
         const double lo = std::clamp (std::exp (b.logLow), 10.0, 0.9 * top), hi = std::clamp (std::exp (b.logHigh), lo * 1.06, top);
-        design4 (b.main.data(), true, lo, fs);
-        design4 (b.main.data() + 2, false, hi, fs);
+        at = kTwoPi * std::sqrt (lo * hi) / fs;
+        design4 (b.main.data(), true, lo);
+        design4 (b.main.data() + 2, false, hi);
         b.numMain = 4;
         b.regionLow = lo;
         b.regionHigh = hi;
-        double p = 1.0;
-        const double r = std::sqrt (lo * hi);
-        auto butterworth = [] (double ratio) { return 1.0 / (1.0 + std::pow (ratio, 8.0)); };
-        p = butterworth (lo / r) * butterworth (r / hi);
-        b.detectorGain = 1.0 / p; // 0 dB in the middle, however narrow
+        b.detectorGain = 1.0 / std::max (through, 1.0e-6); // 0 dB in the middle, however narrow and however high
         seconds = std::clamp (1.5 / (hi - lo), 0.0003, 0.060);
+        ringing = 2.0 / lo + 2.0 / (hi - lo);
     }
     else
         switch (b.now.shape)
@@ -286,13 +309,26 @@ void DynamicBands::designDetector (Band& b) noexcept
                 b.regionLow = f * (std::sqrt (1.0 + h * h) - h);
                 b.regionHigh = f * (std::sqrt (1.0 + h * h) + h);
                 seconds = std::clamp (1.5 * dq / f, 0.0003, 0.060);
+                ringing = 4.0 * dq / f;
                 if (b.flanked)
                 {
                     const double bandwidth = 2.0 * std::asinh (0.5 / q) / std::numbers::ln2; // -3 dB width in octaves
                     const double spacing = std::exp2 (std::max (1.0, 2.0 * bandwidth));
                     b.neighbourCorrection = 10.0 * std::log10 (pinkPower (kTwoStages * q) / pinkPower (kTwoStages * dq));
-                    const auto below = design::bandPassMatched (std::max (5.0, f / spacing), kTwoStages * q, fs);
-                    const auto above = design::bandPassMatched (std::min (f * spacing, top), kTwoStages * q, fs);
+                    // A neighbour counts as long as its place is one where there is sound, the same at every sample rate; within half
+                    // an octave of these ends it gives way to the other one.
+                    constexpr double lowest = 30.0, highest = 16000.0;
+                    const double under = f / spacing, over = f * spacing;
+                    b.lowShare = std::clamp (2.0 * std::log2 (under / lowest), 0.0, 1.0);
+                    b.highShare = std::clamp (2.0 * std::log2 (highest / over), 0.0, 1.0);
+                    if (b.lowShare + b.highShare < 1.0e-3)
+                        b.lowShare = b.highShare = 1.0; // wider than everything there is: both, at the ends
+                    const double both = b.lowShare + b.highShare;
+                    b.lowShare /= both;
+                    b.highShare /= both;
+                    const auto below = design::bandPassMatched (std::max (under, lowest), kTwoStages * q, fs);
+                    const auto above = design::bandPassMatched (std::min ({ over, highest, top }), kTwoStages * q, fs);
+                    ringing = 4.0 * q / std::max (under, lowest);
                     for (std::size_t k = 0; k < 2; ++k)
                     {
                         b.low[k].set (below);
@@ -303,18 +339,20 @@ void DynamicBands::designDetector (Band& b) noexcept
                 break;
             }
             case BandShape::LowShelf:
-                design4 (b.main.data(), false, f, fs);
+                design4 (b.main.data(), false, f);
                 b.numMain = 2;
                 b.regionLow = 10.0;
                 b.regionHigh = f;
                 seconds = std::clamp (1.5 / f, 0.002, 0.040);
+                ringing = 2.0 / f;
                 break;
             case BandShape::HighShelf:
-                design4 (b.main.data(), true, f, fs);
+                design4 (b.main.data(), true, f);
                 b.numMain = 2;
                 b.regionLow = f;
                 b.regionHigh = std::max (f, 20000.0);
                 seconds = std::clamp (1.5 / f, 0.001, 0.040);
+                ringing = 2.0 / f;
                 break;
             default: // tilts listen to everything
                 b.numMain = 0;
@@ -323,6 +361,20 @@ void DynamicBands::designDetector (Band& b) noexcept
                 break;
         }
     b.smoothing = std::exp (-1.0 / (seconds * fs));
+    b.settled = (int) std::ceil (std::clamp (ringing + 4.0 * seconds, 0.010, 0.200) * fs / kInterval);
+}
+
+void DynamicBands::restartDetector (Band& b) noexcept
+{
+    for (auto& s : b.main)
+        s.clear();
+    for (auto* pair : { &b.low, &b.high })
+        for (auto& s : *pair)
+            s.clear();
+    b.envelope = b.envelopeLow = b.envelopeHigh = 0.0;
+    b.expectation.reset();
+    designDetector (b);
+    b.settling = b.settled;
 }
 
 void DynamicBands::wake (Band& b) noexcept
@@ -333,13 +385,6 @@ void DynamicBands::wake (Band& b) noexcept
     b.logQ = std::log (b.now.q);
     b.logLow = std::log (b.now.detectLowHz);
     b.logHigh = std::log (b.now.detectHighHz);
-    for (auto& s : b.main)
-        s.clear();
-    for (auto* pair : { &b.low, &b.high })
-        for (auto& s : *pair)
-            s.clear();
-    b.envelope = b.envelopeLow = b.envelopeHigh = 0.0;
-    b.expectation.reset();
     b.quick = b.lasting = b.gain = 0.0;
     b.level = b.thresholdNow = -120.0;
     b.sections = bandSectionCount (b.now.shape, b.now.slope);
@@ -347,7 +392,7 @@ void DynamicBands::wake (Band& b) noexcept
     b.state.fill ({});
     b.filled.fill (false);
     b.awake = true;
-    designDetector (b);
+    restartDetector (b);
     setTiming (b);
 }
 
@@ -365,29 +410,28 @@ void DynamicBands::configure (const std::array<BandSettings, kNumBands>& setting
         const bool mine = s.dynamic() && ! s.classic && s.spectral == BandSpectral::Off;
         const double range = mine ? std::clamp (s.rangeDb * scale, -kMaxBandGainDb, kMaxBandGainDb) : 0.0;
         b.wanted = range != 0.0;
+        if (! b.wanted && b.awake && b.gain == 0.0)
+        {
+            b.awake = b.live = false; // it has come to rest
+            b.level = -120.0;
+        }
         if (b.wanted)
         {
             b.next = s;
             b.nextRange = range;
-            if (! b.awake)
+            // A band becomes another one (shape, slope, placement, input) at rest, and here: what it needs is asked for below.
+            if (! b.awake || (b.gain == 0.0 && ! sameStructure (b.now, s)))
                 wake (b);
             else if (sameStructure (b.now, s))
             {
                 const bool timing = b.now.attackMs != s.attackMs || b.now.releaseMs != s.releaseMs || b.now.autoTime != s.autoTime || b.now.speed != s.speed;
                 const bool detector = ! sameDetector (b.now, s);
-                if (range != b.range)
-                    b.filled.fill (false); // the table spans the range
                 b.now = s;
-                b.range = range;
                 if (detector)
                 {
                     b.logLow = std::log (s.detectLowHz);
                     b.logHigh = std::log (s.detectHighHz);
-                    for (auto& section : b.main)
-                        section.clear();
-                    b.envelope = b.envelopeLow = b.envelopeHigh = 0.0;
-                    b.expectation.reset();
-                    designDetector (b);
+                    restartDetector (b);
                 }
                 if (timing || detector || moved)
                     setTiming (b);
@@ -418,24 +462,34 @@ const std::array<DynamicBands::Coefficients, kMaxBandSections>& DynamicBands::ta
     if (b.filled[(std::size_t) index])
         return entry;
     b.filled[(std::size_t) index] = true;
+    // 0 dB is the identity with the frequencies of the first step, so the interpolation leaves it smoothly.
+    designAt (b, b.range * std::max (index, 1) / kTableSteps, entry);
+    if (index == 0)
+        for (auto& e : entry)
+        {
+            e.c[3] = 1.0;
+            e.c[4] = e.c[5] = 0.0;
+        }
+    return entry;
+}
+
+void DynamicBands::designAt (const Band& b, double gainDb, std::array<Coefficients, kMaxBandSections>& out) const noexcept
+{
     BandSettings s = b.now;
     s.frequency = std::exp (b.logF);
-    // 0 dB is the identity with the frequencies of the first step, so the interpolation leaves it smoothly.
-    const double g = b.range * std::max (index, 1) / kTableSteps;
     BandDesign d;
-    designBand (s, g, std::exp (b.logQ), fs, d);
+    designBand (s, gainDb, std::exp (b.logQ), fs, d);
     for (int i = 0; i < b.sections; ++i)
     {
         const auto k = SvfCoefficients::fromBiquad (i < d.count ? d.digital[(std::size_t) i] : BiquadCoefficients::identity());
-        auto& e = entry[(std::size_t) i];
+        auto& e = out[(std::size_t) i];
         e.c[0] = k.c1;
         e.c[1] = k.c2;
         e.c[2] = k.c3;
-        e.c[3] = index == 0 ? 1.0 : k.m0;
-        e.c[4] = index == 0 ? 0.0 : k.m1;
-        e.c[5] = index == 0 ? 0.0 : k.m2;
+        e.c[3] = k.m0;
+        e.c[4] = k.m1;
+        e.c[5] = k.m2;
     }
-    return entry;
 }
 
 void DynamicBands::aim (Band& b) noexcept
@@ -445,11 +499,20 @@ void DynamicBands::aim (Band& b) noexcept
     const double t = position - i;
     const auto& lo = tableEntry (b, i);
     const auto& hi = tableEntry (b, i + 1);
+    // Neighbouring gains can get quite different sections (shelves and tilts near the top): between them only the design of the
+    // gain itself is what the graph draws.
+    bool far = false;
+    for (int s = 0; s < b.sections; ++s)
+        for (int c = 0; c < 3; ++c)
+            far = far || std::abs (hi[(std::size_t) s].c[c] - lo[(std::size_t) s].c[c]) > 0.01;
+    std::array<Coefficients, kMaxBandSections> exact;
+    if (far && t > 0.0)
+        designAt (b, b.gain, exact);
     for (int s = 0; s < b.sections; ++s)
         for (int c = 0; c < 6; ++c)
         {
             const auto k = (std::size_t) s;
-            const double v = lo[k].c[c] + t * (hi[k].c[c] - lo[k].c[c]);
+            const double v = far && t > 0.0 ? exact[k].c[c] : lo[k].c[c] + t * (hi[k].c[c] - lo[k].c[c]);
             b.target[k].c[c] = v;
             if (! b.live)
                 b.cur[k].c[c] = c < 3 ? v : (c == 3 ? 1.0 : 0.0); // starts as the identity at the right frequency
@@ -474,21 +537,9 @@ void DynamicBands::tick() noexcept
             b.cur = b.target; // land exactly
             b.ramping = false;
         }
-        const bool structural = b.wanted && ! sameStructure (b.now, b.next);
-        const bool leaving = ! b.wanted || structural;
-        if (leaving && b.gain == 0.0)
-        {
-            if (structural)
-                wake (b);
-            else
-            {
-                b.awake = b.live = false;
-                b.level = -120.0;
-                continue;
-            }
-        }
+        const bool leaving = ! b.wanted || ! sameStructure (b.now, b.next);
 
-        // Frequency, Q and the free region follow the hand.
+        // Frequency, Q, range and the free region follow the hand.
         bool moving = false;
         auto glide = [this, &moving] (double& value, double wanted) {
             if (value == wanted)
@@ -500,38 +551,52 @@ void DynamicBands::tick() noexcept
         };
         glide (b.logF, std::log (b.now.frequency));
         glide (b.logQ, std::log (b.now.q));
-        const bool filterMoves = moving;
+        bool filterMoves = moving;
         glide (b.logLow, std::log (b.now.detectLowHz));
         glide (b.logHigh, std::log (b.now.detectHighHz));
         if (moving)
         {
-            if (filterMoves)
-                b.filled.fill (false);
+            const double low = b.regionLow, high = b.regionHigh;
             designDetector (b);
             setTiming (b);
+            if (low != b.regionLow || high != b.regionHigh)
+                b.expectation.doubt (0.3); // what is usual is another thing here
         }
+        if (! leaving)
+        {
+            moving = false;
+            glide (b.range, b.nextRange);
+            filterMoves = filterMoves || moving; // the table spans the range
+        }
+        if (filterMoves)
+            b.filled.fill (false);
 
         // The level, and the level above which the band acts.
         const double level = fastPowerDb (std::max (b.detectorGain * b.envelope, 1.0e-20));
         double threshold = b.now.thresholdDb;
         if (b.flanked)
-            threshold = fastPowerDb (std::max (0.5 * (b.envelopeLow + b.envelopeHigh), 1.0e-20)) - b.neighbourCorrection + std::clamp (threshold, -24.0, 24.0);
+            threshold = fastPowerDb (std::max (b.lowShare * b.envelopeLow + b.highShare * b.envelopeHigh, 1.0e-20)) - b.neighbourCorrection + std::clamp (threshold, -24.0, 24.0);
         else if (b.now.detection != BandDetection::Fixed)
         {
             const auto& rest = octaves[(std::size_t) ((b.now.sidechain ? 2 : 0) + (b.now.placement == StereoMode::Mid || b.now.placement == StereoMode::Side ? 1 : 0))];
             double z = 0.0;
             const bool known = rest.around (b.now.placement, b.regionLow, b.regionHigh, z);
-            if (level > dynamics::kSilenceDb && rest.active (b.now.placement))
+            if (level > dynamics::kSilenceDb && rest.active (b.now.placement) && b.settling == 0)
                 b.expectation.learn (level, z, known, tickSeconds);
             const double margin = b.now.detection == BandDetection::Auto ? b.expectation.margin() + b.now.offsetDb : std::clamp (threshold, -24.0, 24.0);
-            threshold = b.expectation.ready() ? b.expectation.expected (z) + margin : 200.0;
+            // After a pause the lower octaves are the last to be there: for 40 ms, and then less and less, a band is not expected to
+            // be softer than it usually is.
+            const double usual = b.expectation.usual() - 400.0 * std::max (0.0, rest.sinceOnset (b.now.placement) - 0.040);
+            threshold = b.expectation.ready() ? std::max (b.expectation.expected (z), usual) + margin : 200.0;
         }
         b.level = std::max (level, -120.0);
         b.thresholdNow = threshold > 100.0 ? -120.0 : threshold;
 
         // The size of the change it asks for, through the two followers.
         const double size = std::abs (b.range), before = b.gain;
-        const double wanted = leaving || ! (level > dynamics::kSilenceDb) ? 0.0 : dynamics::change (level - threshold, size, b.now.steepness);
+        const bool heard = level > dynamics::kSilenceDb && b.settling == 0;
+        b.settling = std::max (0, b.settling - 1);
+        const double wanted = leaving || ! heard ? 0.0 : dynamics::change (level - threshold, size, b.now.steepness);
         if (leaving)
         {
             const double a = tickCoefficient (kRestSeconds, fs);
@@ -695,7 +760,10 @@ void DynamicBands::processSolo (int band, SoloState& solo, double* const* audio,
 {
     const auto& b = bands[(std::size_t) band];
     if (! b.live)
+    {
+        solo = {};
         return;
+    }
     for (int lane = 0; lane < lanes; ++lane)
         for (int s = 0; s < b.sections; ++s)
         {

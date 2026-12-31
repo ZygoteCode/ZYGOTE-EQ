@@ -107,6 +107,9 @@ public:
     std::function<float (render::Font, const juce::String&)> measure;
     /** Seconds, monotonic (tests replace it). */
     std::function<double()> clock;
+    /** The clipboard; a test brings its own. */
+    std::function<void (const juce::String&)> copyText = [] (const juce::String& t) { juce::SystemClipboard::copyTextToClipboard (t); };
+    std::function<juce::String()> copiedText = [] { return juce::SystemClipboard::getTextFromClipboard(); };
     /** The spectrum of the output as shown: frequencies and dB. */
     std::function<void (std::vector<float>&, std::vector<float>&)> spectrum;
 
@@ -161,6 +164,12 @@ private:
     [[nodiscard]] bool dragsBand() const noexcept;
     void applyHover (Hit h, Pt p);
     void refreshBands();
+    void showEverything();
+    [[nodiscard]] bool canAsk (int places);
+    /** Puts bands into the free places, from the first one on. */
+    static void place (std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands>& bands, const std::vector<dsp::BandSettings>& more);
+    void chooseDetection (int band, dsp::BandDetection next);
+    [[nodiscard]] std::vector<int> grouped() const;
     void updateFocus (double now);
     void placeHud();
     void updateHint();
@@ -181,6 +190,7 @@ private:
     void toggleSpectral (const std::vector<int>& which, dsp::BandSpectral mode);
     void swapQuietAndLoud (const std::vector<int>& which);
     void useNewDynamics (const std::vector<int>& which);
+    void renew (int band);
     void cycleListening (int band);
     void changeInput (double db);
     // Advice.
@@ -226,6 +236,14 @@ private:
     float offX = 0.0f, offY = 0.0f, offQ = 0.0f;
     bool moved = false, altLock = false, altHorizontal = true, selectedOnPress = false, created = false, pressAlt = false, pressCtrl = false, pressShift = false;
     int primary = -1, dragBand = -1, dragItem = -1;
+    std::vector<int> group;                       // the bands a drag moves: chosen when it begins
+    HudKind dragKind = HudKind::Frequency, wheelKind = HudKind::Frequency;
+    std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands> clickedBefore, lookedOn;
+    double clickedAt = -10.0, usedUpAt = -10.0; // usedUpAt: a click that did its work there and then; its double-click must not fall through
+    std::uint64_t lookedAt = ~0ull;
+    bool staleLook = false;
+    dsp::EqDesign heard;                          // while a proposal plays
+    Hit hover;
     std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands> before;
     std::array<std::uint32_t, (std::size_t) dsp::kNumBands> open {};
     double outputBefore = 0.0, inputBefore = 0.0, closeAt = 0.0, lingerUntil = 0.0, createdAt = -10.0;
@@ -242,14 +260,15 @@ private:
 
     std::unique_ptr<dsp::Duel> duel;
     dsp::Signature::Levels heardLevels {};   // average levels of the sound the advice was given on
-    double offerTrim = 0.0;                  // of all the proposed bands together
+    double offerTrim = 0.0, heardTrim = 0.0; // of all the proposed bands together; of those that are heard
+    double askedOn = 0.0;                    // seconds of sound the question was put on
     bool offersZero = false, takesZero = false, hearsA = true;
     dsp::EqParameters offeredOn;             // the parameters the preview was made from
 
     std::vector<GraphMark> findings;
     GraphMark peak;
     bool peakOn = false;
-    double nextFindings = 0.0;
+    double nextFindings = 0.0, lookBegan = 0.0;
 };
 
 } // namespace zygote::eq::ui

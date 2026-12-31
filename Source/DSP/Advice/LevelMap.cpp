@@ -74,7 +74,7 @@ void LevelListener::measure (Window& w, const std::vector<float>& x, int centre,
     }
 }
 
-LevelMap LevelListener::listen (const float* left, const float* right, int samples, int firstBand, int lastBand)
+LevelMap LevelListener::listen (const float* left, const float* right, int samples, int firstBand, int lastBand, const std::atomic<bool>* stop)
 {
     LevelMap map;
     const double hop = LevelMap::kHopSeconds * fs;
@@ -98,6 +98,8 @@ LevelMap LevelListener::listen (const float* left, const float* right, int sampl
         std::copy (left, left + samples, m.begin());
     for (int t = 0; t < map.frames; ++t)
     {
+        if (stop != nullptr && t % 16 == 0 && stop->load (std::memory_order_relaxed))
+            return map;
         const int centre = (int) std::lround ((t + 0.5) * hop);
         for (int part = 0; part < (stereo ? 2 : 1); ++part)
         {
@@ -135,18 +137,29 @@ Audibility::Audibility (const LevelMap& map)
     }
     threshold.resize ((std::size_t) (map.frames * n));
     level.resize ((std::size_t) map.frames);
-    std::array<double, n> weighted {};
+    std::vector<float> weightedAt ((std::size_t) (map.frames * n));
     for (int t = 0; t < map.frames; ++t)
     {
-        double power = 0.0, loudest = -200.0;
+        double power = 0.0;
         for (int b = 0; b < n; ++b)
         {
-            const double p = dbToPower (map.midAt (t)[b]) + dbToPower (map.sideAt (t)[b]);
-            weighted[(std::size_t) b] = fastPowerDb (p) + ear[(std::size_t) b];
-            power += dbToPower (weighted[(std::size_t) b]);
-            loudest = std::max (loudest, weighted[(std::size_t) b]);
+            const double w = fastPowerDb (dbToPower (map.midAt (t)[b]) + dbToPower (map.sideAt (t)[b])) + ear[(std::size_t) b];
+            weightedAt[(std::size_t) (t * n + b)] = (float) w;
+            power += dbToPower (w);
         }
         level[(std::size_t) t] = fastPowerDb (std::max (power, 1.0e-20));
+    }
+    std::vector<double> sorted = level;
+    if (! sorted.empty())
+    {
+        const auto at = sorted.begin() + (std::ptrdiff_t) ((sorted.size() - 1) * 95 / 100);
+        std::nth_element (sorted.begin(), at, sorted.end());
+        loud = *at;
+    }
+    for (int t = 0; t < map.frames; ++t)
+    {
+        const float* weighted = weightedAt.data() + t * n;
+        const double loudest = *std::max_element (weighted, weighted + n);
         // Masking spreads from every band to its neighbours: up with 10 dB per bark, down with 27.
         std::array<double, n> mask {};
         double run = -300.0;
@@ -154,33 +167,26 @@ Audibility::Audibility (const LevelMap& map)
         {
             run -= b > 0 ? 10.0 * (z[(std::size_t) b] - z[(std::size_t) b - 1]) : 0.0;
             mask[(std::size_t) b] = run;
-            run = std::max (run, weighted[(std::size_t) b]);
+            run = std::max (run, (double) weighted[b]);
         }
         run = -300.0;
         for (int b = n; --b >= 0;)
         {
             run -= b + 1 < n ? 27.0 * (z[(std::size_t) b + 1] - z[(std::size_t) b]) : 0.0;
             mask[(std::size_t) b] = std::max (mask[(std::size_t) b], run);
-            run = std::max (run, weighted[(std::size_t) b]);
+            run = std::max (run, (double) weighted[b]);
         }
         for (int b = 0; b < n; ++b)
-            threshold[(std::size_t) (t * n + b)] = (float) stevens (std::max ({ mask[(std::size_t) b] - 12.0, loudest - 60.0, -75.0 }));
+            threshold[(std::size_t) (t * n + b)] = (float) stevens (std::max ({ mask[(std::size_t) b] - 12.0, loudest - 60.0, loud - 60.0 }));
     }
-    std::vector<double> sorted = level;
-    if (! sorted.empty())
-    {
-        const auto at = sorted.begin() + (std::ptrdiff_t) ((sorted.size() - 1) * 95 / 100);
-        std::nth_element (sorted.begin(), at, sorted.end());
-        const double loud = *at;
-        std::vector<double> heard;
-        for (int t = 0; t < map.frames; ++t)
-            if (level[(std::size_t) t] > std::max (loud - 35.0, -65.0))
-            {
-                awake.push_back (t);
-                heard.push_back (level[(std::size_t) t]);
-            }
-        usual = heard.empty() ? -120.0 : middle (heard);
-    }
+    std::vector<double> heard;
+    for (int t = 0; t < map.frames; ++t)
+        if (level[(std::size_t) t] > std::max (loud - 35.0, -100.0))
+        {
+            awake.push_back (t);
+            heard.push_back (level[(std::size_t) t]);
+        }
+    usual = heard.empty() ? -120.0 : middle (heard);
     for (const int t : awake)
         for (int b = 0; b < n; ++b)
             sum += loudness (t, b, map.midAt (t)[b]) + loudness (t, b, map.sideAt (t)[b]);

@@ -85,6 +85,7 @@ private:
 
     std::unique_ptr<ui::PresetBrowser> browser;
     std::unique_ptr<juce::FileChooser> chooser;
+    juce::Component::SafePointer<juce::AlertWindow> nameWindow;
     juce::TooltipWindow tooltips { this, 900 };
 
     float hostScale = 1.0f, userZoom = 1.0f;

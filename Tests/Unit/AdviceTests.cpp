@@ -10,6 +10,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <random>
 #include <thread>
 
@@ -260,6 +261,20 @@ TEST_CASE ("The phase question: gentle curves need no more than zero latency, st
     CHECK (steep.hz == Approx (1000.0).epsilon (0.05));
     CHECK (std::abs (steep.delayMs) > steep.limitMs);
     CHECK_FALSE (advisePhase ({}, kRate).heard);
+    // A notch delays only what it has almost removed; a steep cut in the middle of the sound holds back what is next to it.
+    EqParameters notches;
+    notches.bands[0] = band (BandShape::Notch, 3400.0, 0.0, 30.0);
+    notches.bands[1] = band (BandShape::Notch, 50.0, 0.0, 30.0);
+    const auto narrow = advisePhase (notches, kRate);
+    INFO (narrow.hz << " Hz, " << narrow.delayMs << " ms of " << narrow.limitMs);
+    CHECK_FALSE (narrow.heard);
+    CHECK (std::abs (narrow.delayMs) < 0.5 * narrow.limitMs);
+    EqParameters cut;
+    cut.bands[0] = band (BandShape::LowCut, 300.0, 0.0, 0.7071, 96);
+    const auto wall = advisePhase (cut, kRate);
+    INFO (wall.hz << " Hz, " << wall.delayMs << " ms of " << wall.limitMs);
+    CHECK (wall.heard);
+    CHECK (wall.hz == Approx (300.0).epsilon (0.25));
 }
 
 TEST_CASE ("Signature: the correction goes where the tracks agree, not where they differ, and ignores the volume", "[advice][signature]")
@@ -438,4 +453,191 @@ TEST_CASE ("Duel: it does not ask about what the sound does not have; the bands 
     auto rounded = p;
     rounded[3] = 0.0; // left out of the bands
     CHECK (Duel::loudnessChange (rounded, levels.levels()) == Approx (after.integratedLufs() - before.integratedLufs()).margin (0.4));
+}
+
+TEST_CASE ("A change that is proposed arrives as it is meant, whatever the strength of the curve and the way bands add up", "[advice][advisor][detail]")
+{
+    auto bell = band (BandShape::Bell, 1000.0, -4.0, 1.2), shelf = band (BandShape::HighShelf, 6000.0, 3.0, 0.7071), dynamic = band (BandShape::Bell, 7000.0, 0.0, 2.0);
+    dynamic.rangeDb = -5.0;
+    const auto cut = band (BandShape::LowCut, 60.0, 0.0, 0.7071, 24);
+    for (const auto model : { GainModel::Sum, GainModel::Proportional, GainModel::Exact })
+        for (const double scale : { 0.5, 1.0, 2.0 })
+        {
+            // (In the Exact model the points that are there already stay on the curve: these are not in the way.)
+            auto now = setting ({ band (BandShape::Bell, 250.0, 5.0, 1.2), band (BandShape::LowShelf, 90.0, -2.0, 0.7071) });
+            now.model = model;
+            now.scale = scale;
+            const std::vector<BandSettings> change { bell, shelf, dynamic, cut };
+            const auto bands = bandsFor (now, change);
+            REQUIRE (bands.size() == change.size());
+            auto after = now;
+            for (std::size_t i = 0; i < bands.size(); ++i)
+                after.bands[i + 2] = bands[i];
+            const auto was = makeDesign (now, kRate), is = makeDesign (after, kRate), meant = makeDesign (setting ({ bell, shelf, dynamic, cut }), kRate);
+            for (const double f : { 45.0, 250.0, 700.0, 1000.0, 1400.0, 3000.0, 6000.0, 12000.0 })
+            {
+                const double difference = is.magnitudeDb (f) - was.magnitudeDb (f), wanted = meant.magnitudeDb (f);
+                INFO ("model " << (int) model << ", scale " << scale << ", " << f << " Hz: " << difference << " dB, meant " << wanted);
+                CHECK (difference == Approx (wanted).margin (model == GainModel::Exact ? 0.6 : 0.35));
+            }
+            CHECK (bands[2].rangeDb * scale == Approx (-5.0).margin (0.01));
+            CHECK (bands[3].frequency == cut.frequency);
+        }
+}
+
+TEST_CASE ("The adviser: a rumble louder than the voice, a voice on one channel, no place left", "[advice][advisor][detail]")
+{
+    const auto x = talking (14.0, 3);
+    std::mt19937 rng (5);
+    std::normal_distribution<double> g;
+    double y1 = 0.0, y2 = 0.0;
+    auto rumbling = x;
+    for (auto& v : rumbling)
+    {
+        y1 += 0.004 * (g (rng) - y1);
+        y2 += 0.004 * (y1 - y2);
+        v += (float) (10.0 * y2);
+    }
+    const double voice = rmsDb (x, 0, (int) x.size()), all = rmsDb (rumbling, 0, (int) x.size());
+    const auto a = advise (rumbling);
+    INFO ("voice " << voice << " dB, with the rumble " << all << " dB; " << describe (a));
+    REQUIRE (all > voice + 6.0);
+    const auto* cut = find (a, AdviceItem::Kind::LowCut);
+    REQUIRE (cut != nullptr);
+    CHECK (cut->band.frequency > 50.0);
+    CHECK (cut->band.frequency < 130.0);
+    CHECK (cut->band.slope >= 24);
+
+    // On one channel only it is the same voice.
+    Advisor::Request q;
+    const std::vector<float> nothing (rumbling.size(), 0.0f);
+    q.sampleRate = kRate;
+    q.samples = (int) rumbling.size();
+    q.left = nothing.data();
+    q.right = rumbling.data();
+    const auto one = Advisor::run (q);
+    INFO (describe (one));
+    const auto* same = find (one, AdviceItem::Kind::LowCut);
+    REQUIRE (same != nullptr);
+    CHECK (same->band.frequency == Approx (cut->band.frequency));
+
+    EqParameters full;
+    for (auto& b : full.bands)
+        b = band (BandShape::Bell, 1000.0, 0.1, 1.0);
+    const auto none = advise (rumbling, full);
+    CHECK (none.enough);
+    CHECK (none.full);
+    CHECK (none.items.empty());
+}
+
+TEST_CASE ("The adviser leaves held notes of a song alone, and finds the mains in it", "[advice][advisor][detail]")
+{
+    // Something like a mix: noise with a beat, different on the two sides, a bass, a pad that changes its chord every two seconds
+    // and two notes that never stop, one of them where only the bass is.
+    constexpr double kChords[4][2] { { 440.0, 659.26 }, { 392.0, 587.33 }, { 349.23, 523.25 }, { 392.0, 493.88 } };
+    const int n = 48000 * 14;
+    std::vector<float> l ((std::size_t) n), r ((std::size_t) n);
+    const auto a = noise (n, 3, 1.0f), b = noise (n, 4, 1.0f), c = noise (n, 5, 1.0f);
+    double pa = 0.0, pb = 0.0, pc = 0.0;
+    for (std::size_t i = 0; i < l.size(); ++i)
+    {
+        const double t = (double) i / kRate, beat = 0.35 + 0.65 * std::exp (-6.0 * std::fmod (t, 0.5));
+        pa = 0.97 * pa + 0.03 * a[i];
+        pb = 0.97 * pb + 0.03 * b[i];
+        pc = 0.97 * pc + 0.03 * c[i];
+        const auto& chord = kChords[(int) (0.5 * t) % 4];
+        const double bass = 0.10 * beat * std::sin (kTwoPi * 65.4 * t), pad = 0.03 * std::sin (kTwoPi * chord[0] * t) + 0.02 * std::sin (kTwoPi * chord[1] * t) + 0.04 * std::sin (kTwoPi * 220.0 * t)
+                                                                                         + 0.03 * std::sin (kTwoPi * 51.0 * t);
+        l[i] = (float) (beat * (0.6 * pc + 0.5 * pa + 0.02 * a[i]) + bass + pad);
+        r[i] = (float) (beat * (0.6 * pc + 0.5 * pb + 0.02 * b[i]) + bass + pad);
+    }
+    const auto run = [&] {
+        Advisor::Request q;
+        q.sampleRate = kRate;
+        q.samples = n;
+        q.left = l.data();
+        q.right = r.data();
+        return Advisor::run (q);
+    };
+    const auto song = run();
+    INFO (describe (song));
+    CHECK (find (song, AdviceItem::Kind::Tone) == nullptr);
+    for (std::size_t i = 0; i < l.size(); ++i)
+    {
+        const auto hum = (float) (0.02 * std::sin (kTwoPi * 150.0 * (double) i / kRate));
+        l[i] += hum;
+        r[i] += hum;
+    }
+    const auto humming = run();
+    INFO (describe (humming));
+    const auto* tone = find (humming, AdviceItem::Kind::Tone);
+    REQUIRE (tone != nullptr);
+    CHECK (tone->band.frequency == Approx (150.0).margin (0.5));
+}
+
+TEST_CASE ("The adviser stops within a moment when told in the middle", "[advice][advisor][detail]")
+{
+    const auto x = talking (18.0, 7, 0.7);
+    std::atomic<bool> stop { false };
+    std::atomic<float> progress { 0.0f };
+    Advisor::Request q;
+    q.left = x.data();
+    q.samples = (int) x.size();
+    q.sampleRate = kRate;
+    q.stop = &stop;
+    q.progress = &progress;
+    Advice a;
+    std::thread work ([&] { a = Advisor::run (q); });
+    while (progress.load() < 0.35f)
+        std::this_thread::sleep_for (std::chrono::milliseconds (2));
+    const auto from = std::chrono::steady_clock::now();
+    stop.store (true);
+    work.join();
+    const double seconds = std::chrono::duration<double> (std::chrono::steady_clock::now() - from).count();
+    INFO (seconds << " s");
+    CHECK (seconds < 0.5);
+    CHECK (a.items.empty());
+}
+
+TEST_CASE ("Duel: the curve found meets the untouched sound twice, and has to win both times", "[advice][duel][detail]")
+{
+    std::array<double, LevelMap::kBands> music {};
+    for (int b = 0; b < LevelMap::kBands; ++b)
+        music[(std::size_t) b] = -0.3 * b;
+    std::mt19937 rng (8);
+    constexpr int kPeople = 1000;
+    int offered = 0, unchanged = 0;
+    for (int person = 0; person < kPeople; ++person)
+    {
+        // Answers thrown with a coin lead to a proposal for one in four.
+        Duel duel ({}, music, rng());
+        while (! duel.finished())
+            duel.answer ((rng() & 1u) != 0 ? Duel::Answer::A : Duel::Answer::B);
+        CHECK (duel.asked() <= Duel::kMostQuestions);
+        offered += Duel::bands (duel.result()).empty() ? 0 : 1;
+        // Somebody who likes the sound as it is keeps it.
+        Duel other ({}, music, rng());
+        std::normal_distribution<double> g;
+        while (! other.finished())
+        {
+            const auto& q = other.question();
+            double lead = 0.0, size = 0.0;
+            for (std::size_t i = 0; i < q.a.size(); ++i)
+            {
+                lead += 0.5 * (q.b[i] * q.b[i] - q.a[i] * q.a[i]);
+                size += (q.a[i] - q.b[i]) * (q.a[i] - q.b[i]);
+            }
+            other.answer (lead / std::sqrt (size) + 1.6 * g (rng) > 0.0 ? Duel::Answer::A : Duel::Answer::B);
+        }
+        unchanged += Duel::bands (other.result()).empty() ? 1 : 0;
+    }
+    INFO (offered << " of " << kPeople << " coins, " << unchanged << " of " << kPeople << " content people keep their sound");
+    CHECK (offered < kPeople * 30 / 100);
+    CHECK (unchanged > kPeople * 85 / 100);
+    // Stopped before the end, it says what it knows so far.
+    Duel early ({}, music, 9);
+    for (int k = 0; k < 5; ++k)
+        early.answer (early.question().a[0] > early.question().b[0] ? Duel::Answer::A : Duel::Answer::B);
+    REQUIRE_FALSE (early.finished());
+    CHECK_FALSE (Duel::bands (early.result()).empty());
 }

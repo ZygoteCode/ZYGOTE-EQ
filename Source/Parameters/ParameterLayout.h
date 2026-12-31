@@ -103,8 +103,6 @@ const juce::StringArray& characterChoices();
 
 /** Value of a field in the units of its parameter (choices as index, switches as 0 / 1, slope as index). */
 [[nodiscard]] double fieldValue (const dsp::BandSettings& b, Field field) noexcept;
-/** A band as 0.7.0 stored it carries dynamics: it goes on with the engine of that version (BandSettings::classic). */
-[[nodiscard]] bool usesDynamicsOf070 (const dsp::BandSettings& b) noexcept;
 void setFieldValue (dsp::BandSettings& b, Field field, double value) noexcept;
 
 /** Reads every parameter through cached atomic pointers (lock-free, any thread). */

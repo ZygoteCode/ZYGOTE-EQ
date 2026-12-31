@@ -18,12 +18,15 @@ namespace zygote::eq::dsp
 
         t += +- P d l / sqrt (v),   P -= P d (P d)' l (l + z') / v,   z' = +-z,  l = phi (z') / Phi (z').
 
-    "No difference" says that the taste lies about halfway: a measurement of d.t = k with the same wavering. Every question
-    is put where the uncertainty is largest, as far apart as it takes to hear it; at most twelve. */
+    "No difference" says that the taste lies about halfway: a measurement of d.t = k with twice the variance of the wavering.
+    Every question is put where the uncertainty is largest, as far apart as it takes to hear it. Every pair lies around what is
+    known so far, so even answers given at random lead somewhere: at the end the curve found meets the untouched sound, twice, and
+    only when it wins both times is it the result. Twelve questions at most, these two included. */
 class Duel
 {
 public:
-    static constexpr int kDirections = 5, kMostQuestions = 12, kFewestQuestions = 7;
+    static constexpr int kDirections = 5, kMostQuestions = 12, kFewestQuestions = 7, kChecks = 2;
+    static constexpr double kSmallest = 0.6; // dB: less in a direction is no change
     using Point = std::array<double, kDirections>; // dB
 
     enum class Answer
@@ -55,6 +58,8 @@ public:
     [[nodiscard]] int asked() const noexcept { return count; }
     [[nodiscard]] bool finished() const noexcept { return done; }
     [[nodiscard]] const Taste& taste() const noexcept { return known; }
+    /** The curve to offer: what was found, in the directions this sound has, or nothing. */
+    [[nodiscard]] Point result() const noexcept;
     /** The largest uncertainty left among the directions that can be heard (dB). */
     [[nodiscard]] double uncertainty() const noexcept;
 
@@ -65,12 +70,15 @@ public:
 
 private:
     void ask();
+    void check();
+    [[nodiscard]] Point found() const noexcept;
 
     Taste known;
     Point audible {}; // how much of a dB of each direction is heard on this sound
     Pair pair;
-    int count = 0;
-    bool done = false;
+    Point checked {}; // the curve that meets the untouched sound
+    int count = 0, checks = 0, won = 0;
+    bool done = false, checking = false, foundIsA = false;
     std::uint32_t random = 1;
 };
 

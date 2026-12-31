@@ -134,7 +134,7 @@ bool GraphScene::hasNews() noexcept
     news = heard (processor.getAnalyzerSidechain(), side) || news;
     if (news)
         return true;
-    const auto now = processor.heardParameters();
+    const auto now = blind ? reader.read() : processor.heardParameters();
     if (! (now.bands == live.bands && now.model == live.model && now.scale == live.scale && now.phase == live.phase && now.bypass == live.bypass
            && now.linearQuality == live.linearQuality && now.outputGainDb == live.outputGainDb && now.inputGainDb == live.inputGainDb))
         return true;
@@ -402,11 +402,12 @@ void GraphScene::glide (double now, double dt, const GraphState& s)
         if (motion ? v.size.step (wanted, dt, 3.4f, 0.55f) : (v.size.x = wanted, false))
             moving = true;
 
-        const float gainNow = v.dying ? 0.0f : meters.bandGainDb[i].load (std::memory_order_relaxed);
         v.dynamic = ! v.dying && v.shown.dynamic();
+        // Within the range that is set now, but not within one that still glides there: it would hold the curve back.
+        const float gainNow = v.dynamic ? (float) playedGain (live.bands[i].dynamic() ? live.bands[i] : v.shown, meters.bandGainDb[i].load (std::memory_order_relaxed), live.scale) : 0.0f;
         const float d = v.dynamic ? gainNow : 0.0f;
         if (d != v.liveDb)
-            curvesDirty = true;
+            curvesDirty = moving = true; // also in silence: a slow release goes on
         v.liveDb = d;
         v.actionDb = v.dynamic ? meters.bandActionDb[i].load (std::memory_order_relaxed) : 0.0f;
         dynamicNow = dynamicNow || v.liveDb != 0.0f;
@@ -512,7 +513,7 @@ void GraphScene::readBells()
             if (const float g = meters.spectralGainDb[i][c].load (relaxed); g != bells[i][c])
             {
                 bells[i][c] = g;
-                curvesDirty = true;
+                curvesDirty = moving = true;
             }
     }
 }
@@ -804,7 +805,7 @@ void GraphScene::computeCurves()
             BandDesign d;
             if (v.liveDb != 0.0f)
             {
-                designBand (v.shown, v.liveDb, v.shown.q, sampleRate, d);
+                designBand (v.shown, v.liveDb, std::clamp (v.shown.q, kMinBandQ, maxQFor (v.shown.shape)), sampleRate, d);
                 powerOf (d, false);
                 decibels (v.delta);
                 for (int p = 0; p < kNumStereoModes; ++p)
@@ -813,7 +814,7 @@ void GraphScene::computeCurves()
                             placedLive[(std::size_t) p][i] += v.delta[i];
             }
             d = {};
-            designBand (v.shown, std::clamp (v.shown.rangeDb * shownParameters.scale, -kMaxBandGainDb, kMaxBandGainDb), v.shown.q, sampleRate, d);
+            designBand (v.shown, std::clamp (v.shown.rangeDb * shownParameters.scale, -kMaxBandGainDb, kMaxBandGainDb), std::clamp (v.shown.q, kMinBandQ, maxQFor (v.shown.shape)), sampleRate, d);
             powerOf (d, false);
             decibels (v.reach);
         }
@@ -887,7 +888,8 @@ void GraphScene::frame (double now, const GraphState& s, render::Frame& frameOut
     lastNow = now;
     moving = false;
     settings = reader.read();
-    live = s.offer.blind ? settings : processor.heardParameters();
+    blind = s.offer.blind;
+    live = blind ? settings : processor.heardParameters();
     glide (now, dt, s);
     readAudio (now, dt, s);
     computeCurves();

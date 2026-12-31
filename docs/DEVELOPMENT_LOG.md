@@ -308,3 +308,17 @@ reti. La curva disegnata resta il suono, 1:1; nessuna regressione.
 - **Thread a priorità bassa** su un computer carico restavano fermi per secondi, anche con un lock in mano: ora priorità normale.
 - **Preset.** I de-esser vecchi toglievano 2–3 dB alle S e 1 alle vocali. Il primo giro dei preset spettrali agiva il 100 % del tempo:
   non toglieva risonanze, cambiava il timbro. Rifatti misurando.
+- **Tre revisioni indipendenti** (dinamica, consigli, interfaccia) con programmi di misura propri, prima della release: 17, 14 e 23
+  difetti, ognuno riprodotto, corretto e chiuso con una prova. I più istruttivi:
+  - Il livello atteso era **peggiore del vecchio sugli attacchi dopo una pausa**: le ottave basse arrivano dopo, il resto sembra ancora
+    in silenzio e la banda sembra di troppo. Per 40 ms ora vale il livello di solito; e mentre il suono si spegne non si impara.
+  - Una banda accesa in mezzo a un suono forte agiva per un attimo su quello che i suoi filtri non avevano ancora scartato (anche nella
+    0.7.0, fino a 12 dB). Ora aspetta che il rivelatore abbia dimenticato l'inizio.
+  - Shelf e tilt verso l'alto: progetti vicini possono avere sezioni molto diverse, e interpolarne i coefficienti suonava fino a 1 dB
+    lontano dalla curva disegnata. Dove è così si progetta il guadagno esatto: 0.02 dB su 180 impostazioni a caso.
+  - Un consiglio di −4 dB con la curva al 200 % diventava −8: ora una proposta è un cambiamento del suono, e si traduce in parametri
+    alla fine.
+  - Il rimedio migliore su sette secondi non è sempre il migliore su venti: una soglia automatica impara. Ora decide la registrazione
+    intera.
+  - Un duello con risposte a caso proponeva sempre qualcosa: ora la curva trovata deve vincere due volte contro il suono com'è.
+  - Una banda che salta di molte ottave (un altro preset) scorreva sopra i bassi e agiva su quelli: ora riparte dov'è arrivata.

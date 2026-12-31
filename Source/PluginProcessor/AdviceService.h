@@ -39,6 +39,8 @@ public:
     /** Seconds of sound remembered (pauses longer than half a second are left out), at most twenty. */
     [[nodiscard]] double secondsHeard() const;
     void forgetHeard();
+    /** Grows with every piece of sound that is remembered. */
+    [[nodiscard]] std::uint64_t piecesHeard() const noexcept { return pieces.load(); }
 
     // ---- jobs, one at a time (message thread) --------------------------------------------------
     enum class Job : int
@@ -57,6 +59,7 @@ public:
         juce::String name;     // Match, Learn: the signature
         int tracks = 0;        // Learn: how many were read
         int failed = 0;        // and how many could not be
+        bool unreadable = false; // Learn: what it knew cannot be read, so nothing was changed
     };
     [[nodiscard]] Job running() const noexcept { return static_cast<Job> (current.load()); }
     [[nodiscard]] float progress() const noexcept { return done.load(); }
@@ -76,8 +79,11 @@ public:
     [[nodiscard]] static juce::File folder();
     [[nodiscard]] static juce::StringArray signatures();
     [[nodiscard]] static dsp::Signature load (const juce::String& name);
+    /** There is a file for this name (one that cannot be read now, perhaps). */
+    [[nodiscard]] static bool exists (const juce::String& name);
     static bool save (const juce::String& name, const dsp::Signature& signature);
-    static bool remove (const juce::String& name);
+    /** Into the recycle bin, or for good. */
+    static bool remove (const juce::String& name, bool forGood = false);
     [[nodiscard]] static std::optional<dsp::Duel::Taste> loadTaste();
     static void saveTaste (const dsp::Duel::Taste& taste);
     static void forgetTaste();
@@ -92,13 +98,15 @@ private:
     void each (int count, const std::function<void (int)>& job);
 
     ZygoteEqProcessor& owner;
-    double fs = 48000.0;
+    double fs = 48000.0; // of what is remembered: heardLock
+    double closedAt = 0.0;
     std::atomic<bool> open { false }, ready { false };
     SpscRing ringLeft, ringRight;
     mutable std::mutex heardLock;
     std::vector<float> left, right, scratchLeft, scratchRight; // twenty seconds, circular; pieces on their way
     std::size_t writeAt = 0, stored = 0;
     int quiet = 0;
+    std::atomic<std::uint64_t> pieces { 0 };
 
     std::unique_ptr<Worker> worker;
     std::unique_ptr<juce::ThreadPool> pool;

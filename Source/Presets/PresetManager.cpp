@@ -279,6 +279,7 @@ juce::Result PresetManager::applyJson (const juce::String& text, const juce::Str
     // Everything a curve consists of is set: values missing from the file revert to defaults, so a preset always
     // produces the same sound regardless of the previous state. Session settings (bypass, phase mode, FIR length,
     // gain compensation) are never touched.
+    model.closeUndoStep ({});
     for (const auto& pid : curveParameters())
     {
         auto* p = state.getParameter (pid);
@@ -298,6 +299,7 @@ juce::Result PresetManager::applyJson (const juce::String& text, const juce::Str
     }
     model.replaceAll (content.bands);
     setCurrentName (displayName.isNotEmpty() ? displayName : info.name);
+    model.closeUndoStep ("Preset: " + getCurrentName());
     return juce::Result::ok();
 }
 

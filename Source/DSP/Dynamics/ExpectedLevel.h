@@ -41,7 +41,11 @@ public:
         const double measured = std::max (0.0, cyy - 2.0 * beta * cyz + beta * beta * czz);
         sigma = std::clamp (std::sqrt ((evidence * measured + kPriorSeconds * 16.0) / (evidence + kPriorSeconds)), 1.0, 10.0);
     }
+    /** What was learned counts for no more than this many seconds: the band has moved to another place. */
+    void doubt (double seconds) noexcept { evidence = std::min (evidence, seconds); }
     [[nodiscard]] double expected (double z) const noexcept { return my + (known ? beta * (z - mz) : 0.0); }
+    /** The mean of the last seconds, however loud the rest is now. */
+    [[nodiscard]] double usual() const noexcept { return my; }
     [[nodiscard]] double spread() const noexcept { return sigma; }
     /** Where the automatic threshold stands above the expectation. */
     [[nodiscard]] double margin() const noexcept { return std::max (2.0, 0.6 * sigma); }

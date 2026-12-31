@@ -131,7 +131,7 @@ public:
                 juce::Thread::sleep (20);
             mouse.tick();
         }
-        say ("it tried its proposals on this voice: you hear them already");
+        say ("what would help: you hear it already");
         hold (1.6);
         if (! mouse.state().offer.items.empty())
         {
@@ -353,7 +353,16 @@ private:
                 const float alpha = (float) std::min (1.0, left / 0.25);
                 const juce::Font font (juce::FontOptions (16.0f));
                 const float w = juce::GlyphArrangement::getStringWidth (font, label) + 26.0f;
-                const auto box = juce::Rectangle<float> (w, 30.0f).withCentre ({ 0.5f * (float) editor.getWidth(), (float) editor.getHeight() - 96.0f });
+                // Where it covers neither the read-out nor the round menu nor the card of the advice.
+                const auto& s = mouse.state();
+                auto box = juce::Rectangle<float> (w, 30.0f);
+                for (const float y : { (float) editor.getHeight() - 96.0f, 88.0f, 0.5f * (float) editor.getHeight() })
+                {
+                    box = box.withCentre ({ 0.5f * (float) editor.getWidth(), y });
+                    const auto wheelBox = juce::Rectangle<float> (360.0f, 380.0f).withCentre ({ s.wheelAt.x, s.wheelAt.y });
+                    if (! (s.hud && box.intersects (s.hudBox)) && ! (s.wheel && box.intersects (wheelBox)) && ! (s.offer.on && box.intersects (s.offer.box)))
+                        break;
+                }
                 g.setColour (juce::Colour (0xff0c1018).withAlpha (0.86f * alpha));
                 g.fillRoundedRectangle (box, 15.0f);
                 g.setColour (juce::Colours::white.withAlpha (0.92f * alpha));

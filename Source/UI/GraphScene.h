@@ -153,7 +153,7 @@ private:
 
     double lastNow = 0.0, startedAt = -1.0, sampleRate = 48000.0;
     float reveal = 0.0f; // the opening
-    bool moving = true, colourBlind = false, motion = true;
+    bool moving = true, colourBlind = false, motion = true, blind = false;
 
     GraphPlane plane; // gliding view
     bool planeKnown = false;

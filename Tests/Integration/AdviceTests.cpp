@@ -256,8 +256,7 @@ TEST_CASE ("A linear phase that nobody can hear: the advice offers the same curv
     t.finishJob();
     REQUIRE (h.state().offer.on);
     REQUIRE (h.state().offer.items.empty());
-    REQUIRE (t.has (GraphOffer::Action::Zero));
-    h.click (t.button (GraphOffer::Action::Zero));
+    REQUIRE (t.has (GraphOffer::Action::Zero)); // the only thing on the card is chosen already
     h.click (t.button (GraphOffer::Action::Keep));
     CHECK (t.proc.getBandModel().read().phase == dsp::PhaseMode::Minimum);
 }
@@ -383,7 +382,7 @@ TEST_CASE ("A signature: learnt from files, kept in the folder, shown, brought c
 
     h.graph.showSignature ({});
     CHECK (h.state().soundHz.empty());
-    CHECK (AdviceService::remove (name));
+    CHECK (AdviceService::remove (name, true)); // the recycle bin of the user stays as it is
     CHECK (AdviceService::signatures().isEmpty());
     CHECK (AdviceService::load (name).empty());
 }
@@ -400,4 +399,52 @@ TEST_CASE ("Files in the folder that are not ours do no harm", "[plugin][advice]
     CHECK (AdviceService::load ("../../secret").empty());
     folder.dir.getChildFile ("taste.json").replaceWithText ("{ \"taste\": [1,2], \"uncertainty\": [] }");
     CHECK_FALSE (AdviceService::loadTaste().has_value());
+    // Numbers that are fine one by one and impossible together.
+    dsp::Duel::Taste taste;
+    taste.t = { 1.0, -2.0, 0.5, 0.0, 3.0 };
+    taste.answers = 9;
+    AdviceService::saveTaste (taste);
+    const auto good = AdviceService::loadTaste();
+    REQUIRE (good.has_value());
+    CHECK (good->t[4] == Approx (3.0));
+    CHECK (good->answers == 9);
+    taste.p[0][1] = taste.p[1][0] = 9.0; // more in common than each one has
+    AdviceService::saveTaste (taste);
+    CHECK_FALSE (AdviceService::loadTaste().has_value());
+}
+
+TEST_CASE ("What a signature knows is never lost: unreadable files are left alone, two tracks may have one name", "[plugin][advice][detail]")
+{
+    Studio t;
+    auto& h = *t.hand;
+    juce::StringArray files;
+    for (const int k : { 1, 2 })
+    {
+        const auto file = t.folder.dir.getChildFile ("album " + juce::String (k)).getChildFile ("Master.wav");
+        file.getParentDirectory().createDirectory();
+        const auto x = talking (8.0 + 2.0 * k, (std::uint32_t) (30 + k));
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
+        const auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (24));
+        REQUIRE (writer != nullptr);
+        const float* data[1] { x.data() };
+        writer->writeFromFloatArrays (data, 1, (int) x.size());
+        files.add (file.getFullPathName());
+    }
+    h.graph.learnSignature ("Mine", files);
+    t.finishJob();
+    CHECK (AdviceService::load ("Mine").tracks.size() == 2);
+    h.graph.learnSignature ("Mine", files);
+    t.finishJob();
+    CHECK (AdviceService::load ("Mine").tracks.size() == 2);
+
+    const auto damaged = AdviceService::folder().getChildFile ("Old.json");
+    damaged.replaceWithText ("half a fi");
+    h.graph.learnSignature ("Old", files);
+    t.finishJob();
+    CHECK (h.state().notice.contains ("cannot be read"));
+    CHECK (damaged.loadFileAsString() == "half a fi");
+    h.graph.learnSignature (" ??? ", files); // nothing is left of this name
+    CHECK (t.proc.getAdvice().running() == AdviceService::Job::None);
+    CHECK (AdviceService::signatures().size() == 2);
 }

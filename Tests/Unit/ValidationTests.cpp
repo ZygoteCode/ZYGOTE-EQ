@@ -97,14 +97,14 @@ TEST_CASE ("A dynamic band in its knee keeps distortion low on a steady tone", "
     EqProcessor eq;
     eq.setParameters (p);
     eq.prepare (fs, 480, 2);
-    // Band level -21 dB: 3 dB into the 6 dB knee, where the gain law is steepest.
-    const auto y = runSine (eq, 1000.0, std::pow (10.0, -21.0 / 20.0), fs, 3);
+    // Band level -18 dB: at the end of the 6 dB knee that starts at the threshold, where the gain law is steepest.
+    const auto y = runSine (eq, 1000.0, std::pow (10.0, -18.0 / 20.0), fs, 3);
     const double d = thdN (y, 96000, 48000, 1000.0, fs);
     const double gain = eq.getBlockTelemetry().bandGainDb[0];
     UNSCOPED_INFO ("dynamic band in its knee: gain " << gain << " dB, THD+N " << d << " dB");
     CHECK (gain < -2.0);
-    CHECK (gain > -7.0);
-    CHECK (d < -60.0);
+    CHECK (gain > -3.0);
+    CHECK (d < -110.0);
 }
 
 TEST_CASE ("Chaos: every parameter at random, random blocks, rate changes, invalid samples", "[validation][chaos]")

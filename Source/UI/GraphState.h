@@ -90,14 +90,22 @@ struct GraphPlane
     const auto region = detectionRegion (b);
     const float l = std::max (plane.x (region.getStart()), plane.left), h = std::min (plane.x (region.getEnd()), plane.right());
     if (b.shape != dsp::BandShape::Bell && ! detectsElsewhere (b))
-        return { l, std::max (l, h) };
+        return { std::max (l, plane.left + 12.0f), std::max (l, std::min (h, plane.right() - 12.0f)) }; // its open ends can be taken too
     const float c = plane.x (detectionHz (b));
     return { std::min (plane.x (region.getStart()), c - 28.0f), std::max (plane.x (region.getEnd()), c + 28.0f) };
 }
 /** How many dB above its start a band uses its whole range (0 for the dynamics of 0.7, which have no such line). */
 [[nodiscard]] inline double fullAbove (const dsp::BandSettings& b, double scale) noexcept
 {
-    return b.classic ? 0.0 : dsp::dynamics::fullAt (std::abs (b.rangeDb * scale), b.steepness);
+    return b.classic ? 0.0 : dsp::dynamics::fullAt (std::min (std::abs (b.rangeDb * scale), dsp::kMaxBandGainDb), b.steepness);
+}
+
+/** The change a dynamic band makes now, as the processor last said it, within what this band can do: the place may have been
+    another band's a moment ago, or the host may have stopped calling. */
+[[nodiscard]] inline double playedGain (const dsp::BandSettings& b, double gainDb, double scale) noexcept
+{
+    const double range = std::clamp (b.rangeDb * scale, -dsp::kMaxBandGainDb, dsp::kMaxBandGainDb);
+    return std::clamp (gainDb, std::min (0.0, range), std::max (0.0, range));
 }
 
 /** What the mouse is on. */
@@ -242,7 +250,8 @@ struct GraphOffer
 {
     struct Item
     {
-        dsp::BandSettings band;
+        dsp::BandSettings band;   // as parameters, on top of what plays now
+        dsp::BandSettings change; // as it should be heard (dsp::bandsFor)
         bool kept = true;
         juce::String title, detail;
     };

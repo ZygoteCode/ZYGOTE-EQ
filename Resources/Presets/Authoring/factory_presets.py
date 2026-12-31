@@ -1667,7 +1667,7 @@ DYNAMIC_PRESETS = [
            expected="Sibilants reduced only while they occur; the rest of the voice untouched",
            warnings="Tune the frequency by ear (hold the middle button on the point to hear the band): a band below the "
                     "sibilance makes the voice lisp.",
-           dynamics=[dynamic(5500, 2.5, -6.0, offset=4.0)]),
+           dynamics=[dynamic(5500, 2.5, -6.0, offset=3.0)]),
     Preset("De-Esser - Female Voice", VOC,
            description="A dynamic cut centred at 7.5 kHz (Q 2.5) that acts when that band surges above its usual level; "
                        "at most -6 dB at 7.5 kHz, with times that follow single consonants. Sibilance of higher voices "
@@ -1676,7 +1676,7 @@ DYNAMIC_PRESETS = [
            source_type="Female voice",
            expected="Sibilants softened only while they occur",
            warnings="With heavy settings the voice can sound dull on every 's'.",
-           dynamics=[dynamic(7500, 2.5, -6.0, offset=4.0)]),
+           dynamics=[dynamic(7500, 2.5, -6.0, offset=3.0)]),
     Preset("Vocal Clarity + De-Ess", VOC,
            description="A static clarity curve (about -2 dB at 250 Hz, one octave wide, and a broad +2 dB lift near "
                        "3.5 kHz) with a de-esser at 6.5 kHz (Q 2) that cuts up to 6 dB while that band surges, so the "
@@ -1685,7 +1685,7 @@ DYNAMIC_PRESETS = [
            source_type="Voice",
            expected="Clearer articulation; sibilants held back while they occur",
            curve=[bell(250, -2.0, 1.0), bell(3500, 2.0, 1.4)], hp=(80, 18),
-           dynamics=[dynamic(6500, 2.0, -6.0, offset=4.0)]),
+           dynamics=[dynamic(6500, 2.0, -6.0, offset=3.0)]),
     Preset("De-Esser - Gentle Wide", SING,
            description="A wide (Q 1.2), gentle sibilance control at 6.5 kHz: up to -4 dB while that band surges above "
                        "its usual level, at a soft ratio (2.5:1) and a little slower than usual, for a less audible action "
@@ -1718,7 +1718,7 @@ DYNAMIC_PRESETS = [
            source_type="Spoken voice",
            expected="Intelligible speech with controlled sibilants",
            curve=[bell(300, -1.5, 1.2), bell(4000, 1.5, 1.5)], hp=(70, 18),
-           dynamics=[dynamic(6000, 2.0, -6.0, offset=4.0)]),
+           dynamics=[dynamic(6000, 2.0, -6.0, offset=3.0)]),
     Preset("Broadcast Dynamic Mud Control", POD,
            description="A broad dynamic cut at 300 Hz (Q 1.5): up to -4 dB while the low mids rise more than the rest "
                        "of the voice, as they do when a speaker leans into the microphone (proximity effect). It moves "
@@ -1792,7 +1792,7 @@ DYNAMIC_PRESETS = [
            use_case="Stereo vocal bus, or a mix with a centred lead voice",
            source_type="Stereo bus",
            expected="Sibilants of the centred voice reduced; the sides untouched",
-           dynamics=[dynamic(7000, 2.0, -5.0, offset=4.0, placement="Mid")]),
+           dynamics=[dynamic(7000, 2.0, -5.0, offset=3.0, placement="Mid")]),
     Preset("Sidechain Vocal Unmasking", MIX,
            description="For a music or instrument bus with the lead vocal routed to the sidechain input: a broad "
                        "cut at 3 kHz (Q 1) of up to 4 dB while the vocal's own 3 kHz band is above -27 dBFS, so the "

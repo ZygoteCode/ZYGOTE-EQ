@@ -187,18 +187,41 @@ double GraphInteraction::curveNear (Pt p) const noexcept
     const double f = s.plane.hz (p.x);
     if (f > 0.5 * designRate)
         return 1.0e6;
-    const bool analog = isFirPhase (now.phase);
+    const bool analog = isFirPhase (now.phase), offered = s.offer.on && processor.isPreviewing();
+    const auto& still = offered ? heard : design;
+    const auto played = offered ? processor.heardParameters() : now;
+    // The bright line moves with the dynamic bands.
+    const auto moves = [&] (StereoMode m) {
+        double db = 0.0;
+        for (int k = 0; k < kNumBands; ++k)
+            if (const auto& b = played.bands[(std::size_t) k]; b.dynamic() && (b.placement == StereoMode::Stereo || b.placement == m))
+                if (const double g = playedGain (b, processor.getMeters().bandGainDb[(std::size_t) k].load (std::memory_order_relaxed), played.scale); g != 0.0)
+                {
+                    BandDesign d;
+                    designBand (b, g, std::clamp (b.q, kMinBandQ, maxQFor (b.shape)), designRate, d);
+                    const double sine = std::sin (kPi * f / designRate);
+                    db += 10.0 * std::log10 (std::max (d.digitalPower (sine * sine), 1.0e-12));
+                }
+        return db;
+    };
     double best = 1.0e6;
     bool pairs = false;
+    // The bright line, or the thin one it moves away from: whichever is under the hand.
+    const auto take = [&] (double rest, double moved) {
+        for (const double db : { rest + moved, rest })
+            if (best > 1.0e5 || std::abs (s.plane.y (db) - p.y) < std::abs (s.plane.y (best) - p.y))
+                best = db;
+    };
     for (const auto [a, b] : { std::pair { StereoMode::Mid, StereoMode::Side }, std::pair { StereoMode::Left, StereoMode::Right } })
-        if (design.uses (a) || design.uses (b))
+        if (still.uses (a) || still.uses (b))
         {
             pairs = true;
             for (const auto m : { a, b })
-                if (const double db = design.magnitudeDb (f, m, analog); std::abs (s.plane.y (db) - p.y) < std::abs (s.plane.y (best) - p.y))
-                    best = db;
+                take (still.magnitudeDb (f, m, analog), moves (m));
         }
-    return pairs ? best : design.magnitudeDb (f, StereoMode::Stereo, analog);
+    if (! pairs)
+        take (still.magnitudeDb (f, StereoMode::Stereo, analog), moves (StereoMode::Stereo));
+    return best;
 }
 
 BandSettings GraphInteraction::bandFor (Pt p) const noexcept
@@ -252,7 +275,7 @@ Part GraphInteraction::zoneAt (int band, Pt p) const
         hz = s.plane.hz (p.x);
         const double channel = std::log2 (hz / SpectralGrid::kLowHz) * SpectralGrid::kPerOctave;
         const int low = m.watchedLow.load (relaxed), high = m.watchedHigh.load (relaxed), at = (int) std::floor (channel);
-        if (at < low || at + 1 >= high)
+        if (m.shownBand.load (relaxed) != band || at < low || at + 1 >= high)
             return Part::None;
         const float a = m.watchedThresholdDb[(std::size_t) at].load (relaxed), c = m.watchedThresholdDb[(std::size_t) at + 1].load (relaxed);
         acts = a + (channel - at) * (c - a);
@@ -261,7 +284,9 @@ Part GraphInteraction::zoneAt (int band, Pt p) const
         return Part::None;
     if (acts <= -100.0)
         return Part::None;
-    const float lift = s.options.lift (hz), y = s.plane.ySpectrum (acts + lift), full = s.plane.ySpectrum (acts + fullAbove (b, now.scale) + lift);
+    const float lift = s.options.lift (hz);
+    const auto shown = [&] (double db) { return std::clamp (s.plane.ySpectrum (db + lift), s.plane.top + 2.0f, s.plane.bottom() - 2.0f); }; // as drawn
+    const float y = shown (acts), full = shown (acts + fullAbove (b, now.scale));
     if (! b.classic && ! zoneFollowsSpectrum (b) && std::abs (p.y - 0.5f * (y + full)) < 12.0f)
         for (const bool high : { false, true })
             if (const float x = high ? span.getEnd() : span.getStart(); x > s.plane.left + 3.0f && x < s.plane.right() - 3.0f && std::abs (p.x - x) < 7.0f)
@@ -452,6 +477,7 @@ void GraphInteraction::applyHover (Hit h, Pt p)
 {
     s.mouse = p;
     s.mouseInside = true;
+    hover = h;
     s.hoverPart = h.part;
     s.hoverBand = h.part == Part::Hud || h.part == Part::Wheel ? -1 : h.band;
     s.hudHot = h.part == Part::Hud ? h.item : -1;
@@ -498,7 +524,7 @@ void GraphInteraction::mouseExit()
     s.mouseInside = false;
     s.mouse = { -1000.0f, -1000.0f };
     s.hoverPart = Part::None;
-    s.hoverBand = s.hudHot = s.markHot = -1;
+    s.hoverBand = s.hudHot = s.markHot = s.wheelHot = s.offer.hotItem = s.offer.hotButton = -1;
     s.ghost = false;
     peakOn = false;
     updatePeaks (s.mouse);
@@ -579,9 +605,9 @@ void GraphInteraction::placeHud()
         add (HudKind::Placement, stereoModeName (b.placement), 52.0f, Font::Small, b.placement != StereoMode::Stereo);
         if (shapeHasGain (b.shape))
             add (HudKind::Range, b.rangeDb != 0.0 ? juce::String::charToString (0x2195) + " " + text::decibels (b.rangeDb) : juce::String ("Dynamic"), 66.0f, Font::Small, b.rangeDb != 0.0);
-        const auto heard = s.listening.band == s.focus ? s.listening.mode : Listening::Mode::Off;
-        const bool solo = heard == Listening::Mode::Band || heard == Listening::Mode::Trigger || heard == Listening::Mode::Change;
-        add (HudKind::Solo, {}, 29.0f, Font::Small, solo, static_cast<int> (heard));
+        const auto mode = s.listening.band == s.focus ? s.listening.mode : Listening::Mode::Off;
+        const bool solo = mode == Listening::Mode::Band || mode == Listening::Mode::Trigger || mode == Listening::Mode::Change;
+        add (HudKind::Solo, {}, 29.0f, Font::Small, solo, static_cast<int> (mode));
         add (HudKind::Power, {}, 29.0f, Font::Small, b.on);
         add (HudKind::Delete, {}, 29.0f, Font::Small);
         endRow();
@@ -606,7 +632,7 @@ void GraphInteraction::placeHud()
                 add (HudKind::Ratio, text::ratio (b.steepness), 48.0f, Font::Small);
                 add (HudKind::Spectral, kSpectral[static_cast<int> (b.spectral)], 80.0f, Font::Small, b.spectral != BandSpectral::Off);
                 endRow();
-                add (HudKind::Times, b.autoTime ? "Auto times" : "Set times", 72.0f, Font::Small);
+                add (HudKind::Times, b.autoTime ? "Auto times" : "By hand", 72.0f, Font::Small);
                 if (b.autoTime)
                     add (HudKind::Speed, juce::String::charToString (0xd7) + juce::String (b.speed, b.speed < 0.995 ? 2 : 1), 48.0f, Font::Small);
                 else
@@ -661,6 +687,8 @@ void GraphInteraction::placeHud()
             float cost = 0.09f * (std::abs (r.getX() - places[i].x) + std::abs (r.getY() - places[i].y)) + 1.2f * (float) i + 0.03f * distance ({ r.getCentreX(), r.getCentreY() }, at);
             if (r.expanded (10.0f).contains (at.x, at.y))
                 cost += 400.0f;
+            if (s.offer.on && r.intersects (s.offer.box))
+                cost += 300.0f; // the card takes the mouse
             if (s.mouseInside && r.contains (s.mouse.x, s.mouse.y))
                 cost += 120.0f; // it does not appear under the mouse
             for (int k = 0; k < kNumBands; ++k)
@@ -729,10 +757,14 @@ void GraphInteraction::updateHint()
             case HudKind::Range:
                 return b.rangeDb != 0.0 ? join ({ "how far the band moves with the music", "click: static again" }) : join ({ "click: the band moves with the music", "wheel: how far" });
             case HudKind::Detection:
+                if (zoneFollowsSpectrum (b) && b.detection != BandDetection::Fixed)
+                    return b.detection == BandDetection::Auto ? "every frequency that stands out from its neighbours moves; click: by how much is up to you" : "every frequency that stands out this far moves; click: at a fixed level";
                 return b.detection == BandDetection::Auto       ? "acts when the band is louder than usual here, whatever the level; click: against its neighbours"
                        : b.detection == BandDetection::Relative ? "acts when the band stands out from its neighbours; click: at a fixed level"
                                                                 : "acts above a fixed level; click: automatic";
             case HudKind::Threshold:
+                if (zoneFollowsSpectrum (b) && b.detection != BandDetection::Fixed)
+                    return b.detection == BandDetection::Auto ? "how much further than usual something has to stand out before it moves" : "how far something has to stand out before it moves";
                 return b.detection == BandDetection::Auto ? "how much louder than usual before the band acts" : (b.detection == BandDetection::Relative ? "how far above its neighbours before the band acts" : "level where the band starts to act");
             case HudKind::Ratio: return "how fast it reaches the whole range: 2:1 gentle, 10:1 hard";
             case HudKind::Spectral: return b.spectral == BandSpectral::Off ? "click: only the frequencies that stand out move, not the whole band" : "how much around each frequency that stands out moves; click: next";
@@ -741,7 +773,7 @@ void GraphInteraction::updateHint()
             case HudKind::Attack: return "attack: how fast it moves";
             case HudKind::Release: return "release: how fast it comes back";
             case HudKind::Sidechain: return b.sidechain ? "listens to the side-chain; click: to the track itself" : "click: moved by the side-chain input";
-            case HudKind::Swap: return "click: its places when quiet and when loud change";
+            case HudKind::Swap: return "click: what it does when quiet and when loud change places";
             case HudKind::Update: return "made with 0.7 and sounds as it did; click: the cleaner, faster dynamics of today";
             case HudKind::Trace: return "the last seconds: its level, where it starts to act, what it did";
             case HudKind::Solo:
@@ -785,11 +817,16 @@ void GraphInteraction::updateHint()
             case Part::Threshold: h = join ({ "drag: level where the band starts to act", "double-click: automatic" }); break;
             case Part::Full: h = join ({ "drag: level where its whole range is in use", "double-click: 4:1" }); break;
             case Part::DetectLow:
-            case Part::DetectHigh: h = join ({ "drag: what the band listens to", "double-click: itself again" }); break;
+            case Part::DetectHigh: h = join ({ "drag: what the band listens to", "double-click: the band itself again" }); break;
             case Part::MatchLow:
             case Part::MatchHigh: h = "drag: where the match may act"; break;
             case Part::Offer: h = s.markHot < 0 && s.offer.hotItem >= 0 && s.offer.items[(std::size_t) s.offer.hotItem].kept ? "click: without this one" : "click: with this one"; break;
-            case Part::Card: h = s.offer.duel ? join ({ "hover: hear it", "click: this one is better" }) : join ({ "Enter: keep", "Esc: no, thanks" }); break;
+            case Part::Card:
+                if (s.offer.duel)
+                    h = s.offer.hotButton >= 2 ? juce::String() : join ({ "hover: hear it", "click: this one is better" });
+                else
+                    h = s.offer.progress >= 0.0f ? juce::String ("Esc: stop") : join ({ "Enter: keep", "Esc: no, thanks" });
+                break;
             case Part::Curve: h = join ({ "pull: a new band here", "with Alt: one that moves with the music", "right-click: choose its shape" }); break;
             case Part::Peak:
                 h = s.markHot >= 0 && s.markHot < (int) s.marks.size() && s.marks[(std::size_t) s.markHot].kind == GraphMark::Kind::Peak ? "pull this peak down, or up" : "click: apply this correction";
@@ -900,6 +937,8 @@ BandSettings GraphInteraction::bandFromPeak (double f) const
 
 void GraphInteraction::put (int band, Field f, double value)
 {
+    if (const auto& b = now.bands[(std::size_t) band]; f == Field::Range && value != 0.0 && b.classic && b.rangeDb == 0.0 && (! dragsBand() || before[(std::size_t) band].rangeDb == 0.0))
+        renew (band); // it never moved: by hand it starts with the dynamics of today
     auto& mask = open[(std::size_t) band];
     const auto bit = 1u << static_cast<int> (f);
     if ((mask & bit) == 0)
@@ -937,14 +976,45 @@ void GraphInteraction::refreshBands()
 {
     const auto fresh = model.read();
     const double fs = processor.getCurrentSampleRate();
-    if (sameCurve (fresh, now) && fs == designRate && design.sampleRate == fs)
-    {
-        now = fresh;
-        return;
-    }
+    const bool same = sameCurve (fresh, now) && fs == designRate && design.sampleRate == fs;
     now = fresh;
-    designRate = fs;
-    design = makeDesign (now, fs);
+    if (! same)
+    {
+        designRate = fs;
+        design = makeDesign (now, fs);
+    }
+    // What belonged to a band that is gone goes with it, whoever took it away.
+    for (int k = 0; k < kNumBands; ++k)
+        if (! now.bands[(std::size_t) k].used)
+        {
+            s.selected[(std::size_t) k] = false;
+            if (primary == k)
+                primary = -1;
+            if (s.listening.band == k)
+                listen ({});
+        }
+}
+
+void GraphInteraction::showEverything()
+{
+    double need = 0.0;
+    for (const auto& b : now.bands)
+        if (b.active())
+        {
+            auto c = b;
+            c.gainDb *= now.scale;
+            need = std::max (need, std::abs (pointLevelDb (c)));
+        }
+    growRange (need);
+}
+
+std::vector<int> GraphInteraction::grouped() const
+{
+    std::vector<int> v;
+    for (const int k : group)
+        if (now.bands[(std::size_t) k].used)
+            v.push_back (k);
+    return v;
 }
 
 std::vector<int> GraphInteraction::targets (int band) const
@@ -1066,6 +1136,7 @@ void GraphInteraction::beginBandDrag (Pt p, int band)
 {
     drag = Drag::Bands;
     dragBand = band;
+    group = targets (band);
     start = last = p;
     offX = offY = offQ = 0.0f;
     before = now.bands;
@@ -1098,7 +1169,7 @@ void GraphInteraction::dragBands (Pt p, Mods m)
     }
     const double perPixel = s.plane.dbPerPixel(), scale = std::max (0.05, now.scale);
     double highest = 0.0;
-    for (const int b : targets (dragBand))
+    for (const int b : grouped())
     {
         const auto& from = before[(std::size_t) b];
         s.held[(std::size_t) b] = true;
@@ -1159,27 +1230,27 @@ void GraphInteraction::moveFull (const std::vector<int>& which, double db)
         const auto& b = before[(std::size_t) k];
         if (! b.dynamic() || b.classic)
             continue;
-        const double range = std::abs (b.rangeDb) * std::max (0.05, now.scale), above = std::max (0.2, dynamics::fullAt (range, b.steepness) + db);
+        const double range = std::min (std::abs (b.rangeDb) * std::max (0.05, now.scale), kMaxBandGainDb), above = std::max (0.2, dynamics::fullAt (range, b.steepness) + db);
         put (k, Field::Steepness, std::clamp (dynamics::slopeFor (range, above), dynamics::kMinSlope, dynamics::kMaxSlope));
     }
 }
 
 void GraphInteraction::moveDetection (const std::vector<int>& which, bool high, float pixels)
 {
-    constexpr double kNarrowest = 1.12;
+    constexpr double kNarrowest = 1.06; // as narrow as a detector gets (DynamicBands); a narrower band stays as it is
     for (const int k : which)
     {
         const auto& b = before[(std::size_t) k];
         if (! b.dynamic() || b.classic || zoneFollowsSpectrum (b))
             continue;
         const auto region = detectionRegion (b);
-        const auto span = thresholdSpan (s.plane, b);
         double lo = std::clamp (region.getStart(), kMinBandHz, kMaxBandHz), hi = std::clamp (region.getEnd(), kMinBandHz, kMaxBandHz);
-        const double side = s.plane.hz ((high ? span.getEnd() : span.getStart()) + pixels);
+        const double side = s.plane.hz (s.plane.x (high ? hi : lo) + pixels); // from where it listens, not from where a narrow zone is drawn
+        const double narrowest = std::min (kNarrowest, hi / lo);
         if (high)
-            hi = std::clamp (side, std::min (kMaxBandHz, lo * kNarrowest), kMaxBandHz);
+            hi = std::clamp (side, std::min (kMaxBandHz, lo * narrowest), kMaxBandHz);
         else
-            lo = std::clamp (side, kMinBandHz, std::max (kMinBandHz, hi / kNarrowest));
+            lo = std::clamp (side, kMinBandHz, std::max (kMinBandHz, hi / narrowest));
         put (k, Field::DetectLow, lo);
         put (k, Field::DetectHigh, hi);
         put (k, Field::FreeDetection, 1.0);
@@ -1222,20 +1293,22 @@ void GraphInteraction::swapQuietAndLoud (const std::vector<int>& which)
     finish ("Swap quiet and loud");
 }
 
-void GraphInteraction::useNewDynamics (const std::vector<int>& which)
+void GraphInteraction::renew (int band)
 {
     const BandSettings usual;
+    const auto b = now.bands[(std::size_t) band];
+    put (band, Field::Classic, 0.0);
+    // Times that were never touched become the automatic ones; the others stay as they were set.
+    put (band, Field::AutoTime, std::abs (b.attackMs - usual.attackMs) < 0.05 && std::abs (b.releaseMs - usual.releaseMs) < 0.5 ? 1.0 : 0.0);
+    if (b.detection == BandDetection::Relative)
+        put (band, Field::Threshold, std::clamp (b.thresholdDb, -24.0, 24.0));
+}
+
+void GraphInteraction::useNewDynamics (const std::vector<int>& which)
+{
     for (const int k : which)
-    {
-        const auto b = now.bands[(std::size_t) k];
-        if (! b.classic)
-            continue;
-        put (k, Field::Classic, 0.0);
-        // Times that were never touched become the automatic ones; the others stay as they were set.
-        put (k, Field::AutoTime, std::abs (b.attackMs - usual.attackMs) < 0.05 && std::abs (b.releaseMs - usual.releaseMs) < 0.5 ? 1.0 : 0.0);
-        if (b.detection == BandDetection::Relative)
-            put (k, Field::Threshold, std::clamp (b.thresholdDb, -24.0, 24.0));
-    }
+        if (now.bands[(std::size_t) k].classic)
+            renew (k);
     finish ("New dynamics");
 }
 
@@ -1318,7 +1391,7 @@ void GraphInteraction::copySelection (bool cut)
         return;
     auto* o = new juce::DynamicObject();
     o->setProperty ("zygote-eq-bands", juce::var (list));
-    juce::SystemClipboard::copyTextToClipboard (juce::JSON::toString (juce::var (o)));
+    copyText (juce::JSON::toString (juce::var (o)));
     setNotice (juce::String (list.size()) + (list.size() == 1 ? " band copied" : " bands copied"), 1.2);
     if (cut)
         removeSelection();
@@ -1326,7 +1399,7 @@ void GraphInteraction::copySelection (bool cut)
 
 void GraphInteraction::paste()
 {
-    const auto v = juce::JSON::parse (juce::SystemClipboard::getTextFromClipboard());
+    const auto v = juce::JSON::parse (copiedText());
     const auto* list = v.getProperty ("zygote-eq-bands", {}).getArray();
     if (list == nullptr || list->isEmpty())
     {
@@ -1343,6 +1416,7 @@ void GraphInteraction::paste()
             ++made;
         }
     finish ("Paste bands");
+    showEverything();
     setNotice (juce::String (made) + (made == 1 ? " band pasted" : " bands pasted"), 1.2);
 }
 
@@ -1377,6 +1451,7 @@ void GraphInteraction::undo()
     if (u.undo())
         setNotice ("Undo" + (name.isNotEmpty() ? ": " + name : juce::String()), 1.2);
     refreshBands();
+    showEverything();
     placeHud();
 }
 
@@ -1388,6 +1463,7 @@ void GraphInteraction::redo()
     if (u.redo())
         setNotice ("Redo" + (name.isNotEmpty() ? ": " + name : juce::String()), 1.2);
     refreshBands();
+    showEverything();
     placeHud();
 }
 
@@ -1434,6 +1510,8 @@ void GraphInteraction::setSketchMode (bool on)
 {
     s.sketchMode = on;
     s.sketch.clear();
+    if (drag == Drag::Sketch)
+        drag = Drag::None; // the stroke is gone, whoever ended it
     s.ghost = false;
     updateHint();
     placeHud();
@@ -1474,13 +1552,13 @@ void GraphInteraction::setMatchOverlay (std::vector<float> hz, std::vector<float
 
 void GraphInteraction::setExternalSpectrum (juce::String name, std::vector<float> hz, std::vector<float> db, std::vector<float> over)
 {
-    if (hz.empty() && s.externalHz.empty())
+    over.resize (hz.size(), 0.0f);
+    if (name == s.externalName && hz == s.externalHz && db == s.externalDb && over == s.externalOver)
         return;
     s.externalName = std::move (name);
     s.externalHz = std::move (hz);
     s.externalDb = std::move (db);
     s.externalOver = std::move (over);
-    s.externalOver.resize (s.externalHz.size(), 0.0f);
     changed();
 }
 
@@ -1570,6 +1648,7 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
     if (s.help)
     {
         setHelp (false);
+        usedUpAt = clock();
         return;
     }
     updatePeaks (p);
@@ -1578,6 +1657,7 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
 
     if (s.wheel)
     {
+        usedUpAt = clock();
         if (h.item >= 0)
             wheelRun (h.item);
         else
@@ -1589,7 +1669,10 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
         if (m.left && h.part == Part::Offer)
             toggleOffer (h.item);
         else if (m.left && h.item >= 0)
+        {
+            usedUpAt = clock();
             runOffer (s.offer.buttons[(std::size_t) h.item].action);
+        }
         return;
     }
     if (s.sketchMode && m.left && s.plane.contains (p.x, p.y))
@@ -1781,6 +1864,8 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
         case Part::Hud:
             drag = Drag::Hud;
             dragItem = h.item;
+            if (h.item >= 0)
+                dragKind = s.hudItems[(std::size_t) h.item].kind;
             break;
         default: break;
     }
@@ -1815,7 +1900,7 @@ void GraphInteraction::mouseDrag (Pt p, Mods m)
             const double narrow = now.model == GainModel::Proportional && from.shape == BandShape::Bell ? proportionalQ (1.0, from.gainDb * now.scale) : 1.0;
             const double r0 = edgeRatio (from.q * narrow), octaves = offX / s.plane.pixelsPerOctave() * (drag == Drag::HighEdge ? 1.0 : -1.0);
             const double q = std::clamp (qFromEdgeRatio (r0 * std::exp2 (octaves)) / narrow, kMinBandQ, maxQFor (from.shape)), factor = q / from.q;
-            for (const int k : targets (dragBand))
+            for (const int k : grouped())
             {
                 s.held[(std::size_t) k] = true;
                 const auto& b = before[(std::size_t) k];
@@ -1828,7 +1913,7 @@ void GraphInteraction::mouseDrag (Pt p, Mods m)
         {
             offY += (p.y - last.y) * (m.shift ? 0.1f : 1.0f);
             const double scale = std::max (0.05, now.scale);
-            for (const int k : targets (dragBand))
+            for (const int k : grouped())
             {
                 const auto& b = before[(std::size_t) k];
                 if (! shapeHasGain (b.shape))
@@ -1846,16 +1931,20 @@ void GraphInteraction::mouseDrag (Pt p, Mods m)
         {
             offY += (p.y - last.y) * (m.shift ? 0.1f : 1.0f);
             const double db = -offY / s.plane.height * s.plane.spectrumSpanDb;
+            for (const int k : grouped())
+                s.held[(std::size_t) k] = true;
             if (drag == Drag::Full)
-                moveFull (targets (dragBand), db);
+                moveFull (grouped(), db);
             else
-                moveThreshold (targets (dragBand), dragBand, db);
+                moveThreshold (grouped(), dragBand, db);
             break;
         }
         case Drag::DetectLow:
         case Drag::DetectHigh:
             offX += (p.x - last.x) * (m.shift ? 0.1f : 1.0f);
-            moveDetection (targets (dragBand), drag == Drag::DetectHigh, offX);
+            for (const int k : grouped())
+                s.held[(std::size_t) k] = true;
+            moveDetection (grouped(), drag == Drag::DetectHigh, offX);
             break;
         case Drag::MatchLow:
         case Drag::MatchHigh:
@@ -1912,9 +2001,9 @@ void GraphInteraction::mouseDrag (Pt p, Mods m)
             changeInput (inputBefore - offY * 0.08);
             break;
         case Drag::Hud:
-            if (dragItem >= 0 && dragItem < (int) s.hudItems.size())
+            if (dragItem >= 0)
             {
-                const auto kind = s.hudItems[(std::size_t) dragItem].kind;
+                const auto kind = dragKind;
                 if (isValue (kind) || kind == HudKind::Slope)
                     adjust (kind, -(p.y - last.y) / (kind == HudKind::Slope ? 14.0 : 5.0), m.shift);
             }
@@ -1957,7 +2046,7 @@ void GraphInteraction::mouseUp (Pt p, Mods)
         case Drag::Bands:
             if (removing)
             {
-                const auto v = targets (dragBand);
+                const auto v = grouped();
                 for (const int k : v)
                     model.remove (k);
                 finish (v.size() == 1 ? "Remove band" : "Remove bands");
@@ -2033,10 +2122,11 @@ void GraphInteraction::mouseUp (Pt p, Mods)
             wheelByHold = false;
             break;
         case Drag::Hud:
-            if (moved)
+            if (moved && (isValue (dragKind) || dragKind == HudKind::Slope))
                 finish (closeName);
-            else
-                hudClick (dragItem, p);
+            else if (dragItem >= 0 && dragItem < (int) s.hudItems.size() && s.hudItems[(std::size_t) dragItem].kind == dragKind
+                     && (! moved || s.hudItems[(std::size_t) dragItem].box.contains (p.x - s.hudBox.getX(), p.y - s.hudBox.getY())))
+                hudClick (dragItem, p); // a button stays one when the hand slips a little
             break;
         case Drag::Sketch: finishSketch(); break;
         case Drag::Output:
@@ -2067,7 +2157,7 @@ void GraphInteraction::mouseUp (Pt p, Mods)
 
 void GraphInteraction::mouseDoubleClick (Pt p, Mods m)
 {
-    if (s.wheel || s.help || s.sketchMode || m.right || m.middle || m.alt || m.ctrl)
+    if (s.wheel || s.help || s.sketchMode || m.right || m.middle || m.alt || m.ctrl || clock() - usedUpAt < 0.7)
         return;
     refreshBands();
     const auto h = hitTest (p);
@@ -2137,7 +2227,18 @@ void GraphInteraction::mouseDoubleClick (Pt p, Mods m)
             changeInput (0.0);
             finish ("Input gain");
             break;
-        case Part::Hud: hudType (h.item); break;
+        case Part::Hud:
+            if (h.item >= 0 && s.focus >= 0 && clock() - clickedAt < 0.7)
+                if (const auto kind = s.hudItems[(std::size_t) h.item].kind; kind == HudKind::Range || kind == HudKind::Note)
+                {
+                    // The two clicks have already switched it: as it was, then the field.
+                    for (const int k : targets (s.focus))
+                        put (k, fieldOf (kind), params::fieldValue (clickedBefore[(std::size_t) k], fieldOf (kind)));
+                    finish (kind == HudKind::Range ? "Dynamic range" : "Frequency");
+                    placeHud();
+                }
+            hudType (h.item);
+            break;
         case Part::FrequencyAxis:
             s.plane.lowHz = 10.0;
             s.plane.highHz = 30000.0;
@@ -2212,7 +2313,7 @@ void GraphInteraction::mouseWheel (Pt p, float notches, Mods m)
         return;
     }
     // A turn of the wheel can move the point away from a mouse that stands still: the target stays the same.
-    const bool still = wheelHit.part != Part::None && distance (p, wheelPos) < 4.0f && (wheelHit.band < 0 || now.bands[(std::size_t) wheelHit.band].used);
+    const bool still = wheelHit.part != Part::None && wheelHit.part != Part::Hud && distance (p, wheelPos) < 4.0f && (wheelHit.band < 0 || now.bands[(std::size_t) wheelHit.band].used);
     const auto h = still ? wheelHit : hitTest (p);
     wheelHit = h;
     wheelPos = p;
@@ -2272,9 +2373,7 @@ void GraphInteraction::mouseWheel (Pt p, float notches, Mods m)
         case Part::Background:
         case Part::Curve:
         case Part::Peak:
-            which = selection();
-            if (which.empty() && h.part == Part::Area)
-                which = { h.band };
+            which = h.part == Part::Area ? targets (h.band) : selection();
             zoom = which.empty();
             break;
         case Part::FrequencyAxis: zoom = true; break;
@@ -2447,18 +2546,35 @@ void GraphInteraction::adjust (HudKind kind, double steps, bool fine)
         case HudKind::Detection:
             closeName = "Detection";
             if (const int n = whole(); n != 0)
-                each (Field::Detection, [&] (const BandSettings& b) { return std::clamp (static_cast<int> (b.detection) - n, 0, kNumBandDetections - 1); });
+                for (const int k : which)
+                    if (const int next = std::clamp (static_cast<int> (now.bands[(std::size_t) k].detection) - n, 0, kNumBandDetections - 1); next != static_cast<int> (now.bands[(std::size_t) k].detection))
+                        chooseDetection (k, static_cast<BandDetection> (next));
             break;
         default: break;
     }
     refreshBands();
 }
 
+void GraphInteraction::chooseDetection (int band, BandDetection next)
+{
+    const auto b = now.bands[(std::size_t) band];
+    const double level = processor.getMeters().bandThresholdDb[(std::size_t) band].load (std::memory_order_relaxed);
+    put (band, Field::Detection, static_cast<int> (next));
+    if (next == BandDetection::Relative)
+        put (band, Field::Threshold, b.classic || b.spectral == BandSpectral::Off ? 6.0 : 4.0);
+    else if (next == BandDetection::Fixed)
+        put (band, Field::Threshold, level > -100.0 ? std::round (level) : -30.0);
+}
+
 void GraphInteraction::hudWheel (int item, float notches, bool fine)
 {
     if (item < 0 || item >= (int) s.hudItems.size())
         return;
-    adjust (s.hudItems[(std::size_t) item].kind, notches, fine);
+    const auto kind = s.hudItems[(std::size_t) item].kind;
+    if (closeAt > 0.0 && kind != wheelKind)
+        finish (closeName);
+    wheelKind = kind;
+    adjust (kind, notches, fine);
     closeAt = clock() + kGestureSeconds;
 }
 
@@ -2469,6 +2585,9 @@ void GraphInteraction::hudClick (int item, Pt)
     const int band = s.focus;
     const auto which = targets (band);
     const auto b = now.bands[(std::size_t) band];
+    if (clock() - clickedAt > 0.7)
+        clickedBefore = now.bands;
+    clickedAt = clock();
     switch (s.hudItems[(std::size_t) item].kind)
     {
         case HudKind::Note:
@@ -2507,21 +2626,17 @@ void GraphInteraction::hudClick (int item, Pt)
         case HudKind::Detection:
         {
             const auto next = static_cast<BandDetection> ((static_cast<int> (b.detection) + 1) % kNumBandDetections);
-            const double level = processor.getMeters().bandThresholdDb[(std::size_t) band].load (std::memory_order_relaxed);
-            put (band, Field::Detection, static_cast<int> (next));
-            if (next == BandDetection::Relative)
-                put (band, Field::Threshold, b.classic || b.spectral == BandSpectral::Off ? 6.0 : 4.0);
-            else if (next == BandDetection::Fixed)
-                put (band, Field::Threshold, level > -100.0 ? std::round (level) : -30.0);
+            for (const int k : which)
+                chooseDetection (k, next);
             finish ("Detection");
             break;
         }
         case HudKind::Times:
         {
             // By hand they start from what the automatic ones are here.
-            const auto t = dynamics::automaticTimes (b.frequency, b.speed);
             for (const int k : which)
             {
+                const auto t = dynamics::automaticTimes (now.bands[(std::size_t) k].frequency, now.bands[(std::size_t) k].speed);
                 put (k, Field::AutoTime, b.autoTime ? 0.0 : 1.0);
                 if (b.autoTime)
                 {
@@ -2945,7 +3060,8 @@ void GraphInteraction::finishSketch()
 void GraphInteraction::runMark (int mark)
 {
     const auto m = s.marks[(std::size_t) mark];
-    if (const int k = create (m.suggestion, "Correction"); k >= 0)
+    usedUpAt = clock();
+    if (const int k = create (bandsFor (now, { m.suggestion }).front(), "Correction"); k >= 0)
     {
         finish ("Correction: " + m.title);
         setNotice (m.title + ": corrected", 1.6);
@@ -2953,6 +3069,7 @@ void GraphInteraction::runMark (int mark)
         s.marks = findings;
         s.markHot = -1;
         nextFindings = clock() + 1.0;
+        staleLook = processor.getAdvice().running() == AdviceService::Job::Look; // it began before this correction
     }
 }
 
@@ -2984,6 +3101,12 @@ bool GraphInteraction::keyPressed (const juce::KeyPress& key)
     if (code == juce::KeyPress::returnKey && s.offer.on && ! s.offer.duel && s.offer.progress < 0.0f)
     {
         keepOffer();
+        return true;
+    }
+    if ((code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) && s.offer.on && s.offer.hotItem >= 0)
+    {
+        if (s.offer.items[(std::size_t) s.offer.hotItem].kept)
+            toggleOffer (s.offer.hotItem); // without this one
         return true;
     }
     if (command)
@@ -3053,7 +3176,10 @@ bool GraphInteraction::keyPressed (const juce::KeyPress& key)
         return false;
     switch (juce::CharacterFunctions::toLowerCase (key.getTextCharacter()))
     {
-        case 'd': setSketchMode (! s.sketchMode); return true;
+        case 'd':
+            if (! s.offer.on)
+                setSketchMode (! s.sketchMode);
+            return true;
         case 'h':
         case '?': setHelp (! s.help); return true;
         default: return false;
@@ -3102,6 +3228,9 @@ void GraphInteraction::tick()
     }
     followAdvice();
     updateFindings (t);
+    if (s.mouseInside && drag == Drag::None && ! s.mouseDown && ! s.help && ! s.wheel && closeAt <= 0.0)
+        if (const auto h = hitTest (s.mouse); ! (h == hover))
+            applyHover (h, s.mouse); // things come and go under a mouse that does not move
     updateFocus (t);
     placeHud();
 }

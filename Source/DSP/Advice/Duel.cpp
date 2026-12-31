@@ -129,11 +129,40 @@ double Duel::uncertainty() const noexcept
     return most;
 }
 
+Duel::Point Duel::found() const noexcept
+{
+    Point p {};
+    for (int i = 0; i < N; ++i)
+        if (audible[(std::size_t) i] > 0.15 && std::abs (known.t[(std::size_t) i]) > kSmallest)
+            p[(std::size_t) i] = known.t[(std::size_t) i];
+    return p;
+}
+
+Duel::Point Duel::result() const noexcept
+{
+    if (! checking)
+        return found(); // stopped early: what is known so far
+    return done && won < kChecks ? Point {} : checked;
+}
+
+/** The curve found and the untouched sound, at random sides. */
+void Duel::check()
+{
+    random = random * 1664525u + 1013904223u;
+    foundIsA = ((random >> 16) & 1u) != 0;
+    pair.a = foundIsA ? checked : Point {};
+    pair.b = foundIsA ? Point {} : checked;
+}
+
 void Duel::ask()
 {
-    if (count >= kMostQuestions || (count >= kFewestQuestions && uncertainty() < 1.35))
+    if (count >= kMostQuestions - kChecks || (count >= kFewestQuestions && uncertainty() < 1.35))
     {
-        done = true;
+        checked = found();
+        checking = true;
+        done = bands (checked).empty(); // nothing to compare: it is liked as it is
+        if (! done)
+            check();
         return;
     }
     // The direction in which the least is known, as it is heard: the main axis of the uncertainty (power iteration), started from
@@ -218,7 +247,16 @@ void Duel::answer (Answer a)
             known.p[(std::size_t) i][(std::size_t) j] -= shrink * pd[(std::size_t) i] * pd[(std::size_t) j];
     ++known.answers;
     ++count;
-    ask();
+    if (! checking)
+    {
+        ask();
+        return;
+    }
+    ++checks;
+    won += (a == Answer::A && foundIsA) || (a == Answer::B && ! foundIsA) ? 1 : 0;
+    done = won < checks || checks == kChecks;
+    if (! done)
+        check();
 }
 
 } // namespace zygote::eq::dsp

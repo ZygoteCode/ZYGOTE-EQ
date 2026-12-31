@@ -4,6 +4,7 @@
 #include "DSP/Core/MathUtils.h"
 
 #include <array>
+#include <atomic>
 #include <complex>
 #include <memory>
 #include <vector>
@@ -37,8 +38,9 @@ class LevelListener
 {
 public:
     explicit LevelListener (double sampleRate);
-    /** right may be null (mono). Only the bands from firstBand to lastBand are measured; the others read as silence. */
-    [[nodiscard]] LevelMap listen (const float* left, const float* right, int samples, int firstBand = 0, int lastBand = LevelMap::kBands);
+    /** right may be null (mono). Only the bands from firstBand to lastBand are measured; the others read as silence. Once `stop`
+        is true it returns soon, with a map that is not complete. */
+    [[nodiscard]] LevelMap listen (const float* left, const float* right, int samples, int firstBand = 0, int lastBand = LevelMap::kBands, const std::atomic<bool>* stop = nullptr);
 
 private:
     struct Window
@@ -64,7 +66,8 @@ private:
 
 /** The ear's view of a level map: how much every band counts at every moment. A band counts by its loudness (0.3 power of its
     weighted intensity) above what the rest of the frame masks (27 dB per bark towards the lows, 10 towards the highs, from
-    12 dB below the masker). */
+    12 dB below the masker) and above what is too soft beside the loud moments (60 dB below them). Only levels against each other
+    matter: the same recording, softer, is heard the same way. */
 class Audibility
 {
 public:
@@ -81,6 +84,8 @@ public:
     [[nodiscard]] double frameDb (int frame) const noexcept { return level[(std::size_t) frame]; }
     /** The frames with sound: within 35 dB of the loud ones. */
     [[nodiscard]] const std::vector<int>& active() const noexcept { return awake; }
+    /** The weighted level that one frame in twenty reaches (dB). */
+    [[nodiscard]] double loudDb() const noexcept { return loud; }
     /** The usual weighted level of those frames (median, dB). */
     [[nodiscard]] double usualDb() const noexcept { return usual; }
 
@@ -91,7 +96,7 @@ private:
     std::vector<float> threshold;
     std::vector<double> level;
     std::vector<int> awake;
-    double usual = -120.0, sum = 0.0;
+    double usual = -120.0, loud = -120.0, sum = 0.0;
 };
 
 /** What a level map should have been: the recording minus what is wrong with it. */

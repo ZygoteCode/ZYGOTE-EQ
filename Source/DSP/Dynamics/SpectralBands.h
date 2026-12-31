@@ -11,11 +11,12 @@
 
 namespace zygote::eq::dsp
 {
-/** The grid of the spectral bands: twelve channels per octave from 20 Hz to 20 kHz (or 0.46 of the rate). */
+/** The grid of the spectral bands: twelve channels per octave from 19.4 Hz to 19.9 kHz (or 0.46 of the rate), on the notes of the
+    tempered scale: 440 Hz is one of them. */
 struct SpectralGrid
 {
     static constexpr int kPerOctave = 12, kMaxChannels = 121, kReach = 14;
-    static constexpr double kLowHz = 20.0;
+    static constexpr double kLowHz = 19.445436482630058; // 440 * 2^-4.5
     static constexpr double kMaxGainDb = 30.0;
 
     double fs = 0.0;
@@ -49,8 +50,9 @@ private:
 
     Analysis: a bank of complex resonators on the analytic signal, two poles per channel, a twelfth of an octave wide; at
     each control tick the power of every channel is read from the instantaneous envelope and smoothed over about forty
-    periods. A channel stands out by its level minus the power mean of the octave on each side of it (without its two
-    neighbours): partials are compared with partials, not with the valleys between them. Auto: more than 4 dB plus the
+    periods. A tone between two channels, which reads up to 3 dB low on both, is recognised by its neighbours and put right. A
+    channel stands out by its level minus the power mean of the octave on each side of it (without its two neighbours): partials
+    are compared with partials, not with the valleys between them. Auto: more than 4 dB plus the
     offset; Relative: more than the threshold; Fixed: more than the threshold in dBFS, along a line that falls 1.5 dB per
     octave, the way music does.
 
@@ -90,23 +92,23 @@ public:
     }
     [[nodiscard]] const std::shared_ptr<const SpectralGrid>& getGrid() const noexcept { return grid; }
 
-    /** The bells of one part of the signal on another signal, with states of their own; before process(). */
-    struct SoloState
-    {
-        std::array<std::array<double, 4>, (std::size_t) kMaxChannels> s {};
-    };
-    void processSolo (StereoMode part, SoloState& solo, double* const* audio, int lanes, int n) const noexcept;
+    /** The change that one band makes by itself, on another signal (listening to it): the band whose bells are kept ready from
+        the next tick on (-1: none), and its bells at work, before process(). */
+    void setSolo (int band) noexcept { soloBand = band; }
+    void processSolo (double* const* audio, int lanes, int n) noexcept;
 
 private:
     using Row = std::array<float, (std::size_t) kMaxChannels>;
     struct Band
     {
         bool awake = false, wanted = false, shaped = false;
+        int settling = 0; // control ticks until channels that started in the middle of a sound can be believed
         BandSettings now, next;
         double range = 0.0, nextRange = 0.0;
         double logF = 0.0, logQ = 0.0;
         double largest = 0.0, level = -120.0, threshold = -120.0;
-        int lo = 0, hi = 0; // channels where the shape reaches at least 2 % of its range
+        int lo = 0, hi = 0;             // channels where the shape reaches at least 2 % of its range
+        int first = 0, last = 0;        // the same and those it has left but still has to let go
         Row weight {}, quick {}, lasting {};
         Row rise {}, fall {}, slowRise {}, slowFall {}; // of the followers, per control tick
     };
@@ -120,6 +122,11 @@ private:
     {
         Row power {}, db {}, around {};
         bool used = false;
+        void forget (int channel) noexcept
+        {
+            power[(std::size_t) channel] = 0.0f;
+            db[(std::size_t) channel] = around[(std::size_t) channel] = -130.0f;
+        }
     };
     struct Section
     {
@@ -136,6 +143,7 @@ private:
     };
 
     void wake (Band& b) noexcept;
+    void follow (Band& b) noexcept;
     void shape (Band& b) noexcept;
     void setTiming (Band& b) noexcept;
     void measure (int input, StereoMode part) noexcept;
@@ -158,6 +166,8 @@ private:
     std::array<Bank, 2> banks;
     std::array<Levels, 2 * kNumStereoModes> levels;
     std::vector<Part> parts;
+    int soloBand = -1, soloReady = -1;
+    Part soloPart;
 };
 
 } // namespace zygote::eq::dsp

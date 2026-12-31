@@ -272,13 +272,6 @@ double fieldValue (const dsp::BandSettings& b, Field field) noexcept
     return 0.0;
 }
 
-bool usesDynamicsOf070 (const dsp::BandSettings& b) noexcept
-{
-    const dsp::BandSettings d;
-    return b.rangeDb != 0.0 || b.detection != d.detection || std::abs (b.thresholdDb - d.thresholdDb) > 1.0e-3 || std::abs (b.attackMs - d.attackMs) > 1.0e-3
-           || std::abs (b.releaseMs - d.releaseMs) > 1.0e-2 || b.sidechain;
-}
-
 void setFieldValue (dsp::BandSettings& b, Field field, double value) noexcept
 {
     const int i = (int) std::lround (value);

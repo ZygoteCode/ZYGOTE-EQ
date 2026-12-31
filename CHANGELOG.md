@@ -16,7 +16,9 @@ and the curve on the screen is still the sound.
   a louder chorus does not. The detector hears no ripple, so it follows the sound within a cycle or two and still leaves a steady tone
   clean: at most -118 dB of distortion from 30 Hz to 14 kHz, where 0.7.0 left -59 dB at 30 Hz and -78 dB at 100 Hz. Attack and release follow the frequency and the length of the
   event by themselves, or are set by hand. Ratio from 1.1:1 up, soft knee, any region of the spectrum or the side-chain as trigger.
-  In natural and linear phase they see an event coming, without more latency.
+  In natural and linear phase they see an event coming, without more latency. Equal sounds after a pause are treated alike: an
+  automatic band moves by 0.25 dB at most, where 0.7.0 took each new start for a surge of up to 2.6 dB. Nothing moves because a band was
+  switched on, moved or became another shape.
 - **Spectral bands**: inside the band only the frequencies that stand out move, each on its own, a third, a sixth or a twelfth of an
   octave wide. No latency, and the graph draws the exact response of what plays.
 - **The zone on the spectrum**: the line where a band starts to act, the line where its whole range is in use, and the sides of what it
@@ -31,8 +33,8 @@ and the curve on the screen is still the sound.
   recording it says that there is nothing to correct.
 - **My sound**: drop finished tracks on the graph and the plug-in learns how they are balanced. It brings another sound closer where
   those tracks agree with each other, and draws them as a ribbon behind the spectrum.
-- **Which one sounds better?** Two sounds, equally loud, with the curve hidden. A dozen choices at most, and it proposes the curve you
-  like, with how sure it is.
+- **Which one sounds better?** Two sounds, equally loud, with the curve hidden. A dozen choices at most; the curve it finds then has to
+  win twice against your sound as it is, or it proposes nothing.
 - **Ten spectral factory presets** (199 in all): smooth voice, whistling S, resonances of singers, rooms and guitars, room for a voice in
   the music, feedback guard and more.
 - Input gain on the meter at the left. Red regions where another ZYGOTE EQ covers this one. Limits for the match: the sides of its curve
@@ -40,7 +42,8 @@ and the curve on the screen is still the sound.
 
 ### Changed
 - **The 24 dynamic factory presets** use the new engine, with thresholds set on recordings of speech, singing and music. On four voices
-  the de-esser takes 4 to 6 dB off the sibilants where that of 0.7.0 took 3 to 4, and 0.4 to 1 dB elsewhere (0.4 to 1.4 before).
+  the de-esser takes 3.1 to 5.6 dB off the sibilants where that of 0.7.0 took 3.0 to 3.8, and 0.3 to 0.7 dB elsewhere (0.4 to 1.4
+  before).
 - **Assist** listens with the ear of Advise. The old resonance detector and problem finder are gone: tried on real recordings, they
   found few of the rings that were there and marked much that was not.
 
@@ -48,7 +51,15 @@ and the curve on the screen is still the sound.
 - **The spectrum was drawn 3 dB per octave steeper** than the menu said. A tilt of 4.5 dB per octave is now 4.5, thresholds sit where
   the spectrum touches them, and the spectrum of another instance lines up with this one.
 - Work beside the audio thread (long filters of the linear phase, match) could stand still for seconds on a busy computer.
-FIXED_MORE
+- **Undo**: a preset, a switch between the curves A, B and C and the bypass are steps of their own. Undoing a switch goes back to the
+  other curve, with its values.
+- **Mouse**: a double-click whose first click did its work makes nothing more; several points that are dragged stay together whatever
+  happens to the selection; the wheel on a value of the read-out keeps to that value when the row moves under it; a click on a button
+  counts when the hand slips a little; double-click on the dynamic range types it without switching it off first.
+- **Picture**: it no longer comes to rest while a slow band is still on its way back, and a band in the place of another one is not
+  drawn with its movement.
+- Listening to a band ends when the band is undone. The limits of the match are saved with the session.
+
 ### Compatibility
 - **Sessions and presets of 0.7.0 sound the same, bit for bit**, dynamic bands included: they keep their engine until you press *Update*
   in their read-out. The factory presets that were rewritten are the exception, when they are loaded again.

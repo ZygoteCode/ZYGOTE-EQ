@@ -181,16 +181,32 @@ TEST_CASE ("Sessions of 0.7.0: the dynamic bands keep the engine they were made 
     b.setStateInformation (old.getData(), (int) old.getSize());
     CHECK (b.getBandModel().get (0).classic);
     CHECK (b.getBandModel().get (0).spectral == dsp::BandSpectral::Off);
-    CHECK_FALSE (b.getBandModel().get (1).classic); // a static band: if it is made dynamic now, it is with the new engine
+    CHECK (b.getBandModel().get (1).classic); // a static one too: the automation of the session may give it a range later
     b.selectSlot (1);
     CHECK (b.getBandModel().get (0).rangeDb == Approx (-9.0).margin (1.0e-3));
     CHECK (b.getBandModel().get (0).classic);
-    CHECK_FALSE (b.getBandModel().get (1).classic);
+    CHECK (b.getBandModel().get (1).classic);
     // Saved again, it is a session of today and says the same.
     b.getStateInformation (data);
     ZygoteEqProcessor c;
     c.setStateInformation (data.getData(), (int) data.getSize());
     CHECK (c.getBandModel().get (0).classic);
+    CHECK (c.getBandModel().get (1).classic);
+    // By hand it is another matter: a band that never moved starts with the dynamics of today, one that did keeps its own.
+    prepare (c);
+    Hand h (c);
+    for (const int k : { 0, 1 })
+    {
+        h.click (h.graph.nodeAt (k));
+        const auto p = h.graph.rangeAt (k);
+        h.pull (p, { p.x, p.y + 50.0f });
+        INFO ("band " << k << ", range " << h.band (k).rangeDb);
+        CHECK (h.band (k).rangeDb < -2.0);
+        CHECK (h.band (k).classic == (k == 0));
+    }
+    CHECK (h.band (1).autoTime);
+    const int made = c.getBandModel().add (band (BandShape::Bell, 500.0, 3.0));
+    CHECK_FALSE (c.getBandModel().get (made).classic);
 }
 
 TEST_CASE ("Parameter changes can be undone and redone", "[plugin]")

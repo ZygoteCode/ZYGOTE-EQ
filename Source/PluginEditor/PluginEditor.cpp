@@ -124,7 +124,10 @@ ZygoteEqEditor::ZygoteEqEditor (ZygoteEqProcessor& p)
         processor.getBandModel().closeUndoStep ("Output gain");
     };
     bypassButton.setTooltip ("Equalizer on or off, without a click and at the same latency");
-    bypassButton.onClick = [this] { processor.getBandModel().changeGlobal (params::id::bypass, global (params::id::bypass) > 0.5 ? 0.0 : 1.0); };
+    bypassButton.onClick = [this] {
+        processor.getBandModel().changeGlobal (params::id::bypass, global (params::id::bypass) > 0.5 ? 0.0 : 1.0);
+        processor.getBandModel().closeUndoStep ("Bypass");
+    };
 
     for (const auto& [button, id] : { std::pair { &scaleButton, params::id::scale }, { &outputButton, params::id::outputGain }, { &bypassButton, params::id::bypass } })
         button->onRightClick = [this, b = button, id = id] { showParameterMenu (id, view.getLocalArea (b, b->getLocalBounds()).toFloat()); };
@@ -187,6 +190,7 @@ ZygoteEqEditor::~ZygoteEqEditor()
     setMaskingTarget (0);
     if (processor.isMorphing())
         processor.endMorph();
+    delete nameWindow.getComponent(); // it is drawn with what goes now
     setLookAndFeel (nullptr);
 }
 
@@ -662,7 +666,7 @@ void ZygoteEqEditor::showAdviceMenu()
     if (AdviceService::loadTaste().has_value())
         m.addItem ("Forget what I chose before", true, false, [this] {
             AdviceService::forgetTaste();
-            view.interaction().setNotice ("The next duel starts from nothing");
+            view.interaction().setNotice ("Next time it starts from nothing");
         });
     show (m, adviceButton);
 }
@@ -673,12 +677,16 @@ void ZygoteEqEditor::learnFrom (const juce::StringArray& files)
     if (tracks.isEmpty())
         return;
     // A new name; one that exists learns more.
+    delete nameWindow.getComponent();
     auto* window = new juce::AlertWindow ("Name this sound", juce::String (tracks.size()) + (tracks.size() == 1 ? " track" : " tracks"), juce::MessageBoxIconType::NoIcon, this);
     window->addTextEditor ("name", "My sound");
     window->addButton ("Learn", 1, juce::KeyPress (juce::KeyPress::returnKey));
     window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     window->setLookAndFeel (&look);
-    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<ZygoteEqEditor> (this), window, tracks] (int result) {
+    nameWindow = window;
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<ZygoteEqEditor> (this), window = nameWindow, tracks] (int result) {
+                                 if (window == nullptr)
+                                     return; // it went with the editor
                                  window->setLookAndFeel (nullptr);
                                  if (result == 1 && safe != nullptr)
                                      if (const auto name = window->getTextEditorContents ("name").trim(); name.isNotEmpty())
@@ -833,9 +841,15 @@ void ZygoteEqEditor::updateMasking()
     }
     if (! other.hasSpectrum)
         return;
+    const double now = juce::Time::getMillisecondCounterHiRes() * 1.0e-3;
+    if (now - other.updated > 1.5)
+    {
+        view.interaction().setExternalSpectrum (other.name, {}, {}, {}); // that track has stopped
+        return;
+    }
     // Where the other one is within 3 dB of this one, or above it, it covers it: from there to 6 dB above the red grows.
     MaskingRegistry::Entry own;
-    const bool both = MaskingRegistry::instance().find (processor.getMaskingId(), own) && own.hasSpectrum;
+    const bool both = MaskingRegistry::instance().find (processor.getMaskingId(), own) && own.hasSpectrum && now - own.updated < 1.5;
     std::vector<float> hz, db, over;
     for (int k = 0; k < MaskingRegistry::kBands; ++k)
     {

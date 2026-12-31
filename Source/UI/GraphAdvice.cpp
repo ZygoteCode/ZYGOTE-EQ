@@ -17,13 +17,14 @@ namespace
 {
     juce::String seconds (double s) { return juce::String (juce::roundToInt (s)) + (juce::roundToInt (s) == 1 ? " second" : " seconds"); }
     juce::String count (int n, const char* what) { return juce::String (n) + " " + what + (n == 1 ? "" : "s"); }
+    juce::String by (double db) { return (db < 0.0 ? "cut by " : "lifted by ") + text::decibels (std::abs (db)).trimCharactersAtStart ("+"); }
     juce::String signedDb (double db) { return (db < 0.0 ? juce::String::charToString (0x2212) : juce::String ("+")) + text::decibels (std::abs (db)).trimCharactersAtStart ("+"); }
 
     /** What one piece of advice is about, in the words a musician would use. */
     GraphOffer::Item describe (const AdviceItem& a, const juce::String& signature)
     {
         GraphOffer::Item o;
-        o.band = a.band;
+        o.band = o.change = a.band;
         const double f = a.band.frequency;
         const auto place = text::hertz (f);
         const auto dot = "  " + juce::String::charToString (0xb7) + "  ";
@@ -40,7 +41,7 @@ namespace
                 break;
             case AdviceItem::Kind::Resonance:
                 o.title = "Ring at " + place;
-                o.detail = "always there: " + signedDb (a.band.gainDb) + takes();
+                o.detail = "always there, " + by (a.band.gainDb) + takes();
                 break;
             case AdviceItem::Kind::Surge:
                 o.title = (f > 4500.0 ? "Hard S at " : (f > 1500.0 ? "Sharp moments at " : "Boomy notes at ")) + place;
@@ -55,26 +56,54 @@ namespace
                     break;
                 }
                 o.title = juce::String (f < 270.0 ? "Thick around " : (f < 520.0 ? "Muddy around " : (f < 1000.0 ? "Boxy around " : (f < 2000.0 ? "Nasal around " : (f < 5500.0 ? "Harsh around " : "Shrill around "))))) + place;
-                o.detail = "more than is usual there: " + signedDb (a.band.gainDb);
+                o.detail = "more than usual there, " + by (a.band.gainDb);
                 break;
         }
         if (a.band.placement == StereoMode::Side || a.band.placement == StereoMode::Mid)
             o.detail << dot << (a.band.placement == StereoMode::Side ? "only the sides" : "only the middle");
         return o;
     }
+
+    /** The same for a mark of Assist: what a click does about it. */
+    juce::String remedy (const AdviceItem& a)
+    {
+        const auto db = [] (double v) { return text::decibels (std::abs (v)).trimCharactersAtStart ("+"); };
+        switch (a.kind)
+        {
+            case AdviceItem::Kind::LowCut: return "nothing of the sound is down there; click: cut it";
+            case AdviceItem::Kind::Tone: return "it never stops; click: take it out";
+            case AdviceItem::Kind::Resonance: return "always there; click: cut it by " + db (a.band.gainDb);
+            case AdviceItem::Kind::Surge:
+                return juce::String (std::max (1, juce::roundToInt (100.0 * a.share))) + " % of the time; click: "
+                       + (a.band.rangeDb != 0.0 ? "hold it back by up to " + db (a.band.rangeDb) + ", only then" : "cut it by " + db (a.band.gainDb));
+            case AdviceItem::Kind::Colour: break;
+        }
+        return "more than usual there; click: cut it by " + db (a.band.gainDb);
+    }
 } // namespace
 
 // ---- asking -------------------------------------------------------------------------------------
 
+bool GraphInteraction::canAsk (int places)
+{
+    if (kNumBands - model.numUsed() < places)
+        setNotice (places > 1 ? "This needs " + juce::String (places) + " free bands" : "All " + juce::String (kNumBands) + " bands are in use", 2.6);
+    else if (processor.getAdvice().secondsHeard() < Advisor::kShortestSeconds)
+        setNotice ("Play at least five seconds of sound first", 2.6);
+    else
+        return true;
+    return false;
+}
+
 void GraphInteraction::askAdvice()
 {
     closeOffer();
-    if (! processor.getAdvice().advise())
-    {
-        setNotice ("Play at least five seconds of sound first", 2.6);
+    if (! canAsk (1))
         return;
-    }
-    showOffer ("Trying settings on your last " + seconds (processor.getAdvice().secondsHeard()), {}, {}, 0.0);
+    askedOn = processor.getAdvice().secondsHeard();
+    if (! processor.getAdvice().advise())
+        return;
+    showOffer ("Trying settings on your last " + seconds (askedOn), {}, {}, 0.0);
     s.offer.progress = 0.0f;
     placeOffer();
 }
@@ -82,9 +111,12 @@ void GraphInteraction::askAdvice()
 void GraphInteraction::askSignature (const juce::String& name)
 {
     closeOffer();
+    if (! canAsk (1))
+        return;
+    askedOn = processor.getAdvice().secondsHeard();
     if (! processor.getAdvice().match (name))
     {
-        setNotice ("Play at least five seconds of sound first", 2.6);
+        setNotice (name + " could not be read", 2.6);
         return;
     }
     showOffer ("Comparing with " + name, {}, {}, 0.0);
@@ -95,16 +127,8 @@ void GraphInteraction::askSignature (const juce::String& name)
 void GraphInteraction::askDuel()
 {
     closeOffer();
-    if (kNumBands - model.numUsed() < Duel::kDirections)
-    {
-        setNotice ("A duel needs five free bands");
+    if (! canAsk (Duel::kDirections) || ! processor.getAdvice().listen())
         return;
-    }
-    if (! processor.getAdvice().listen())
-    {
-        setNotice ("Play at least five seconds of sound first", 2.6);
-        return;
-    }
     showOffer ("Listening", {}, {}, 0.0);
     s.offer.progress = 0.0f;
     placeOffer();
@@ -157,11 +181,15 @@ void GraphInteraction::followAdvice()
         }
         return;
     }
-    if (const auto r = service.take())
+    if (const auto r = drag == Drag::None && ! s.wheel ? service.take() : std::nullopt)
     {
         if (r->job == AdviceService::Job::Look)
         {
-            showFindings (r->advice);
+            nextFindings = std::max (nextFindings, clock() + 10.0 * (clock() - lookBegan)); // on a slow computer less often
+            if (std::exchange (staleLook, false))
+                nextFindings = 0.0;
+            else
+                showFindings (r->advice);
             return;
         }
         closeOffer();
@@ -176,7 +204,7 @@ void GraphInteraction::followAdvice()
                     showSignature (r->name);
                 }
                 else
-                    setNotice ("These files could not be read", 3.0);
+                    setNotice (r->unreadable ? "What " + r->name + " knows cannot be read now: nothing was changed" : juce::String ("These files could not be read"), 3.5);
                 break;
             case AdviceService::Job::Listen:
                 if (! r->advice.enough)
@@ -194,7 +222,7 @@ void GraphInteraction::followAdvice()
         return;
     }
     // The bands under the proposal were edited, undone or automated: it goes on top of what is there now.
-    if (s.offer.on && s.offer.progress < 0.0f && ! (offeredOn.bands == now.bands && offeredOn.scale == now.scale))
+    if (s.offer.on && s.offer.progress < 0.0f && ! (offeredOn.bands == now.bands && offeredOn.scale == now.scale && offeredOn.model == now.model))
     {
         if (s.offer.duel)
             hearDuel (hearsA);
@@ -211,7 +239,15 @@ void GraphInteraction::updateFindings (double t)
     if (! s.options.assist || t < nextFindings || s.offer.on)
         return;
     nextFindings = t + kEvery;
-    processor.getAdvice().look();
+    const auto pieces = processor.getAdvice().piecesHeard();
+    if (pieces == lookedAt && lookedOn == now.bands)
+        return; // the same sound through the same bands
+    if (processor.getAdvice().look())
+    {
+        lookBegan = t;
+        lookedAt = pieces;
+        lookedOn = now.bands;
+    }
 }
 
 void GraphInteraction::showFindings (const Advice& advice)
@@ -242,7 +278,7 @@ void GraphInteraction::showFindings (const Advice& advice)
             }
         m.strength = a.kind == AdviceItem::Kind::Surge ? std::clamp (0.4 + 4.0 * a.share, 0.4, 1.0) : 0.8;
         m.title = words.title;
-        m.detail = "click: " + words.detail;
+        m.detail = remedy (a);
         m.suggestion = a.band;
         findings.push_back (m);
     }
@@ -270,16 +306,17 @@ void GraphInteraction::showAdvice (const Advice& a, const juce::String& signatur
     juce::String phase;
     auto with = now;
     {
-        std::size_t next = 0;
-        for (auto& b : with.bands)
-            if (! b.used && next < items.size())
-                b = items[next++].band;
+        std::vector<BandSettings> change;
+        for (const auto& i : items)
+            change.push_back (i.change);
+        place (with.bands, bandsFor (now, change));
     }
     const auto turned = advisePhase (with, processor.getCurrentSampleRate());
     const auto dot = "    " + juce::String::charToString (0xb7) + "    ";
     if (signature.isEmpty() && isFirPhase (now.phase) && ! turned.heard)
     {
         offersZero = true;
+        takesZero = items.empty(); // the only thing on the card
         phase = "Zero Latency would sound the same, " + text::milliseconds (1000.0 * processor.latencyForCurrentParameters() / std::max (1.0, processor.getCurrentSampleRate())) + " sooner";
     }
     else if (signature.isEmpty() && now.phase == PhaseMode::Minimum && turned.heard)
@@ -287,7 +324,7 @@ void GraphInteraction::showAdvice (const Advice& a, const juce::String& signatur
     if (items.empty() && ! offersZero)
     {
         setNotice (signature.isNotEmpty() ? "It is there already: nothing to change towards " + signature
-                                          : "Nothing to correct: " + count (a.tried, "setting") + " tried on " + seconds (a.seconds) + " of sound",
+                                          : "Nothing to correct: " + count (a.tried, "setting") + " tried on " + seconds (askedOn) + " of sound",
                    4.0);
         return;
     }
@@ -295,12 +332,12 @@ void GraphInteraction::showAdvice (const Advice& a, const juce::String& signatur
     if (signature.isNotEmpty())
     {
         title = "Towards " + signature;
-        detail = "on your last " + seconds (a.seconds);
+        detail = "on your last " + seconds (askedOn);
     }
     else
     {
         title = items.empty() ? juce::String ("The curve is fine") : count ((int) items.size(), "thing") + " would help";
-        detail = (a.tried > 6 ? count (a.tried, "setting") + " tried" : juce::String ("heard")) + " on your last " + seconds (a.seconds) + (phase.isNotEmpty() ? dot + phase : juce::String());
+        detail = (a.tried > 6 ? count (a.tried, "setting") + " tried" : juce::String ("heard")) + " on your last " + seconds (askedOn) + (phase.isNotEmpty() ? dot + phase : juce::String());
     }
     showOffer (title, detail, std::move (items), a.trimDb);
 }
@@ -317,14 +354,18 @@ void GraphInteraction::showOffer (juce::String title, juce::String detail, std::
     s.offer.detail = std::move (detail);
     s.offer.items = std::move (items);
     offerTrim = trimDb;
+    findings.clear(); // the proposal speaks of the same faults
+    s.marks.clear();
+    peakOn = false;
+    s.markHot = -1;
     deselect();
     if (! s.offer.items.empty())
     {
+        hearOffer (true);
         double highest = 0.0;
         for (const auto& i : s.offer.items)
             highest = std::max (highest, std::abs (pointLevelDb (i.band)) * now.scale);
         growRange (highest);
-        hearOffer (true);
     }
     placeOffer();
     placeHud();
@@ -332,27 +373,27 @@ void GraphInteraction::showOffer (juce::String title, juce::String detail, std::
     changed();
 }
 
+void GraphInteraction::place (std::array<BandSettings, (std::size_t) kNumBands>& bands, const std::vector<BandSettings>& more)
+{
+    std::size_t next = 0;
+    for (auto& b : bands)
+        if (! b.used && next < more.size())
+            b = more[next++];
+}
+
 double GraphInteraction::trimOf (const std::vector<BandSettings>& bands) const
 {
     // Bands that stay still change the loudness by an amount that can be calculated from the average levels.
-    std::vector<BandDesign> designs;
-    for (const auto& b : bands)
-        if (b.rangeDb == 0.0)
-        {
-            BandDesign d;
-            designBand (b, b.gainDb * now.scale, b.q, 48000.0, d);
-            designs.push_back (d);
-        }
+    auto with = now;
+    place (with.bands, bands);
+    const auto without = makeDesign (now, 48000.0), after = makeDesign (with, 48000.0);
     double was = 0.0, is = 0.0;
     for (int b = 0; b < LevelMap::kBands; ++b)
         if (const double level = heardLevels[(std::size_t) b]; level > -115.0)
         {
             const double hz = LevelMap::centreHz (b), p = dbToPower (level) * loudnessWeight (hz);
-            double h = 1.0;
-            for (const auto& d : designs)
-                h *= d.count > 0 ? d.analogPower (hz) : 1.0;
             was += p;
-            is += p * h;
+            is += p * after.programmePower (hz) / std::max (without.programmePower (hz), 1.0e-9);
         }
     return was > 0.0 && is > 0.0 ? 10.0 * std::log10 (was / is) : 0.0;
 }
@@ -361,19 +402,29 @@ void GraphInteraction::hearOffer (bool after)
 {
     s.offer.after = after;
     offeredOn = now;
-    auto bands = now.bands;
-    std::vector<BandSettings> kept;
-    for (const auto& i : s.offer.items)
-        if (i.kept)
-            kept.push_back (i.band);
+    // As parameters: each one that is left out where it would go by itself, the others together, as many as there are places.
+    std::vector<BandSettings> change;
+    std::vector<GraphOffer::Item*> placed;
+    for (auto& i : s.offer.items)
+    {
+        i.band = bandsFor (now, { i.change }).front();
+        if (i.kept && (int) change.size() < kNumBands - model.numUsed())
+        {
+            change.push_back (i.change);
+            placed.push_back (&i);
+        }
+    }
+    const auto kept = bandsFor (now, change);
+    for (std::size_t k = 0; k < placed.size(); ++k)
+        placed[k]->band = kept[k];
+    heardTrim = kept.empty() ? 0.0 : (kept.size() == s.offer.items.size() ? offerTrim : trimOf (kept));
     if (after && ! kept.empty())
     {
         // In the free places from the first one on: where they go when they are kept, so nothing jumps then.
-        std::size_t next = 0;
-        for (auto& b : bands)
-            if (! b.used && next < kept.size())
-                b = kept[next++];
-        processor.setPreview (bands, kept.size() == s.offer.items.size() ? offerTrim : trimOf (kept));
+        auto bands = now.bands;
+        place (bands, kept);
+        processor.setPreview (bands, heardTrim);
+        heard = makeDesign (processor.heardParameters(), designRate);
     }
     else
         processor.clearPreview();
@@ -477,19 +528,31 @@ void GraphInteraction::keepOffer()
 {
     if (! s.offer.on || s.offer.duel || s.offer.progress >= 0.0f)
         return;
+    hearOffer (s.offer.after); // on what is there now
     const auto offer = s.offer;
     const bool zero = offersZero && takesZero;
-    closeOffer();
+    // What was heard was as loud as the sound before: the output makes up for it. The automatic gain does that by itself.
+    const double makeUp = now.gainComp == GainCompMode::Off && ! processor.isLevelMatched() ? std::round (10.0 * heardTrim) / 10.0 : 0.0;
     s.selected.fill (false);
-    int made = 0;
+    int made = 0, wanted = 0;
     for (const auto& i : offer.items)
         if (i.kept)
+        {
+            ++wanted;
             if (const int k = model.add (i.band); k >= 0)
             {
                 s.selected[(std::size_t) k] = true;
                 primary = k;
                 ++made;
             }
+        }
+    if (made > 0 && makeUp != 0.0)
+        model.changeGlobal (params::id::outputGain, std::clamp (now.outputGainDb + makeUp, -24.0, 24.0));
+    closeOffer(); // the preview plays until the parameters say the same
+    if (made < wanted)
+        setNotice ("All " + juce::String (kNumBands) + " bands are in use", 2.6);
+    else if (made > 0 && std::abs (makeUp) > 0.25)
+        setNotice ("Kept, with " + signedDb (makeUp) + " at the output: as loud as you heard it", 2.6);
     if (zero)
         model.changeGlobal (params::id::phase, params::phaseChoices().indexOf (phaseModeName (PhaseMode::Minimum)));
     if (made > 0 || zero)
@@ -510,6 +573,8 @@ void GraphInteraction::closeOffer()
     processor.clearPreview();
     s.offer = {};
     offersZero = takesZero = false;
+    nextFindings = 0.0;
+    lookedAt = ~0ull;
     updateHint();
     placeHud();
     changed();
@@ -533,7 +598,8 @@ void GraphInteraction::nextQuestion()
     }
     s.offer.detail = "question " + juce::String (duel->asked() + 1) + " of at most " + juce::String (Duel::kMostQuestions) + "    " + juce::String::charToString (0xb7)
                      + "    equally loud, the curve is hidden";
-    hearDuel (true);
+    const auto under = hitTest (s.mouse);
+    hearDuel (! (under.part == Part::Card && under.item >= 0 && s.offer.buttons[(std::size_t) under.item].action == Action::B));
     placeOffer();
     placeHud();
     updateHint();
@@ -548,11 +614,7 @@ void GraphInteraction::hearDuel (bool a)
     const auto& q = duel->question();
     const auto& point = a ? q.a : q.b;
     auto bands = now.bands;
-    const auto extra = Duel::bands (point);
-    std::size_t next = 0;
-    for (auto& b : bands)
-        if (! b.used && next < extra.size())
-            b = extra[next++];
+    place (bands, bandsFor (now, Duel::bands (point)));
     processor.setPreview (bands, -Duel::loudnessChange (point, heardLevels));
     for (auto& b : s.offer.buttons)
         b.on = (b.action == Action::A && a) || (b.action == Action::B && ! a);
@@ -564,23 +626,24 @@ void GraphInteraction::endDuel()
     if (duel == nullptr)
         return;
     const auto taste = duel->taste();
+    const auto point = duel->result();
     const int asked = duel->asked();
     duel.reset();
     AdviceService::saveTaste (taste);
     closeOffer();
     std::vector<GraphOffer::Item> items;
-    std::vector<BandSettings> bands;
+    std::vector<BandSettings> change;
     static const char* const names[] { "tilt", "bass", "body", "presence", "air" };
     for (int i = 0; i < Duel::kDirections; ++i)
     {
         Duel::Point one {};
-        one[(std::size_t) i] = taste.t[(std::size_t) i];
-        for (auto b : Duel::bands (one, 0.6))
+        one[(std::size_t) i] = point[(std::size_t) i];
+        for (auto b : Duel::bands (one, Duel::kSmallest))
         {
             b.gainDb = std::round (10.0 * b.gainDb) / 10.0;
             const double doubt = std::sqrt (taste.p[(std::size_t) i][(std::size_t) i]);
-            items.push_back ({ b, true, juce::String (names[i]) + " " + signedDb (b.gainDb), "give or take " + text::decibels (doubt).trimCharactersAtStart ("+") });
-            bands.push_back (b);
+            items.push_back ({ b, b, true, juce::String (names[i]) + " " + signedDb (b.gainDb), "give or take " + text::decibels (doubt).trimCharactersAtStart ("+") });
+            change.push_back (b);
         }
     }
     if (items.empty())
@@ -588,7 +651,7 @@ void GraphInteraction::endDuel()
         setNotice ("You like it as it is", 3.0);
         return;
     }
-    const double trim = trimOf (bands);
+    const double trim = trimOf (bandsFor (now, change));
     showOffer ("Your taste, on this sound", "from " + count (asked, "choice"), std::move (items), trim);
 }
 

@@ -43,7 +43,7 @@ struct MeterState
     std::array<std::atomic<bool>, dsp::kNumStereoModes> spectralActing {};
     std::array<std::array<std::atomic<float>, dsp::SpectralGrid::kMaxChannels>, dsp::kNumStereoModes> spectralGainDb {};
     // The band under the hand (setWatchedBand), when it is spectral: the channels it covers, their levels and thresholds.
-    std::atomic<int> watchedLow { 0 }, watchedHigh { 0 };
+    std::atomic<int> shownBand { -1 }, watchedLow { 0 }, watchedHigh { 0 }; // of this band, not always of the one that was asked for last
     std::array<std::atomic<float>, dsp::SpectralGrid::kMaxChannels> watchedLevelDb {}, watchedThresholdDb {};
     std::atomic<bool> dynamicsActive { false };
     std::atomic<float> gainCompDb { 0.0f };
@@ -248,6 +248,7 @@ private:
     {
         std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands> bands {};
         double trimDb = 0.0;
+        std::uint32_t session = 0; // from one start of listening to a proposal to its end
     };
     void applyPreview (dsp::EqParameters& p, const Preview& what) const noexcept;
     /** An offline render plays what the session holds, not a proposal that waits for an answer. */
@@ -261,6 +262,7 @@ private:
     juce::SpinLock previewLock;
     Preview preview, previewPlaying; // the second one belongs to the audio thread
     std::atomic<bool> previewOn { false };
+    std::atomic<std::uint32_t> previewSession { 0 };
     dsp::EqProcessor eq;
     std::vector<ChannelGroup> groups;                         // groups[0] runs in eq (set in prepareToPlay)
     std::vector<std::unique_ptr<dsp::EqProcessor>> groupEq;   // groups[1..]

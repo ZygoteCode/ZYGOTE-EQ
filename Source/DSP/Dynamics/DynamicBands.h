@@ -24,7 +24,8 @@ struct DetectorSection
 };
 
 /** What the dynamic bands compare a level with: the sound in ten octave bands, 31 Hz to 16 kHz, for the left and the right
-    signal, or for mid and side. Runs only while a band with automatic detection needs it. */
+    signal, or for mid and side; they rise at once and fall within some periods, so that an onset does not find the rest of the
+    sound behind it. Runs only while a band with automatic detection needs it. */
 class OctaveLevels
 {
 public:
@@ -36,8 +37,11 @@ public:
     void tick() noexcept;
     /** Mean level (dB) of the octaves at least one octave away from lowHz .. highHz; false when there is none. */
     [[nodiscard]] bool around (StereoMode part, double lowHz, double highHz, double& levelDb) const noexcept;
-    /** The sound is not pausing: within 35 dB of its recent loudest. */
-    [[nodiscard]] bool active (StereoMode part) const noexcept { return awake[(std::size_t) laneOf (part)]; }
+    /** The sound is on: its octaves within 35 dB of their recent loudest, the whole of it, followed in 5 ms, within 20 dB. (The
+        octaves alone go on for a quarter of a second after the end.) */
+    [[nodiscard]] bool active (StereoMode part) const noexcept { return awake[(std::size_t) laneOf (part)] && on[(std::size_t) laneOf (part)]; }
+    /** Seconds since the last pause ended. */
+    [[nodiscard]] double sinceOnset (StereoMode part) const noexcept { return onset[(std::size_t) laneOf (part)]; }
     [[nodiscard]] static double centre (int octave) noexcept { return 31.25 * (double) (1 << octave); }
 
 private:
@@ -49,9 +53,10 @@ private:
     std::array<double, kOctaves> smoothing {};
     std::array<std::array<double, 2>, kOctaves> power {};
     std::array<std::array<double, 3>, kOctaves> level {}; // first signal, second, both
-    std::array<double, 3> loudest {};
-    std::array<bool, 3> awake {};
-    double fall = 0.0;
+    std::array<double, 2> whole {};                       // power of each signal
+    std::array<double, 3> loudest {}, loudestWhole {}, onset {};
+    std::array<bool, 3> awake {}, on {};
+    double fall = 0.0, rise = 0.0, wholeSmoothing = 0.0, tickSeconds = 0.0;
     int count = kOctaves;
 };
 
@@ -125,8 +130,9 @@ private:
         std::array<DetectorSection, 4> main {};
         std::array<DetectorSection, 2> low {}, high {};
         int numMain = 0, delay = 0;
+        int settling = 0, settled = 0; // control ticks until a detector that started in the middle of a sound can be believed; how many it takes
         bool flanked = false;
-        double detectorGain = 1.0, neighbourCorrection = 0.0;
+        double detectorGain = 1.0, neighbourCorrection = 0.0, lowShare = 0.5, highShare = 0.5;
         double envelope = 0.0, envelopeLow = 0.0, envelopeHigh = 0.0, smoothing = 0.0;
         double regionLow = 20.0, regionHigh = 20000.0; // what the detector covers, for the rest of the sound
         ExpectedLevel expectation;
@@ -147,9 +153,11 @@ private:
     };
 
     void wake (Band& b) noexcept;
+    void restartDetector (Band& b) noexcept;
     void designDetector (Band& b) noexcept;
     void setTiming (Band& b) noexcept;
     const std::array<Coefficients, kMaxBandSections>& tableEntry (Band& b, int index) noexcept;
+    void designAt (const Band& b, double gainDb, std::array<Coefficients, kMaxBandSections>& out) const noexcept;
     void aim (Band& b) noexcept;
     void detect (Band& b, const AnalyticInput& input, bool stereo, int n) noexcept;
     static void runLane (Band& b, int lane, double* x, int n) noexcept;

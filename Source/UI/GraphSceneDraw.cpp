@@ -796,18 +796,16 @@ void GraphScene::drawZone (int k, float a, const GraphState& s)
             d.dashes (line, 2, lit ? 2.2f : 1.4f, 5.0f, 4.0f, 0.0f, light1.alpha ((lit ? 1.0f : 0.80f) * a));
         else
             d.line (line[0], line[1], lit ? 2.4f : 1.7f, light1.alpha (a));
-        const bool right = x1 + 80.0f < plane.right();
-        d.text (Font::Tiny, t, right ? x1 + 8.0f : x0 - 8.0f, at + 4.0f, light1.alpha ((lit ? 1.0f : 0.85f) * a), right ? Align::Left : Align::Right);
+        const bool right = x1 + 80.0f < plane.right(), left1 = ! right && x0 - 80.0f > plane.left;
+        d.text (Font::Tiny, t, right ? x1 + 8.0f : (left1 ? x0 - 8.0f : x1 - 44.0f), at + (right || left1 ? 4.0f : -5.0f), light1.alpha ((lit ? 1.0f : 0.85f) * a), right ? Align::Left : Align::Right);
     };
     if (b.classic)
         level (yStart, startLit, false, (b.detection == BandDetection::Fixed ? juce::String ("threshold ") : juce::String (b.detection == BandDetection::Auto ? "auto " : "relative ")) + text::decibels (start, 0));
     else
     {
         juce::String t = text::decibels (start, startLit ? 1 : 0);
-        if (b.detection == BandDetection::Auto)
-            t = b.offsetDb == 0.0 ? juce::String ("auto") : "auto " + text::decibels (b.offsetDb);
-        else if (b.detection == BandDetection::Relative)
-            t = "relative " + text::decibels (b.thresholdDb);
+        if (b.detection != BandDetection::Fixed) // the words of the read-out
+            t = "over " + text::decibels (b.detection == BandDetection::Auto ? b.offsetDb : b.thresholdDb);
         if (startLit && b.detection != BandDetection::Fixed)
             t << "  (" << text::decibels (start) << ")";
         level (yStart, startLit, false, t);
@@ -849,7 +847,7 @@ void GraphScene::drawSpectralZone (int k, float a, const GraphState& s)
     const auto& v = bands[(std::size_t) k];
     const auto& m = processor.getMeters();
     const int lo = m.watchedLow.load (relaxed), hi = std::min (m.watchedHigh.load (relaxed), grid != nullptr ? grid->count : 0);
-    if (hi - lo < 2 || s.focus != k)
+    if (hi - lo < 2 || s.focus != k || m.shownBand.load (relaxed) != k)
         return;
     const auto c = colourAt (v.shown.frequency), light1 = c.mix ({ 1.0f, 1.0f, 1.0f, 1.0f }, 0.6f);
     const float above = (float) fullAbove (v.shown, shownParameters.scale);
@@ -903,8 +901,7 @@ void GraphScene::drawSpectralZone (int k, float a, const GraphState& s)
     const auto end = right ? start.back() : start.front(), top = right ? full.back() : full.front();
     const float x = end.x + (right ? 8.0f : -8.0f);
     const auto align = right ? Align::Left : Align::Right;
-    const auto t = b.detection == BandDetection::Auto ? (b.offsetDb == 0.0 ? juce::String ("auto") : "auto " + text::decibels (b.offsetDb))
-                                                      : (b.detection == BandDetection::Relative ? "relative " : "") + text::decibels (b.thresholdDb);
+    const auto t = b.detection == BandDetection::Fixed ? text::decibels (b.thresholdDb) : "over " + text::decibels (b.detection == BandDetection::Auto ? b.offsetDb : b.thresholdDb);
     d.text (Font::Tiny, t, x, end.y + 4.0f, light1.alpha (0.9f * a), align);
     if (std::abs (top.y - end.y) > 11.0f)
         d.text (Font::Tiny, text::ratio (b.steepness), x, top.y + 4.0f, light1.alpha (0.9f * a), align);

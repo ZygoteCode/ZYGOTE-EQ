@@ -16,6 +16,7 @@ namespace
     // (the ripple of bells h apart, in units of their half width, is 2 exp (-2 pi / h)).
     constexpr double kBellWidth = 1.75 / SpectralGrid::kPerOctave;
     constexpr double kAutoMarginDb = 4.0, kFixedTiltDb = -1.5;
+    constexpr double kSettlingSeconds = 0.010;
     constexpr int kLanes = AnalyticInput::kLanes;
 
     double widthToQ (double octaves) noexcept { return 0.5 / std::sinh (0.5 * std::numbers::ln2 * octaves); }
@@ -153,9 +154,15 @@ void SpectralBands::reset() noexcept
     for (auto& b : banks)
         b = Bank {};
     for (auto& l : levels)
-        l = Levels {};
+    {
+        l.used = false;
+        for (int c = 0; c < kMaxChannels; ++c)
+            l.forget (c);
+    }
     for (auto& p : parts)
         p = Part {};
+    soloPart = Part {};
+    soloReady = -1;
     usesInput[0] = usesInput[1] = false;
     numAwake = 0;
     rampAt = 0;
@@ -219,8 +226,45 @@ void SpectralBands::wake (Band& b) noexcept
     b.largest = 0.0;
     b.level = b.threshold = -120.0;
     b.awake = true;
+    b.settling = (int) std::ceil (kSettlingSeconds * fs / kInterval);
     shape (b);
+    b.first = b.lo;
+    b.last = b.hi;
     setTiming (b);
+}
+
+void SpectralBands::follow (Band& b) noexcept
+{
+    // Frequency, Q and range follow the hand, before anything is asked of the bank.
+    bool moving = false;
+    auto glide = [this, &moving] (double& value, double wanted) {
+        if (value == wanted)
+            return;
+        value = wanted + aSmooth * (value - wanted);
+        if (std::abs (value - wanted) < 1.0e-6)
+            value = wanted;
+        moving = true;
+    };
+    if (const double f = std::log (b.now.frequency); std::abs (f - b.logF) > std::numbers::ln2)
+    {
+        b.logF = f; // a jump (another preset, a step of the automation): not over everything in between
+        b.shaped = false;
+    }
+    else
+        glide (b.logF, f);
+    glide (b.logQ, std::log (b.now.q));
+    if (moving || ! b.shaped)
+        shape (b);
+    glide (b.range, b.nextRange);
+    // Channels it has left go on until they have let go.
+    b.first = b.lo;
+    b.last = b.hi;
+    for (int c = 0; c < grid->count; ++c)
+        if (b.quick[(std::size_t) c] != 0.0f || b.lasting[(std::size_t) c] != 0.0f)
+        {
+            b.first = std::min (b.first, c);
+            b.last = std::max (b.last, c + 1);
+        }
 }
 
 void SpectralBands::configure (const std::array<BandSettings, kNumBands>& settings, double scale, int lookAhead) noexcept
@@ -237,26 +281,27 @@ void SpectralBands::configure (const std::array<BandSettings, kNumBands>& settin
         const bool mine = s.dynamic() && ! s.classic && s.spectral != BandSpectral::Off;
         const double range = mine ? std::clamp (s.rangeDb * scale, -SpectralGrid::kMaxGainDb, SpectralGrid::kMaxGainDb) : 0.0;
         b.wanted = range != 0.0;
+        if (! b.wanted && b.awake && b.largest == 0.0)
+        {
+            b.awake = false; // it has come to rest
+            b.level = -120.0;
+        }
         if (b.wanted)
         {
             b.next = s;
             b.nextRange = range;
-            if (! b.awake)
+            // Another placement or input: at rest, and here, before the channels it needs are asked for below.
+            if (! b.awake || (b.largest == 0.0 && ! sameStructure (b.now, s)))
                 wake (b);
             else if (sameStructure (b.now, s))
             {
                 if (b.now.shape != s.shape || b.now.slope != s.slope)
                     b.shaped = false;
-                if (b.range * range < 0.0)
-                {
-                    b.quick.fill (0.0f); // the other direction starts from rest
-                    b.lasting.fill (0.0f);
-                }
                 const bool timing = b.now.autoTime != s.autoTime || b.now.speed != s.speed || b.now.attackMs != s.attackMs || b.now.releaseMs != s.releaseMs;
                 b.now = s;
-                b.range = range;
                 if (timing)
                     setTiming (b);
+                follow (b);
             }
         }
         if (! b.awake)
@@ -273,13 +318,15 @@ void SpectralBands::configure (const std::array<BandSettings, kNumBands>& settin
     {
         auto& bank = banks[(std::size_t) i];
         const bool used = usesInput[i] && hi[i] > lo[i];
-        if (used && ! bank.used)
-            bank = Bank {};
-        else if (used)
-            for (auto& row : bank.y) // channels that join start from silence
-                for (int c = lo[i]; c < hi[i]; ++c)
-                    if (c < bank.lo || c >= bank.hi)
+        if (used)
+            for (int c = lo[i]; c < hi[i]; ++c)
+                if (! bank.used || c < bank.lo || c >= bank.hi)
+                {
+                    for (auto& row : bank.y) // channels that join start from silence, whatever they heard before
                         row[(std::size_t) c] = 0.0f;
+                    for (int part = 0; part < kNumStereoModes; ++part)
+                        levels[levelIndex (i == 1, static_cast<StereoMode> (part))].forget (c);
+                }
         bank.used = used;
         bank.lo = used ? lo[i] : 0;
         bank.hi = used ? hi[i] : 0;
@@ -287,7 +334,8 @@ void SpectralBands::configure (const std::array<BandSettings, kNumBands>& settin
     for (std::size_t i = 0; i < levels.size(); ++i)
     {
         if (wantLevels[i] && ! levels[i].used)
-            levels[i] = Levels {};
+            for (int c = 0; c < kMaxChannels; ++c)
+                levels[i].forget (c);
         levels[i].used = wantLevels[i];
     }
 }
@@ -337,6 +385,22 @@ void SpectralBands::measure (int input, StereoMode part) noexcept
         const double total = (sum[(std::size_t) l1] - sum[(std::size_t) l0]) + (sum[(std::size_t) h1] - sum[(std::size_t) h0]);
         l.around[(std::size_t) c] = n > 0 ? (float) fastPowerDb (std::max (total / n, 1.0e-13)) : -120.0f;
     }
+    // A tone between two channels reads low on both, 3 dB half way. Its place follows from their difference, and what it would
+    // read on a channel from its place: 20 log10 (1 + 1.657 d^2), d channels away. Only for what stands alone, as a tone does.
+    const Row raw = l.db;
+    for (int c = bank.lo + 2; c + 2 < bank.hi; ++c)
+    {
+        const float* d = raw.data() + c;
+        if (d[0] < d[1] || d[0] <= d[-1])
+            continue;
+        const int side = d[1] > d[-1] ? 1 : -1;
+        const float apart = d[0] - d[side], alone = std::min (d[0] - d[-side], d[0] - d[2 * side]);
+        if (apart >= 8.5f || alone <= 6.0f || d[0] < -100.0f)
+            continue;
+        const float low = 3.0f * std::pow (1.0f - apart / 8.5f, 1.4f) * std::min (1.0f, (alone - 6.0f) / 3.0f);
+        l.db[(std::size_t) c] += low;
+        l.db[(std::size_t) (c + side)] += low;
+    }
 }
 
 double SpectralBands::thresholdAt (const Band& b, const Levels& l, int channel) const noexcept
@@ -376,7 +440,9 @@ void SpectralBands::act (Band& b) noexcept
     const double size = std::abs (b.range), slope = b.now.steepness;
     Row asked {};
     const int spread = b.now.spectral == BandSpectral::Wide ? 4 : (b.now.spectral == BandSpectral::Medium ? 2 : 0);
-    if (! leaving)
+    const bool settling = b.settling > 0;
+    b.settling = std::max (0, b.settling - 1);
+    if (! leaving && ! settling)
         for (int c = b.lo; c < b.hi; ++c)
         {
             const auto i = (std::size_t) c;
@@ -402,11 +468,11 @@ void SpectralBands::act (Band& b) noexcept
     const double rest = tickCoefficient (kRestSeconds, fs), sign = b.range < 0.0 ? -1.0 : 1.0;
     double most = 0.0;
     int at = -1;
-    for (int c = b.lo; c < b.hi; ++c)
+    for (int c = b.first; c < b.last; ++c)
     {
         const auto i = (std::size_t) c;
         double quick = b.quick[i], lasting = b.lasting[i];
-        const double wanted = asked[i] * b.weight[i];
+        const double wanted = asked[i] * b.weight[i]; // 0 where the band has left
         if (leaving)
         {
             quick *= rest;
@@ -426,7 +492,8 @@ void SpectralBands::act (Band& b) noexcept
         if (g > most)
         {
             most = g;
-            at = c;
+            if (c >= b.lo && c < b.hi)
+                at = c;
         }
     }
     b.largest = sign * most;
@@ -483,7 +550,8 @@ void SpectralBands::aim (Part& p) noexcept
         for (int c = lo; c < hi; ++c)
             if (const float g = p.wanted[(std::size_t) c]; g != 0.0f)
                 next[(std::size_t) c] = g * std::abs (g) / most[(std::size_t) c];
-        // Corrections by what is still missing: the sum of the bells is the wanted change within a few hundredths of a dB.
+        // Corrections by what is still missing: at a peak the sum of the bells is the wanted change within a few hundredths of a dB
+        // (beside a region that ends abruptly within some tenths).
         for (int pass = 0; pass < 3; ++pass)
         {
             const Row total = together (next, false);
@@ -549,45 +617,25 @@ void SpectralBands::tick() noexcept
     for (auto& p : parts)
         p.wanted.fill (0.0f);
     for (auto& b : bands)
-    {
-        if (! b.awake)
-            continue;
-        const bool leaving = ! b.wanted || ! sameStructure (b.now, b.next);
-        if (leaving && b.largest == 0.0)
-        {
-            if (b.wanted)
-                wake (b);
-            else
-            {
-                b.awake = false;
-                b.level = -120.0;
-                continue;
-            }
-        }
-        bool moving = false;
-        auto glide = [this, &moving] (double& value, double wanted) {
-            if (value == wanted)
-                return;
-            value = wanted + aSmooth * (value - wanted);
-            if (std::abs (value - wanted) < 1.0e-6)
-                value = wanted;
-            moving = true;
-        };
-        glide (b.logF, std::log (b.now.frequency));
-        glide (b.logQ, std::log (b.now.q));
-        if (moving || ! b.shaped)
-        {
-            const int lo = b.lo, hi = b.hi;
-            shape (b);
-            for (int c = lo; c < hi; ++c) // channels the band has left
-                if (c < b.lo || c >= b.hi)
-                    b.quick[(std::size_t) c] = b.lasting[(std::size_t) c] = 0.0f;
-        }
-        act (b);
-    }
+        if (b.awake)
+            act (b);
+    const auto moves = [] (const Part& p) { return p.acting || std::any_of (p.wanted.begin(), p.wanted.end(), [] (float g) { return g != 0.0f; }); };
     for (auto& p : parts)
-        if (p.acting || std::any_of (p.wanted.begin(), p.wanted.end(), [] (float g) { return g != 0.0f; }))
+        if (moves (p))
             aim (p);
+    if (soloBand != soloReady)
+        soloPart = Part {};
+    soloReady = soloBand;
+    if (soloBand < 0)
+        return;
+    // The bells that one band would have without the others.
+    const auto& b = bands[(std::size_t) soloBand];
+    soloPart.wanted.fill (0.0f);
+    if (b.awake)
+        for (int c = b.first; c < b.last; ++c)
+            soloPart.wanted[(std::size_t) c] = (b.range < 0.0 ? -1.0f : 1.0f) * std::max (b.quick[(std::size_t) c], b.lasting[(std::size_t) c]);
+    if (moves (soloPart))
+        aim (soloPart);
 }
 
 void SpectralBands::runBank (Bank& bank, const double* frames, int n) noexcept
@@ -652,35 +700,10 @@ void SpectralBands::runPart (Part& p, double* const* x, int lanes, int at, int n
     }
 }
 
-void SpectralBands::processSolo (StereoMode part, SoloState& solo, double* const* audio, int lanes, int n) const noexcept
+void SpectralBands::processSolo (double* const* audio, int lanes, int n) noexcept
 {
-    const auto& p = parts[(std::size_t) static_cast<int> (part)];
-    if (! p.acting)
-        return;
-    for (int c = p.lo; c < p.hi; ++c)
-    {
-        const auto& s = p.section[(std::size_t) c];
-        if (! s.live)
-            continue;
-        for (int lane = 0; lane < lanes; ++lane)
-        {
-            double& s1 = solo.s[(std::size_t) c][(std::size_t) (2 * lane)];
-            double& s2 = solo.s[(std::size_t) c][(std::size_t) (2 * lane + 1)];
-            for (int i = 0; i < n; ++i)
-            {
-                double k[6];
-                const double t = s.ramping ? (double) (rampAt + i + 1) : 0.0;
-                for (int j = 0; j < 6; ++j)
-                    k[j] = s.cur[j] + t * s.step[j];
-                const double x = audio[lane][i], v3 = x - s2;
-                const double v1 = k[0] * s1 + k[1] * v3;
-                const double v2 = s2 + k[1] * s1 + k[2] * v3;
-                s1 = 2.0 * v1 - s1;
-                s2 = 2.0 * v2 - s2;
-                audio[lane][i] = k[3] * x + k[4] * v1 + k[5] * v2;
-            }
-        }
-    }
+    if (soloReady >= 0 && soloPart.acting)
+        runPart (soloPart, audio, lanes, rampAt, n);
 }
 
 void SpectralBands::process (const AnalyticInput& input, const AnalyticInput& sidechain, double* const* audio, int channels, int n) noexcept

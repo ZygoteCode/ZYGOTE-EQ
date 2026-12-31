@@ -30,7 +30,7 @@ struct EqBlockTelemetry
     std::array<bool, kNumStereoModes> spectralActing {}; // the bells of the spectral bands (SpectralGrid), by placement
     std::array<std::array<float, SpectralGrid::kMaxChannels>, kNumStereoModes> spectralGainDb {};
     // The band under the hand (setWatchedBand), when it is spectral: the level of its channels and where each one starts to act.
-    int watchedLow = 0, watchedHigh = 0;
+    int watchedBand = -1, watchedLow = 0, watchedHigh = 0;
     std::array<float, SpectralGrid::kMaxChannels> watchedLevelDb {}, watchedThresholdDb {};
     float gainCompDb = 0.0f;
     float sidechainPeak = 0.0f;
@@ -272,8 +272,8 @@ private:
         std::array<std::array<double, 4>, kMaxBandSections> curve {};
         BandDynamics::SoloState classic;
         DynamicBands::SoloState moving;
-        SpectralBands::SoloState spectral;
     } solo;
+    bool listenSwitch = false;
     void runSolo (int band, const double* const* in, int channels, int n) noexcept;
 
     // Raw input and sidechain, delayed by the playing latency.

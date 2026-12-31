@@ -13,6 +13,7 @@ add_executable(zygote_eq_tests
     Unit/BandDesignTests.cpp
     Unit/BandDynamicsTests.cpp
     Unit/DynamicBandsTests.cpp
+    Unit/DynamicsDetailTests.cpp
     Unit/AdviceTests.cpp
     Unit/CurveFitterTests.cpp
     Unit/LiveSpectrumTests.cpp
@@ -42,6 +43,7 @@ if (ZYGOTE_EQ_HAS_PLUGIN)
     add_executable(zygote_eq_plugin_tests
         Integration/PluginProcessorTests.cpp
         Integration/GraphTests.cpp
+        Integration/GraphDetailTests.cpp
         Integration/SceneTests.cpp
         Integration/AdviceTests.cpp
         Integration/PresetTests.cpp

@@ -60,12 +60,14 @@ aggiungere una pagina.
 | punto lasciato fuori dalla finestra, Canc | elimina |
 | D | disegno a mano: le bande seguono il tratto |
 | file audio lasciati sul grafico | il plug-in ne impara il suono (firma) |
-| Invio, Esc su una proposta | tenere, rinunciare |
+| Invio, Esc su una proposta; Canc su un suo punto | tenere, rinunciare; lasciare fuori quel punto |
 | rotellina e trascinamento sulle scale, doppio clic | zoom, spostamento, vista intera |
 | Ctrl + A, C, X, V, D, Z, Y; Tab; frecce; Esc; H | tutte, copia, taglia, incolla, duplica, annulla, ripeti; banda successiva; ritocchi; chiudi; guida |
 
-Una rotazione della rotellina o un trascinamento sono **un solo passo** di annullamento. Mentre il mouse sta fermo la
-rotellina continua ad agire sulla stessa banda anche se il punto si allontana.
+Una rotazione della rotellina o un trascinamento sono **un solo passo** di annullamento; lo sono anche un preset, il cambio di curva
+A/B/C (annullandolo si torna all'altra curva) e l'esclusione. Mentre il mouse sta fermo la rotellina continua ad agire sulla stessa
+banda anche se il punto si allontana, e sullo stesso valore della lettura anche se la riga si sposta. Un doppio clic il cui primo clic
+ha già fatto qualcosa non fa altro.
 
 Regole scelte: il guadagno di uno shelf si vede a metà (il punto sta sulla curva, dove il filtro vale metà guadagno) e il
 punto di un taglio sta a 20 log10 Q, cioè sulla curva anche lui. Il grafico si allarga da sé (3, 6, 12, 18, 30 dB) quando un
@@ -83,8 +85,10 @@ Per una curva a riposo `y(f)` disegnata e `|H(f)|` misurata sull'audio:
 - **Bande dinamiche.** Il guadagno del momento arriva dal processore a ogni blocco; il grafico disegna il filtro di quel
   guadagno, lo stesso che suona. Per le bande spettrali arrivano i guadagni di tutte le campane strette, e il grafico ne
   moltiplica le risposte (`SpectralGrid::polynomials`).
-- **Anteprime.** Preset nel browser, consigli e duello suonano da una copia delle bande (`heardParameters`): il grafico legge la
-  stessa.
+- **Anteprime.** Consigli e duello suonano da una copia delle bande (`heardParameters`): il grafico legge la stessa. Un preset provato
+  nel browser è invece nei parametri, e chiudendo senza tenerlo torna tutto com'era.
+- **Bande che saltano.** Se il plug-in smette di suonare o un'altra banda prende il posto di una, il movimento disegnato resta dentro
+  l'intervallo di quella che c'è.
 - **Tra un punto e l'altro** la linea è un segmento. I punti sono ogni due pixel, più quelli esatti di ogni banda, più tutti
   quelli che servono dove la curva piega: la distanza dalla curva vera resta intorno a un centesimo di dB.
 
@@ -156,6 +160,7 @@ lei. Prova: 300 bande casuali, mai sopra il proprio punto, mai fuori dal grafico
 ## 7. Come si prova
 
 - `Tests/Integration/GraphTests.cpp`: ogni gesto sul plug-in vero, senza finestra; 6000 gesti a caso.
+- `Tests/Integration/GraphDetailTests.cpp`: i casi difficili trovati da una revisione indipendente, uno per prova.
 - `Tests/Integration/SceneTests.cpp`: l'uno a uno, l'assestamento, il riposo, i triangoli, i caratteri a ogni scala.
 - `zygote_eq_ui_snapshot`: fotografie dell'editor in ogni stato, passando per gli stessi gesti; stati `gpu…` con la scheda
   video su un desktop nascosto.

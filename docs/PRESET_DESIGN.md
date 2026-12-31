@@ -66,8 +66,8 @@ spettrali), 9 relativi (risonanze strette, rinforzi che spariscono quando la reg
 livello fisso (side-chain, bassi del side).
 
 **Taratura.** Le soglie sono state scelte guardando che cosa fa ogni preset su voci lette, cantate e musica vere: quanta parte
-del tempo si muove, quanto, e per i de-esser quanto di quel movimento cade dentro le sibilanti. Con offset +4 dB un de-esser toglie
-4–6 dB dentro le S e mezzo dB fuori (tabella in `DYNAMIC_EQ.md` §7). I preset spettrali restano fermi per buona parte del tempo: una
+del tempo si muove, quanto, e per i de-esser quanto di quel movimento cade dentro le sibilanti. Con offset +3 dB un de-esser toglie
+3–6 dB dentro le S e mezzo dB fuori (tabella in `DYNAMIC_EQ.md` §7). I preset spettrali restano fermi per buona parte del tempo: una
 regione spettrale che agisce sempre non toglie risonanze, cambia il timbro.
 
 Verifica (test "Dynamic factory presets act on their target and rest on ordinary material"), una banda alla volta nel

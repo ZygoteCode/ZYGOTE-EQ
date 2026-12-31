@@ -65,7 +65,7 @@ private:
     std::int64_t n = 0;
 };
 
-/** A voice with faults: rumble, a hum, hard S sounds. */
+/** A voice with faults: rumble, a whistle, hard S sounds. */
 class Voice
 {
 public:
@@ -105,12 +105,14 @@ public:
             s1[k] = v;
             y += v * (k == 0 ? 1.0 : (k == 1 ? 0.6 : 0.4));
         }
-        hiss1 += 0.45 * (w - hiss1);
-        hiss2 += 0.45 * (hiss1 - hiss2);
+        // An S: noise around 7 kHz.
+        const double g = std::tan (dsp::kPi * 7000.0 / fs), k = 0.7, v1 = (hiss1 + g * (w - hiss2)) / (1.0 + g * (g + k)), v2 = hiss2 + g * v1;
+        hiss1 = 2.0 * v1 - hiss1;
+        hiss2 = 2.0 * v2 - hiss2;
         r1 += 0.004 * (w - r1);
         r2 += 0.004 * (r1 - r2);
         const double t = (double) n++ / fs;
-        return (float) (0.13 * envelope * y + (hissing ? 0.95 * (w - hiss2) : 0.0) * 0.55 + 1.0 * r2 + 0.004 * w + 0.004 * std::sin (2.0 * dsp::kPi * 100.0 * t));
+        return (float) (0.10 * envelope * y + (hissing ? v1 : 0.0) + 0.8 * r2 + 0.002 * w + 0.003 * std::sin (2.0 * dsp::kPi * 3400.0 * t));
     }
 
 private:
@@ -246,10 +248,10 @@ int main (int argc, char** argv)
         // A host in small: audio on its own thread in real time, a window, the message loop for four seconds.
         editor->addToDesktop (0);
         editor->setVisible (true);
-        std::atomic<bool> run { true };
+        std::atomic<bool> playing { true };
         std::thread audio ([&] {
             auto next = std::chrono::steady_clock::now();
-            while (run)
+            while (playing)
             {
                 if (state != "gpu_silent")
                     play (block / fs + 1.0e-6);
@@ -333,7 +335,7 @@ int main (int argc, char** argv)
         juce::MessageManager::getInstance()->runDispatchLoop();
         std::printf ("%s | %.0f pictures per second, %.2f ms each, program %.0f %% of one core (audio included) | gpu %d\n", editor->graph().getGraphicsInfo().toRawUTF8(), rate, ms,
                      100.0 * (usedAfter - usedBefore) / 1.9, (int) editor->graph().isUsingGpu());
-        run = false;
+        playing = false;
         audio.join();
         stress.stopTimer();
         for (std::size_t i = 0; i < windows.size(); ++i)
@@ -402,7 +404,7 @@ int main (int argc, char** argv)
     }
     if (advice)
     {
-        // A voice over a rumble, with a hum and hard S sounds.
+        // A voice over a rumble, with a whistle and hard S sounds.
         processor.getAdvice().forgetHeard();
         speak (16.0);
         if (state == "sound")

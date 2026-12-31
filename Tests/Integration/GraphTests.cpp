@@ -939,12 +939,10 @@ TEST_CASE ("Copy, cut, paste and duplicate carry every setting of the bands", "[
     b.releaseMs = 345.0;
     b.sidechain = true;
     const int k = t.add (b);
-    const auto saved = juce::SystemClipboard::getTextFromClipboard();
     h.graph.select (k);
     h.graph.copySelection (true);
     CHECK (h.count() == 0);
     h.graph.paste();
-    juce::SystemClipboard::copyTextToClipboard (saved); // the clipboard of the user as it was
     REQUIRE (h.count() == 1);
     const auto c = h.band (0);
     CHECK (c.shape == b.shape);
@@ -1131,7 +1129,6 @@ TEST_CASE ("Any sequence of gestures leaves a sound state", "[graph][fuzz]")
     h.graph.onType = [&] (juce::Rectangle<float>, juce::String, std::function<void (juce::String)> done) { done (h.count() % 2 == 0 ? "3k -2 1" : "nonsense"); };
     std::mt19937 rng (99);
     std::uniform_real_distribution<float> ux (-150.0f, 1350.0f), uy (-150.0f, 850.0f);
-    const auto clipboard = juce::SystemClipboard::getTextFromClipboard();
     juce::AudioBuffer<float> buffer (2, 512);
     juce::MidiBuffer midi;
     juce::Random noise (3);
@@ -1192,7 +1189,6 @@ TEST_CASE ("Any sequence of gestures leaves a sound state", "[graph][fuzz]")
         REQUIRE ((s.focus < 0 || h.band (s.focus).used || step % 1 == 0));
     }
     h.graph.mouseUp ({ 10.0f, 10.0f }, {});
-    juce::SystemClipboard::copyTextToClipboard (clipboard);
     for (int k = 0; k < dsp::kNumBands; ++k)
         if (const auto b = h.band (k); b.used)
         {

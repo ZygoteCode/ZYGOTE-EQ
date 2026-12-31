@@ -4,8 +4,8 @@ namespace zygote::eq::ui
 {
 MorphStrip::MorphStrip()
 {
-    setTooltip ("Morph: drag to blend the stored curves A, B and C (the slots themselves do not change; store a blend with "
-                "COPY > Store). Double-click returns to the nearest slot.");
+    setTooltip ("Morph: drag to blend the curves A, B and C (they stay as they are; right-click one of them to store the blend "
+                "there). Double-click returns to the nearest one.");
     setRepaintsOnMouseActivity (true);
     setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
 }

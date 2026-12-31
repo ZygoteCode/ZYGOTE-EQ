@@ -82,6 +82,8 @@ struct Hand
     explicit Hand (ZygoteEqProcessor& p) : proc (p), graph (p)
     {
         graph.clock = [this] { return now; };
+        graph.copyText = [this] (const juce::String& t) { clipboard = t; }; // never the one of the user
+        graph.copiedText = [this] { return clipboard; };
         graph.setLayout (1200.0f, 700.0f, 46.0f, 40.0f);
     }
 
@@ -179,6 +181,7 @@ struct Hand
     }
 
     ZygoteEqProcessor& proc;
+    juce::String clipboard;
     double now = 10.0;
     ui::GraphInteraction graph;
 };
