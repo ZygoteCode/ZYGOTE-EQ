@@ -98,7 +98,7 @@ lineare o naturale, propone la latenza zero. Il ritardo si misura come lo sente 
 passa, dentro una banda critica (Glasberg e Moore, 1990), contro le soglie di Blauert e Laws (1978) con margine per la musica. Così un
 notch stretto non conta (ritarda solo quello che ha già tolto) e un picco stretto conta tutto.
 
-Lo stesso ingresso dà la stessa risposta con uno o più thread. Mediana mezzo secondo per 20 s di suono, 9 secondi nel caso peggiore
+Lo stesso ingresso dà la stessa risposta con uno o più thread. Mediana mezzo secondo per 20 s di suono, 13 secondi nel caso peggiore
 di 338 (tre thread, computer occupato da altro). *No, thanks* o Esc lo fermano in pochi millesimi di secondo.
 
 ## 4. I numeri dietro le soglie
@@ -144,8 +144,8 @@ dall'originale, prima e dopo:
 | ronzio della rete, tre righe a −34, −40 e −40 dB | 0.14 → 0.15 | 0.44 → 0.07 | 0.09 → 0.06 |
 | 9 dB di troppo attorno a 320 Hz | 2.40 → 1.87 | 2.24 → 2.27 | 2.23 → 2.20 |
 | anello di 11 dB a 1.9 kHz, Q 9 | 0.49 → 0.37 | 0.65 → 0.65 | 0.48 → 0.50 |
-| sibilanti più forti di 13 dB | 0.84 → 0.59 | 0.12 → 0.10 | 0.11 → 0.12 |
-| sibilanti più forti di 9 dB | 0.59 → 0.54 | 0.08 → 0.10 | 0.09 → 0.11 |
+| sibilanti più forti di 13 dB | 0.84 → 0.60 | 0.12 → 0.10 | 0.11 → 0.12 |
+| sibilanti più forti di 9 dB | 0.58 → 0.54 | 0.08 → 0.10 | 0.09 → 0.11 |
 | acuti 11 dB sotto: non si corregge apposta | 1.15 → 1.20 | 0.85 → 0.86 | 1.03 → 1.05 |
 
 Quello che al suono non appartiene si trova quasi sempre. Il resto si trova soprattutto nel parlato, dove una buona registrazione

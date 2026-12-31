@@ -76,8 +76,8 @@ ascoltata), con medie e covarianze che scorrono su 5 secondi:
 
 Quando tutto diventa più forte sale anche l'atteso, e la banda sta ferma; una sibilante o una nota che rimbomba, dove sale solo
 quella regione, supera l'atteso. σ adatta la soglia a una traccia compressa come a una selvaggia. Mezzo secondo di evidenza
-fittizia (β 0.5, σ 4 dB) rende sensati anche i primi istanti. I primi 0.15 secondi di suono si ascoltano soltanto, e finché si sa così
-poco un livello molto più forte prende il posto di quello imparato: un suono che attacca non è un'impennata rispetto al proprio inizio.
+fittizia (β 0.5, σ 4 dB) rende sensati anche i primi istanti. I primi 0.15 secondi di suono si ascoltano soltanto, e in quelli un
+livello molto più forte prende il posto di quello sentito prima: un suono che attacca non è un'impennata rispetto al proprio inizio.
 
 **Le pause e gli attacchi** sono il punto difficile: le ottave basse ci mettono più di quelle alte ad arrivare, e all'inizio di una
 parola il resto sembra ancora in silenzio, quindi la banda sembra di troppo. Per questo le ottave del resto salgono in un millisecondo
@@ -212,7 +212,7 @@ Le prove sono in `Tests/Unit/DynamicBandsTests.cpp`, `DynamicsDetailTests.cpp` e
 | ritorno entro 2.5 dB dopo un colpo di 30 ms / dopo 1.5 s | 55 ms / 220 ms |
 | primi 5 ms di un attacco sopra il livello a regime, latenza zero / fase lineare | 6.3 dB / 0.9 dB |
 | rumore rosa a scatti di mezzo secondo, sette bande automatiche: movimento medio nei primi 50 ms dopo ogni pausa | al più 0.25 dB (0.7.0: fino a 2.6 dB) |
-| lo stesso dal primo campione, dopo 25 s di silenzio, dopo 8 s con il solo rumore della stanza, in ogni fase | sotto 0.9 dB (0.7.0 e le prime versioni di questa: 3–7 dB) |
+| lo stesso dal primo campione, dopo 25 s di silenzio, dopo 8 s con il solo rumore della stanza, in ogni fase | al più 0.4 dB |
 | accendere una banda, spostarla di colpo, cambiarle forma, posizione, soglia, regione o ingresso mentre suona altro; cambiare fase o lunghezza del FIR | non si muove (meno di 0.05 dB) |
 | quindici cambiamenti mentre la banda agisce su un tono grave a −6 dBFS: il millisecondo più forte sopra 2 kHz | −76 dBFS o meno |
 | una banda che passa piano per tutto il suo intervallo sopra un tono pulito: 98 campane, shelf e tilt, compresi i due casi peggiori | −66 dBFS o meno |
@@ -227,7 +227,7 @@ Le prove sono in `Tests/Unit/DynamicBandsTests.cpp`, `DynamicsDetailTests.cpp` e
 | | dentro le sibilanti | fuori |
 |---|---|---|
 | 0.7.0, automatica | −3.1, −3.0, −3.0, −3.8 dB | −1.4, −1.1, −0.5, −0.4 dB |
-| 0.8.0, automatica, offset +3 dB (preset) | −4.2, −4.6, −3.1, −5.6 dB | −0.6, −0.7, −0.3, −0.7 dB |
+| 0.8.0, automatica, offset +3 dB (preset) | −4.0, −4.4, −3.0, −5.6 dB | −0.6, −0.7, −0.3, −0.7 dB |
 
 ## 8. Bande della 0.7.0
 

@@ -31,6 +31,20 @@ BandSettings moving (double hz, double range, BandDetection detection, double th
     return b;
 }
 
+/** Runs a signal through a setting and hands every 480 samples to `see` (time in seconds, telemetry). */
+template <typename See>
+void run (const EqParameters& p, std::vector<float>& l, std::vector<float>& r, See&& see)
+{
+    EqProcessor eq;
+    eq.setParameters (p);
+    eq.prepare (kRate, 480, 2);
+    for (int s = 0; s + 480 <= (int) l.size(); s += 480)
+    {
+        processStereo (eq, l, r, s, 480);
+        see ((double) s / kRate, eq.getBlockTelemetry());
+    }
+}
+
 /** Pink noise from 20 Hz to 20 kHz or so, about -20 dBFS. */
 std::vector<float> pink (int n, unsigned seed, double gain = 0.1)
 {
@@ -585,9 +599,9 @@ TEST_CASE ("A sound that starts, after a long silence or in the middle, is no su
                 most[k] = std::max (most[k], (double) std::abs (eq.getBlockTelemetry().bandGainDb[0]));
     }
     INFO (bandShapeName (c.shape) << " " << c.hz << " Hz, phase " << (int) phase << ": from the first sample " << most[0] << " dB, after 25 s of silence " << most[1] << ", after 8 s of room noise " << most[2]);
-    CHECK (most[0] < 0.6);
-    CHECK (most[1] < 0.9);
-    CHECK (most[2] < 0.9);
+    CHECK (most[0] < 0.2);
+    CHECK (most[1] < 0.4);
+    CHECK (most[2] < 0.7);
 }
 
 TEST_CASE ("In linear phase nothing acts on the first sound either: the filter delays it, and the detectors wait for it", "[dynamicbands][detail][starts][linear]")
@@ -763,4 +777,107 @@ TEST_CASE ("Automating the strength of the curve keeps dynamic bands in place: t
     INFO ((spectral == BandSpectral::Off ? "whole" : "spectral") << ": at most " << worst << " dB behind");
     CHECK (worst < 1.2); // 20 ms behind a curve that moves by at most 35 dB a second
     CHECK (clickDb (l, 24000, n, 3000.0) < -75.0);
+}
+
+TEST_CASE ("An automatic de-esser knows a voice after its first word and holds every S back from then on", "[dynamicbands][detail]")
+{
+    const auto phase = GENERATE (PhaseMode::Minimum, PhaseMode::Linear);
+    for (const std::uint32_t seed : { 3u, 7u, 20u })
+    {
+        const auto voice = talking (10.0, seed, 0.5);
+        const int n = (int) voice.size() / 96 * 96;
+        // Where an S is: the highs are louder than the lows.
+        auto highs = voice, lows = voice;
+        for (const bool high : { true, false })
+        {
+            auto& x = high ? highs : lows;
+            auto y = x;
+            EqProcessor eq;
+            eq.setParameters (setting ({ band (high ? BandShape::LowCut : BandShape::HighCut, high ? 4500.0 : 2000.0, 0.0, 0.7071, 48) }));
+            eq.prepare (kRate, 96, 2);
+            for (int s = 0; s < n; s += 96)
+                processStereo (eq, x, y, s, 96);
+        }
+        auto b = moving (7500.0, -6.0, BandDetection::Auto, 0.0, 2.5);
+        b.offsetDb = 3.0;
+        auto p = setting ({ b });
+        p.phase = phase;
+        p.linearQuality = LinearQuality::Low;
+        auto l = voice, r = voice;
+        EqProcessor eq;
+        eq.setParameters (p);
+        eq.prepare (kRate, 96, 2);
+        const int late = eq.getLatencySamples() / 96;
+        std::vector<double> action;
+        for (int s = 0; s < n; s += 96)
+        {
+            eq.serviceLinearPhase (p);
+            processStereo (eq, l, r, s, 96);
+            action.push_back (std::abs (eq.getBlockTelemetry().bandGainDb[0]));
+        }
+        // Every S of at least 40 ms after the first second: the most it is held back.
+        int sounds = 0, held = 0, length = 0;
+        double most = 0.0, elsewhere = 0.0;
+        int moments = 0;
+        for (int k = 500; k + late < (int) action.size(); ++k)
+        {
+            const double high = rmsDb (highs, k * 96, k * 96 + 96), low = rmsDb (lows, k * 96, k * 96 + 96);
+            if (high > low + 3.0 && high > -45.0)
+            {
+                ++length;
+                most = std::max (most, action[(std::size_t) (k + late)]);
+                continue;
+            }
+            if (length >= 20)
+            {
+                ++sounds;
+                held += most > 3.0 ? 1 : 0;
+            }
+            if (length == 0 && low > -40.0)
+            {
+                elsewhere += action[(std::size_t) (k + late)];
+                ++moments;
+            }
+            length = 0;
+            most = 0.0;
+        }
+        INFO ("voice " << seed << ", phase " << (int) phase << ": " << held << " of " << sounds << " S held back, " << elsewhere / std::max (1, moments) << " dB elsewhere");
+        REQUIRE (sounds > 4);
+        CHECK (held >= sounds - 1);
+        CHECK (elsewhere / std::max (1, moments) < 1.0);
+    }
+}
+
+TEST_CASE ("A band whose level jumps all the time, as under the pulses of a voice, is known as soon as any other", "[dynamicbands][detail]")
+{
+    // The highs of a vowel are its pulses, 120 a second: for a quick detector 20 dB up and down each time. Once a second comes an S.
+    const int n = 48000 * 6;
+    const auto voice = noise (n, 3, 1.0f), hiss = noise (n, 4, 1.0f);
+    std::vector<float> x ((std::size_t) n);
+    double low = 0.0, y1 = 0.0, y2 = 0.0, s0 = 0.0;
+    const double g = std::tan (kPi * 7500.0 / kRate), k = 0.7;
+    const auto isS = [] (int i) { return i % 48000 >= 36000 && i % 48000 < 40000; };
+    for (int i = 0; i < n; ++i)
+    {
+        low += 0.03 * (voice[(std::size_t) i] - low);
+        s0 += 0.004 * ((isS (i) ? 0.12 : 0.0) - s0);
+        const double in = (i % 400 == 0 ? 0.15 : 0.0) + s0 * hiss[(std::size_t) i];
+        const double v1 = (y1 + g * (in - y2)) / (1.0 + g * (g + k)), v2 = y2 + g * v1;
+        y1 = 2.0 * v1 - y1;
+        y2 = 2.0 * v2 - y2;
+        x[(std::size_t) i] = (float) (0.5 * low + v1);
+    }
+    auto b = moving (7500.0, -6.0, BandDetection::Auto, 0.0, 2.5);
+    b.offsetDb = 3.0;
+    auto l = x, r = x;
+    std::array<double, 6> most {};
+    run (setting ({ b }), l, r, [&] (double t, const EqBlockTelemetry& tel) {
+        if (const int i = (int) std::lround (t * kRate); isS (i))
+            most[(std::size_t) (i / 48000)] = std::max (most[(std::size_t) (i / 48000)], (double) std::abs (tel.bandGainDb[0]));
+    });
+    for (std::size_t s = 0; s < most.size(); ++s)
+    {
+        INFO ("S number " << s + 1 << ": " << most[s] << " dB");
+        CHECK (most[s] > 4.0);
+    }
 }

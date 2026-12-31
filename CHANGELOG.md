@@ -42,7 +42,7 @@ and the curve on the screen is still the sound.
 
 ### Changed
 - **The 24 dynamic factory presets** use the new engine, with thresholds set on recordings of speech, singing and music. On four voices
-  the de-esser takes 3.1 to 5.6 dB off the sibilants where that of 0.7.0 took 3.0 to 3.8, and 0.3 to 0.7 dB elsewhere (0.4 to 1.4
+  the de-esser takes 3.0 to 5.6 dB off the sibilants where that of 0.7.0 took 3.0 to 3.8, and 0.3 to 0.7 dB elsewhere (0.4 to 1.4
   before).
 - **Assist** listens with the ear of Advise. The old resonance detector and problem finder are gone: tried on real recordings, they
   found few of the rings that were there and marked much that was not.

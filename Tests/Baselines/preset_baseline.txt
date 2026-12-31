@@ -4,8 +4,8 @@ Creative/Bright_Sound 016beabc8bc4affe -17.975796 0.424898863
 Creative/Bright_Sound_-_Crisp_Edge 3aa19eea7bab87a8 -19.425981 0.373246163
 Creative/Dark_Sound fa17582de8c70f60 -19.831068 0.407295287
 Creative/Dark_Sound_-_Next_Room a4652c143fb8ecef -20.551302 0.321448863
-Creative/Dynamic_Air_Boost 5f1e2f602a10ea45 -18.751189 0.473869801
-Creative/Dynamic_Presence_Boost 607ea1b8578e7142 -18.712922 0.475214601
+Creative/Dynamic_Air_Boost 2a32ba7cc03090ef -18.743996 0.473939538
+Creative/Dynamic_Presence_Boost 9ef21a25032da46e -18.670683 0.476737052
 Creative/Extreme_Midrange 5e972a497fefa3ae -20.208135 0.395438194
 Creative/Extreme_Midrange_-_Megaphone be4041a9b100e4ff -20.586163 0.43846035
 Creative/Lo-Fi 007e626ba403f752 -20.696580 0.371957034
@@ -29,15 +29,15 @@ Instruments/Bass_-_Defined_Mids fcfe6dc5e6c3209c -19.312968 0.420601606
 Instruments/Brass 80cf18b6c6328bbe -20.328097 0.381003141
 Instruments/Brass_-_Low_Brass_Warmth 320f3f28fe6c4c35 -19.558223 0.410382509
 Instruments/Brass_-_Trumpet_Smooth 1eca2e9189ec2b87 -20.803320 0.324243784
-Instruments/Cymbal_Smoother_-_Spectral 9e4a12a9125e5ae8 -19.083830 0.444807768
+Instruments/Cymbal_Smoother_-_Spectral b33e9531e31c56fe -19.116592 0.438676953
 Instruments/Drum_Ring_Control 3c6b3866bcc33bd2 -18.771326 0.473519236
 Instruments/Drums 7295d615889b8b55 -19.401783 0.383212954
 Instruments/Drums_-_Vintage_Dark d70e621863b5fa9b -20.294805 0.389870971
 Instruments/Electric_Guitar 57994e1e30e44298 -21.015276 0.354875594
 Instruments/Electric_Guitar_-_Clean_Sparkle 428f66bf8b575da7 -19.476145 0.415646285
 Instruments/Electric_Guitar_-_Lead d90d6ed90cce1814 -20.342466 0.391064435
-Instruments/Electric_Guitar_Fizz_Control a601562a03abd1c3 -18.771326 0.473519236
-Instruments/Guitar_Resonances_-_Spectral f95fe63f108d0682 -18.906349 0.464612365
+Instruments/Electric_Guitar_Fizz_Control 9478d15a7a45cb45 -18.771366 0.473519236
+Instruments/Guitar_Resonances_-_Spectral 18b22e6fbefff997 -18.948016 0.461455375
 Instruments/Kick d734b76427becd9d -19.412475 0.42257303
 Instruments/Kick_-_Jazz_Natural 5384b05cdd1571d6 -19.787673 0.391801536
 Instruments/Kick_-_Metal_Click 5516be66e7c1a7e2 -18.800881 0.459007949
@@ -69,10 +69,10 @@ Mastering/High-End_Softening e87fb0e9b2d7a45e -18.933828 0.465041429
 Mastering/High-End_Softening_-_Brittle_Top 34c624ff8e104d51 -19.134647 0.449113101
 Mastering/Low-End_Balance_-_Add_Weight 6348464eef34d7e1 -19.190757 0.409276009
 Mastering/Low-End_Balance_-_Tighten 15e6dc8a4fc3a44c -19.763158 0.378239632
-Mastering/Master_Polish_-_Spectral f824d300840af703 -18.868313 0.466099352
+Mastering/Master_Polish_-_Spectral c683f18a71514a97 -18.913915 0.463564724
 Mastering/Mastering_Dynamic_Harshness 3c6b3866bcc33bd2 -18.771326 0.473519236
 Mastering/Mastering_Dynamic_Sibilance_(Mid) 3c6b3866bcc33bd2 -18.771326 0.473519236
-Mastering/Mastering_Side_Low-End_Control aba5d0fe50f94e13 -18.773183 0.473443806
+Mastering/Mastering_Side_Low-End_Control 0b8841dab7e23917 -18.773182 0.473443866
 Mastering/Midrange_Correction_-_Boxy 6a66b4a80a7c220e -19.052088 0.464968473
 Mastering/Midrange_Correction_-_Harsh 65ff674babeee0f1 -18.964431 0.462696701
 Mastering/Midrange_Correction_-_Honky 86ee39c3a8ec42bf -18.975818 0.467778683
@@ -84,10 +84,10 @@ Mixing/Low-End_Control_-_Boomy_Room_Mix 9c1cb7de5fbdd429 -19.858177 0.355310261
 Mixing/Midrange_Balance 1392c0ba32878d96 -19.272378 0.458739072
 Mixing/Midrange_Balance_-_Hollow_Mix_Fix b7ef1ed714daf7d8 -18.344762 0.494486749
 Mixing/Mix_Bus_Harshness_Control 3c6b3866bcc33bd2 -18.771326 0.473519236
-Mixing/Mix_Bus_Low-End_Boom_Control e681a8650d800f32 -18.798647 0.473004997
+Mixing/Mix_Bus_Low-End_Boom_Control 3c6b3866bcc33bd2 -18.771326 0.473519236
 Mixing/Mix_Clarity 73c477d006f3d7d8 -19.506720 0.384147674
 Mixing/Mix_Clarity_-_Dense_Arrangement 3b253527c802ec67 -19.532330 0.370870382
-Mixing/Mix_Smoother_-_Spectral 91b701884a1d4a11 -18.929863 0.461360931
+Mixing/Mix_Smoother_-_Spectral e57819330fa7a38d -18.986981 0.458279282
 Mixing/Mix_Warmth 93db107b5005b58d -19.134595 0.419800848
 Mixing/Mix_Warmth_-_Low-Mid_Glow ea1f30557a1369d5 -19.342822 0.419537216
 Mixing/Mud_Reduction 955842c69714abfd -20.097125 0.353655249
@@ -100,7 +100,7 @@ Mixing/Sidechain_Vocal_Unmasking 3c6b3866bcc33bd2 -18.771326 0.473519236
 Mixing/Stereo_Bus_-_Mid_Presence 9882c1359af7e9a1 -18.721019 0.474860549
 Mixing/Stereo_Bus_-_Mono_Bass 48452bd6d1e884f6 -19.541948 0.397838473
 Mixing/Stereo_Bus_-_Side_Air fd056b2155e8d158 -18.549212 0.490916222
-Podcast_&_Broadcast/Broadcast_Dynamic_Mud_Control 581b7767de7c75dd -19.952786 0.411603689
+Podcast_&_Broadcast/Broadcast_Dynamic_Mud_Control 95db8f23ee25171e -19.937223 0.412822038
 Podcast_&_Broadcast/Broadcast_Presence 54f0493ea7eadbe2 -19.503373 0.395257086
 Podcast_&_Broadcast/Broadcast_Presence_-_Sports_Commentary 57fb417c732e528f -19.201006 0.404936314
 Podcast_&_Broadcast/Dialogue_Cleanup a583cf0ccb1668c2 -21.039502 0.343517572
@@ -114,7 +114,7 @@ Podcast_&_Broadcast/Radio_Voice 67c7346510ca0cbd -19.083326 0.465795577
 Podcast_&_Broadcast/Radio_Voice_-_FM_Smooth d7673c3f957201f4 -19.687841 0.43269673
 Podcast_&_Broadcast/Radio_Voice_-_Talk_Radio 585cf1663b7ddfb9 -20.814742 0.371165246
 Podcast_&_Broadcast/Room_Boom_Control 3c6b3866bcc33bd2 -18.771326 0.473519236
-Podcast_&_Broadcast/Room_Resonances_-_Spectral 8d22bb8333091de5 -19.952871 0.412772149
+Podcast_&_Broadcast/Room_Resonances_-_Spectral dee211014cfa55cf -20.048421 0.412346631
 Podcast_&_Broadcast/Speech_Definition fc8968a2bfa6f773 -19.504723 0.394872338
 Podcast_&_Broadcast/Speech_Warmth 931b9284bba9c4e0 -19.585798 0.442638069
 Podcast_&_Broadcast/Speech_Warmth_-_Thin_Mic 7d9551feb02c109d -19.418665 0.4583157
@@ -140,7 +140,7 @@ Singing/Rap_Vocal_-_Ad-Lib_Layer 166d30bd24769613 -21.248663 0.327546746
 Singing/Rock_Vocal ae9ad2fca21302aa -19.714391 0.389462411
 Singing/Rock_Vocal_-_Vintage_Mid ab74af4a6478a20e -20.622546 0.373253137
 Singing/Singer_Harshness_Tamer 3c6b3866bcc33bd2 -18.771326 0.473519236
-Singing/Singer_Resonances_-_Spectral aa79d4650fd19bbd -18.794655 0.471881509
+Singing/Singer_Resonances_-_Spectral 141674d9e4fa2847 -18.834396 0.470092893
 Singing/Soft_Vocal ac6c924db434c49f -19.697589 0.37172392
 Singing/Soft_Vocal_-_Smooth 2cd5b0673db900cf -20.404097 0.403903067
 Singing/Vocal_Bus 289d933851a3d0a2 -19.530568 0.410789669
@@ -181,7 +181,7 @@ Vocal/Natural_Voice_-_Close_Mic e63eddcc4bb886e5 -20.162640 0.388000965
 Vocal/Podcast_Voice f51e33c3fc0594e5 -20.351014 0.361083239
 Vocal/Podcast_Voice_-_Dynamic_Mic 8d0cb2b0df4a8dff -18.976926 0.433108449
 Vocal/Podcast_Voice_-_USB_Condenser 9400c4878b1adfeb -21.180799 0.339199007
-Vocal/Smooth_Voice_-_Spectral c0c4f100c0d3cc56 -18.959882 0.458658457
+Vocal/Smooth_Voice_-_Spectral 05c103bb5bed7352 -19.011282 0.453600228
 Vocal/Vocal_Air 2f3cbe2b3f4d7e8e -19.873369 0.400057882
 Vocal/Vocal_Body 98fd630f2dde3fdc -19.332796 0.4642694
 Vocal/Vocal_Brightness 5ac2a01ab9ed49b9 -19.207849 0.409315497
@@ -198,4 +198,4 @@ Vocal/Voice-over_-_Audiobook 61e0f3b78ec6f74a -20.520109 0.380077243
 Vocal/Voice-over_-_Commercial_Hype db2f066873398f2f -19.425886 0.424798042
 Vocal/Warm_Voice e58c648de790ffe7 -19.903169 0.437115759
 Vocal/Warm_Voice_-_High_Register a3ea05309536b31f -20.075812 0.408429295
-Vocal/Whistling_S_-_Spectral fe6b33400dbcbdeb -19.078124 0.445021987
+Vocal/Whistling_S_-_Spectral 18ab1a39e7389818 -19.112772 0.43853718

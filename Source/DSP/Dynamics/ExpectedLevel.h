@@ -14,8 +14,9 @@ namespace zygote::eq::dsp
     0.6 of it above, at least 2 dB, so it fits a compressed track and a wild one alike.
 
     Everything is in dB. Weak priors (half a second of evidence: beta 0.5, spread 4 dB) make the first moments sensible. The first
-    0.15 seconds of sound are only listened to, and while so little is known a much louder level replaces it: a sound that sets in
-    is not a surge above its own beginning. */
+    0.15 seconds of sound are only listened to, and in them a much louder level replaces what was heard before: a sound that sets
+    in is not a surge above its own beginning. (Those seconds are counted once: a voice whose band jumps up and down all the time is
+    known after them as well.) */
 class ExpectedLevel
 {
 public:
@@ -26,12 +27,13 @@ public:
     /** y: level of the band, z: level of the rest, restKnown: there is a rest (a tilt has none). */
     void learn (double y, double z, bool restKnown, double seconds) noexcept
     {
-        if (evidence <= 0.0 || (evidence < kFirstSeconds && y > my + 6.0))
+        if (evidence <= 0.0 || (listened < kFirstSeconds && y > my + 6.0))
         {
             my = y;
             mz = z;
             cyy = cyz = czz = evidence = 0.0;
         }
+        listened = std::min (listened + seconds, kMemorySeconds);
         evidence = std::min (evidence + seconds, kMemorySeconds);
         const double a = std::min (1.0, seconds / evidence), dy = y - my, dz = restKnown ? z - mz : 0.0;
         my += a * dy;
@@ -52,11 +54,11 @@ public:
     [[nodiscard]] double spread() const noexcept { return sigma; }
     /** Where the automatic threshold stands above the expectation. */
     [[nodiscard]] double margin() const noexcept { return std::max (2.0, 0.6 * sigma); }
-    [[nodiscard]] bool ready() const noexcept { return evidence >= kFirstSeconds; }
+    [[nodiscard]] bool ready() const noexcept { return listened >= kFirstSeconds; }
     [[nodiscard]] double slopeOnRest() const noexcept { return beta; }
 
 private:
-    double my = 0.0, mz = 0.0, cyy = 0.0, cyz = 0.0, czz = 0.0, beta = 0.5, sigma = 4.0, evidence = 0.0;
+    double my = 0.0, mz = 0.0, cyy = 0.0, cyz = 0.0, czz = 0.0, beta = 0.5, sigma = 4.0, evidence = 0.0, listened = 0.0;
     bool known = false;
 };
 
