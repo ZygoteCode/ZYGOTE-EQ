@@ -85,7 +85,8 @@ No model, no cloud: these measure your sound and calculate.
 
 - *Advise* looks for what disturbs in your last twenty seconds (rumble, hum, rings, hard S, boomy notes, mud), plays dozens of
   settings through the equalizer itself and proposes what measurably helps. You hear the proposal at once, equally loud, before
-  anything is written: a click on a point leaves it out, Enter keeps, Esc drops. On a good recording it says so and changes nothing.
+  anything is written: a click on a point leaves it out, Enter keeps, Esc drops. When nothing needs correcting it says so (129 of 178
+  good recordings).
 - *My sound* learns the balance of finished tracks you drop on the graph and brings another sound closer to it, where those tracks
   agree with each other.
 - *Which one sounds better?* Two sounds, equally loud, the curve hidden. A dozen choices at most; the curve it finds has to win twice

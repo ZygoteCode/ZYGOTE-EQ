@@ -14,11 +14,12 @@ and the curve on the screen is still the sound.
 ### Added
 - **New dynamic bands.** They act when a band is louder than it *should* be, given how loud everything else is: a sibilant moves them,
   a louder chorus does not. The detector hears no ripple, so it follows the sound within a cycle or two and still leaves a steady tone
-  clean: at most -118 dB of distortion from 30 Hz to 14 kHz, where 0.7.0 left -59 dB at 30 Hz and -78 dB at 100 Hz. Attack and release follow the frequency and the length of the
-  event by themselves, or are set by hand. Ratio from 1.1:1 up, soft knee, any region of the spectrum or the side-chain as trigger.
-  In natural and linear phase they see an event coming, without more latency. Equal sounds after a pause are treated alike: an
-  automatic band moves by 0.25 dB at most, where 0.7.0 took each new start for a surge of up to 2.6 dB. Nothing moves because a band was
-  switched on, moved or became another shape, or because the phase mode changed.
+  clean: at most -118 dB of distortion from 30 Hz to 14 kHz, where 0.7.0 left -59 dB at 30 Hz and -78 dB at 100 Hz. Attack and
+  release follow the frequency and the length of the event by themselves, or are set by hand. Ratio from 1.1:1 up, soft knee, any
+  region of the spectrum or the side-chain as trigger. In natural and linear phase they see an event coming, without more latency.
+  Equal sounds after a pause are treated alike: an automatic band moves by 0.25 dB at most, where 0.7.0 took each new start for a
+  surge of up to 2.6 dB. Nothing moves because a band was switched on, moved or became another shape, or because the phase mode
+  changed.
 - **Spectral bands**: inside the band only the frequencies that stand out move, each on its own, a third, a sixth or a twelfth of an
   octave wide. No latency, and the graph draws the exact response of what plays.
 - **The zone on the spectrum**: the line where a band starts to act, the line where its whole range is in use, and the sides of what it
@@ -29,8 +30,8 @@ and the curve on the screen is still the sound.
   it changes.
 - **Advise**: looks for what disturbs in the last twenty seconds of your sound (rumble, hum, rings, hard S, boomy notes, too much of a
   region), plays dozens of settings through the equalizer itself, and proposes only what measurably helps. You hear and see the
-  proposal at once, at equal loudness, before anything is written; a click leaves a band out, Enter keeps, Esc drops. On a good
-  recording it says that there is nothing to correct.
+  proposal at once, at equal loudness, before anything is written; a click leaves a band out, Enter keeps, Esc drops. When nothing
+  needs correcting it says so: it left 129 of 178 good recordings alone.
 - **My sound**: drop finished tracks on the graph and the plug-in learns how they are balanced. It brings another sound closer where
   those tracks agree with each other, and draws them as a ribbon behind the spectrum.
 - **Which one sounds better?** Two sounds, equally loud, with the curve hidden. A dozen choices at most; the curve it finds then has to
