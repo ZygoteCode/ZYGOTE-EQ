@@ -71,6 +71,8 @@ public:
     void prepare (double sampleRate);
     void reset() noexcept;
     void configure (const std::array<BandSettings, kNumBands>& bands, double scale, int lookAhead) noexcept;
+    /** As DynamicBands::distrust. */
+    void distrust (int emptySamples) noexcept;
     [[nodiscard]] bool idle() const noexcept { return numAwake == 0; }
     [[nodiscard]] bool uses (bool sidechain) const noexcept { return usesInput[sidechain ? 1 : 0]; }
     void tick() noexcept;
@@ -102,7 +104,7 @@ private:
     struct Band
     {
         bool awake = false, wanted = false, shaped = false;
-        int settling = 0; // control ticks until channels that started in the middle of a sound can be believed
+        int settling = 0; // control ticks for which it stays as it is: what it hears cannot be believed yet
         BandSettings now, next;
         double range = 0.0, nextRange = 0.0;
         double logF = 0.0, logQ = 0.0;
@@ -115,6 +117,9 @@ private:
     struct Bank // one input: left and right
     {
         alignas (16) std::array<Row, 8> y {}; // two stages of left (re, im) and right (re, im)
+        // Control ticks until a channel that joined in the middle of a sound can be believed, and for which the levels stay as they are
+        // because what it reads jumped in time.
+        std::array<int, (std::size_t) kMaxChannels> young {}, held {};
         int lo = 0, hi = 0;
         bool used = false;
     };
@@ -150,6 +155,10 @@ private:
     void act (Band& b) noexcept;
     [[nodiscard]] double thresholdAt (const Band& b, const Levels& l, int channel) const noexcept;
     void aim (Part& p) noexcept;
+    /** Samples by which the bank reads its input behind the latest. */
+    [[nodiscard]] int behind() const noexcept;
+    /** Control ticks a channel needs to forget how it started. */
+    [[nodiscard]] int ticksToForget (int channel, int emptySamples) const noexcept;
     void runBank (Bank& bank, const double* frames, int n) noexcept;
     static void runPart (Part& p, double* const* x, int lanes, int rampAt, int n) noexcept;
     [[nodiscard]] static std::size_t levelIndex (bool sidechain, StereoMode part) noexcept

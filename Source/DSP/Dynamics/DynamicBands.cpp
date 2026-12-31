@@ -16,10 +16,15 @@ namespace
     constexpr double kTwoStages = 0.6435942529055826; // sqrt (sqrt 2 - 1): two band-passes of this Q share the -3 dB width of one of Q 1
     constexpr int kLanes = AnalyticInput::kLanes;
 
+    constexpr double kSpanStep = 6.0;     // dB: the tables end at multiples of this
+    constexpr double kFarthestStep = 0.02; // of a coefficient in one control tick, for every step of the table the gain has moved
+
     double tickCoefficient (double seconds, double fs) noexcept
     {
         return std::exp (-(double) DynamicBands::kInterval / (std::max (seconds, 1.0e-6) * fs));
     }
+    int ticksOf (int samples) noexcept { return (std::max (0, samples) + DynamicBands::kInterval - 1) / DynamicBands::kInterval; }
+    double spanOf (double range) noexcept { return std::copysign (kSpanStep * std::ceil (std::max (std::abs (range), 0.01) / kSpanStep), range); }
 
     /** Power of pink noise through two equal band-passes of this Q, up to a constant: the integral of (1 + 4 Q^2 sinh^2 x)^-2. */
     double pinkPower (double q) noexcept
@@ -126,7 +131,7 @@ void OctaveLevels::prepare (double sampleRate) noexcept
     rise = std::exp (-1.0 / (0.001 * sampleRate));
     wholeSmoothing = std::exp (-1.0 / (0.005 * sampleRate));
     tickSeconds = DynamicBands::kInterval / sampleRate;
-    fall = 4.0 * tickSeconds; // the memory of the loudest falls 4 dB a second
+    fall = 1.5 * tickSeconds; // the memory of the loudest falls 1.5 dB a second: ten seconds of pause, with their noise, are a pause
     reset();
 }
 
@@ -194,7 +199,7 @@ void OctaveLevels::tick() noexcept
         loudest[j] = std::max (top[j], loudest[j] - fall);
         awake[j] = top[j] > -85.0 && top[j] > loudest[j] - 35.0;
         loudestWhole[j] = std::max (now[j], loudestWhole[j] - fall);
-        on[j] = now[j] > loudestWhole[j] - 20.0;
+        on[j] = now[j] > -85.0 && now[j] > loudestWhole[j] - 20.0;
         onset[j] = on[j] ? std::min (onset[j] + tickSeconds, 10.0) : 0.0;
     }
 }
@@ -321,8 +326,9 @@ void DynamicBands::designDetector (Band& b) noexcept
                     const double under = f / spacing, over = f * spacing;
                     b.lowShare = std::clamp (2.0 * std::log2 (under / lowest), 0.0, 1.0);
                     b.highShare = std::clamp (2.0 * std::log2 (highest / over), 0.0, 1.0);
-                    if (b.lowShare + b.highShare < 1.0e-3)
-                        b.lowShare = b.highShare = 1.0; // wider than everything there is: both, at the ends
+                    const double missing = 0.5 * std::max (0.0, 1.0 - b.lowShare - b.highShare); // wider than everything there is: both, at the ends
+                    b.lowShare += missing;
+                    b.highShare += missing;
                     const double both = b.lowShare + b.highShare;
                     b.lowShare /= both;
                     b.highShare /= both;
@@ -389,11 +395,22 @@ void DynamicBands::wake (Band& b) noexcept
     b.level = b.thresholdNow = -120.0;
     b.sections = bandSectionCount (b.now.shape, b.now.slope);
     b.live = b.ramping = false;
+    b.arrived = true;
+    b.aimedAt = 0.0;
     b.state.fill ({});
+    b.span = spanOf (b.range);
     b.filled.fill (false);
     b.awake = true;
     restartDetector (b);
     setTiming (b);
+    b.settling = b.settled + ticksOf (b.delay); // what it reads may start with that much of nothing
+}
+
+void DynamicBands::distrust (int emptySamples) noexcept
+{
+    for (auto& b : bands)
+        if (b.awake)
+            b.settling = std::max (b.settling, b.settled + ticksOf (b.delay + emptySamples));
 }
 
 void DynamicBands::configure (const std::array<BandSettings, kNumBands>& settings, double scale, int lookAhead) noexcept
@@ -463,7 +480,7 @@ const std::array<DynamicBands::Coefficients, kMaxBandSections>& DynamicBands::ta
         return entry;
     b.filled[(std::size_t) index] = true;
     // 0 dB is the identity with the frequencies of the first step, so the interpolation leaves it smoothly.
-    designAt (b, b.range * std::max (index, 1) / kTableSteps, entry);
+    designAt (b, b.span * std::max (index, 1) / kTableSteps, entry);
     if (index == 0)
         for (auto& e : entry)
         {
@@ -494,29 +511,53 @@ void DynamicBands::designAt (const Band& b, double gainDb, std::array<Coefficien
 
 void DynamicBands::aim (Band& b) noexcept
 {
-    const double position = b.range != 0.0 ? std::clamp (b.gain / b.range, 0.0, 1.0) * kTableSteps : 0.0;
+    const double position = b.span != 0.0 ? std::clamp (b.gain / b.span, 0.0, 1.0) * kTableSteps : 0.0;
     const int i = std::min ((int) position, kTableSteps - 1);
     const double t = position - i;
     const auto& lo = tableEntry (b, i);
     const auto& hi = tableEntry (b, i + 1);
-    // Neighbouring gains can get quite different sections (shelves and tilts near the top): between them only the design of the
-    // gain itself is what the graph draws.
-    bool far = false;
+    // Neighbouring gains can get quite different sections (shelves and tilts, near the top and near 0 dB): between them only the
+    // design of the gain itself is what the graph draws.
+    bool far = i == 0 && b.now.shape != BandShape::Bell;
     for (int s = 0; s < b.sections; ++s)
+    {
+        const auto& from = lo[(std::size_t) s].c;
+        const auto& to = hi[(std::size_t) s].c;
         for (int c = 0; c < 3; ++c)
-            far = far || std::abs (hi[(std::size_t) s].c[c] - lo[(std::size_t) s].c[c]) > 0.01;
-    std::array<Coefficients, kMaxBandSections> exact;
-    if (far && t > 0.0)
-        designAt (b, b.gain, exact);
+            far = far || std::abs (to[c] - from[c]) > 0.004;
+        far = far || std::abs (to[1] - from[1]) > 0.006 * std::max (from[1], to[1]); // low sections have small coefficients: by their share
+    }
+    std::array<Coefficients, kMaxBandSections> wanted;
+    if (b.gain == 0.0 && b.live)
+        for (int s = 0; s < b.sections; ++s) // back at rest: the identity, whose frequencies do not matter, so they stay
+            for (int c = 0; c < 6; ++c)
+                wanted[(std::size_t) s].c[c] = c < 3 ? b.cur[(std::size_t) s].c[c] : (c == 3 ? 1.0 : 0.0);
+    else if (far && t > 0.0)
+        designAt (b, b.gain, wanted);
+    else
+        for (int s = 0; s < b.sections; ++s)
+            for (int c = 0; c < 6; ++c)
+                wanted[(std::size_t) s].c[c] = lo[(std::size_t) s].c[c] + t * (hi[(std::size_t) s].c[c] - lo[(std::size_t) s].c[c]);
+    // Two designs of nearly the same response can be made of quite different sections (the fit changes its mind at one gain): from
+    // one to the other in some ticks, not in one, which would click. A gain that moves fast may move its coefficients as fast.
+    double part = 1.0;
+    if (b.live)
+    {
+        const double farthest = kFarthestStep * (1.0 + std::abs (position - b.aimedAt));
+        for (int s = 0; s < b.sections; ++s)
+            for (int c = 0; c < 3; ++c)
+                part = std::min (part, farthest / std::max (1.0e-9, std::abs (wanted[(std::size_t) s].c[c] - b.cur[(std::size_t) s].c[c])));
+    }
+    b.arrived = part >= 1.0;
+    b.aimedAt = position;
     for (int s = 0; s < b.sections; ++s)
         for (int c = 0; c < 6; ++c)
         {
             const auto k = (std::size_t) s;
-            const double v = far && t > 0.0 ? exact[k].c[c] : lo[k].c[c] + t * (hi[k].c[c] - lo[k].c[c]);
-            b.target[k].c[c] = v;
             if (! b.live)
-                b.cur[k].c[c] = c < 3 ? v : (c == 3 ? 1.0 : 0.0); // starts as the identity at the right frequency
-            b.step[k].c[c] = (v - b.cur[k].c[c]) / kInterval;
+                b.cur[k].c[c] = c < 3 ? wanted[k].c[c] : (c == 3 ? 1.0 : 0.0); // starts as the identity at the right frequency
+            b.target[k].c[c] = b.arrived ? wanted[k].c[c] : b.cur[k].c[c] + part * (wanted[k].c[c] - b.cur[k].c[c]);
+            b.step[k].c[c] = (b.target[k].c[c] - b.cur[k].c[c]) / kInterval;
         }
     b.ramping = b.live = true;
     b.rampAt = 0;
@@ -563,13 +604,12 @@ void DynamicBands::tick() noexcept
                 b.expectation.doubt (0.3); // what is usual is another thing here
         }
         if (! leaving)
-        {
-            moving = false;
             glide (b.range, b.nextRange);
-            filterMoves = filterMoves || moving; // the table spans the range
-        }
-        if (filterMoves)
+        if (const double span = spanOf (b.range); filterMoves || span != b.span)
+        {
+            b.span = span;
             b.filled.fill (false);
+        }
 
         // The level, and the level above which the band acts.
         const double level = fastPowerDb (std::max (b.detectorGain * b.envelope, 1.0e-20));
@@ -594,9 +634,9 @@ void DynamicBands::tick() noexcept
 
         // The size of the change it asks for, through the two followers.
         const double size = std::abs (b.range), before = b.gain;
-        const bool heard = level > dynamics::kSilenceDb && b.settling == 0;
+        const bool holds = b.settling > 0 && ! leaving; // not to be believed yet: the band stays as it is
         b.settling = std::max (0, b.settling - 1);
-        const double wanted = leaving || ! heard ? 0.0 : dynamics::change (level - threshold, size, b.now.steepness);
+        const double wanted = leaving || holds || level <= dynamics::kSilenceDb ? 0.0 : dynamics::change (level - threshold, size, b.now.steepness);
         if (leaving)
         {
             const double a = tickCoefficient (kRestSeconds, fs);
@@ -605,15 +645,20 @@ void DynamicBands::tick() noexcept
         }
         else
         {
-            b.quick = dynamics::follow (std::min (b.quick, size), wanted, b.attack, b.release);
-            b.lasting = dynamics::follow (std::min (b.lasting, size), wanted, b.slowAttack, b.slowRelease);
+            b.quick = std::min (b.quick, size);
+            b.lasting = std::min (b.lasting, size);
+            if (! holds)
+            {
+                b.quick = dynamics::follow (b.quick, wanted, b.attack, b.release);
+                b.lasting = dynamics::follow (b.lasting, wanted, b.slowAttack, b.slowRelease);
+            }
         }
         double g = std::max (b.quick, b.lasting);
-        if (wanted == 0.0 && g < 2.0e-3)
+        if (wanted == 0.0 && ! holds && g < 2.0e-3)
             g = b.quick = b.lasting = 0.0; // lands exactly: a released band is an exact pass-through again
         b.gain = b.range < 0.0 ? -g : g;
 
-        if (b.gain == 0.0 && before == 0.0)
+        if (b.gain == 0.0 && before == 0.0 && b.arrived)
         {
             if (b.live)
             {
@@ -621,7 +666,7 @@ void DynamicBands::tick() noexcept
                 b.state.fill ({});
             }
         }
-        else if (b.gain != before || filterMoves || ! b.live)
+        else if (b.gain != before || filterMoves || ! b.live || ! b.arrived)
             aim (b);
     }
 }

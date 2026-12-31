@@ -18,7 +18,7 @@ and the curve on the screen is still the sound.
   event by themselves, or are set by hand. Ratio from 1.1:1 up, soft knee, any region of the spectrum or the side-chain as trigger.
   In natural and linear phase they see an event coming, without more latency. Equal sounds after a pause are treated alike: an
   automatic band moves by 0.25 dB at most, where 0.7.0 took each new start for a surge of up to 2.6 dB. Nothing moves because a band was
-  switched on, moved or became another shape.
+  switched on, moved or became another shape, or because the phase mode changed.
 - **Spectral bands**: inside the band only the frequencies that stand out move, each on its own, a third, a sixth or a twelfth of an
   octave wide. No latency, and the graph draws the exact response of what plays.
 - **The zone on the spectrum**: the line where a band starts to act, the line where its whole range is in use, and the sides of what it
@@ -51,13 +51,14 @@ and the curve on the screen is still the sound.
 - **The spectrum was drawn 3 dB per octave steeper** than the menu said. A tilt of 4.5 dB per octave is now 4.5, thresholds sit where
   the spectrum touches them, and the spectrum of another instance lines up with this one.
 - Work beside the audio thread (long filters of the linear phase, match) could stand still for seconds on a busy computer.
-- **Undo**: a preset, a switch between the curves A, B and C and the bypass are steps of their own. Undoing a switch goes back to the
-  other curve, with its values.
+- **Undo**: a preset, a switch between the curves A, B and C, a copy, a morph and the bypass are steps of their own. Undoing a switch goes
+  back to the other curve, with its values. Presets that were only listened to in the browser leave no step, and the history holds at
+  least 200 steps instead of 30. Redo no longer disappears half a second after an undo.
 - **Mouse**: a double-click whose first click did its work makes nothing more; several points that are dragged stay together whatever
   happens to the selection; the wheel on a value of the read-out keeps to that value when the row moves under it; a click on a button
   counts when the hand slips a little; double-click on the dynamic range types it without switching it off first.
-- **Picture**: it no longer comes to rest while a slow band is still on its way back, and a band in the place of another one is not
-  drawn with its movement.
+- **Picture**: it no longer comes to rest while a slow band is still on its way back, a band in the place of another one is not drawn with
+  its movement, and without a graphics card the picture no longer freezes after a pause.
 - Listening to a band ends when the band is undone. The limits of the match are saved with the session.
 
 ### Compatibility

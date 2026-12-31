@@ -315,10 +315,16 @@ reti. La curva disegnata resta il suono, 1:1; nessuna regressione.
   - Una banda accesa in mezzo a un suono forte agiva per un attimo su quello che i suoi filtri non avevano ancora scartato (anche nella
     0.7.0, fino a 12 dB). Ora aspetta che il rivelatore abbia dimenticato l'inizio.
   - Shelf e tilt verso l'alto: progetti vicini possono avere sezioni molto diverse, e interpolarne i coefficienti suonava fino a 1 dB
-    lontano dalla curva disegnata. Dove è così si progetta il guadagno esatto: 0.02 dB su 180 impostazioni a caso.
+    lontano dalla curva disegnata. Dove è così si progetta il guadagno esatto: 0.01 dB su 180 impostazioni a caso.
   - Un consiglio di −4 dB con la curva al 200 % diventava −8: ora una proposta è un cambiamento del suono, e si traduce in parametri
     alla fine.
   - Il rimedio migliore su sette secondi non è sempre il migliore su venti: una soglia automatica impara. Ora decide la registrazione
     intera.
   - Un duello con risposte a caso proponeva sempre qualcosa: ora la curva trovata deve vincere due volte contro il suono com'è.
   - Una banda che salta di molte ottave (un altro preset) scorreva sopra i bassi e agiva su quelli: ora riparte dov'è arrivata.
+- **Una quarta revisione, solo delle correzioni**: 26 cose, dieci portate dalle correzioni stesse. Correggere 54 difetti in un colpo ne
+  crea di nuovi, e conviene cercarli apposta:
+  - il progetto esatto dei filtri in movimento faceva un clic dove l'adattamento cambia soluzione: ora ci arriva in qualche passo;
+  - cercare il rimbombo "come se sopra ci fosse una voce" toglieva una nota di basso tenuta in mono;
+  - ascoltare preset nel browser, o confrontare A e B, riempiva la cronologia e buttava fuori i passi propri;
+  - cambiando fase o lunghezza del FIR il rivelatore saltava nel tempo e bande ferme agivano per 80 ms (anche nella 0.7.0).

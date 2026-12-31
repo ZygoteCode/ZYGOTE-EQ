@@ -82,11 +82,15 @@ void DrawList::roundedRect (float x, float y, float w, float h, float radius, Rg
     scratch.clear();
     tint.clear();
     const int steps = std::max (2, segmentsFor (radius, 0.25f * kTau, pixel));
+    // Where two corners meet in one point (half circles at the ends) it is one point: two would leave a sliver over its neighbours.
+    const auto same = [this] (Pt a, Pt b) { return std::abs (a.x - b.x) + std::abs (a.y - b.y) < 0.01f * pixel; };
     auto corner = [&] (float cx, float cy, float from) {
         for (int i = 0; i <= steps; ++i)
         {
             const float a = from + 0.25f * kTau * (float) i / (float) steps;
             const Pt p { cx + radius * std::cos (a), cy + radius * std::sin (a) };
+            if (! scratch.empty() && (same (scratch.back(), p) || same (scratch.front(), p)))
+                continue;
             scratch.push_back (p);
             tint.push_back (top.mix (bottom, std::clamp ((p.y - y) / std::max (h, 1.0e-3f), 0.0f, 1.0f)));
         }
@@ -108,7 +112,9 @@ void DrawList::roundedFrame (float x, float y, float w, float h, float radius, f
         for (int i = 0; i <= steps; ++i)
         {
             const float a = from + 0.25f * kTau * (float) i / (float) steps;
-            p.push_back ({ cx + radius * std::cos (a), cy + radius * std::sin (a) });
+            const Pt q { cx + radius * std::cos (a), cy + radius * std::sin (a) };
+            if (p.empty() || std::abs (p.back().x - q.x) + std::abs (p.back().y - q.y) > 0.01f * pixel)
+                p.push_back (q);
         }
     };
     corner (x + w - radius, y + radius, -0.25f * kTau);

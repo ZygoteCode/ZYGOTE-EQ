@@ -40,7 +40,7 @@ plug-in and compares the result with the line that was drawn:
 | drawn curve against the sound: random settings, every phase mode, mid, side, left and right, 44.1 to 96 kHz | within **0.05 dB** wherever the curve is above -48 dB |
 | the same at the frequency of each band | within **0.01 dB** |
 | dynamic and spectral bands at work, in every phase mode | within **0.05 dB** |
-| a dynamic band held anywhere on its way: 180 random settings, every shape and slope | within **0.02 dB** |
+| a dynamic band held anywhere on its way: 180 random settings of every shape, up to 30 dB of range | within **0.01 dB** |
 | sound against independent formulas in Python, 900 random settings of 1 to 6 bands | median **0.0001 dB** up to 5 kHz, at most 0.0075 dB above; 95 % within 0.043 dB and 0.39 dB |
 | the largest of those distances | 3.3 dB at 44.1 kHz, 0.64 dB at 96 kHz: low cuts set at 15 kHz and above |
 | distortion and noise (THD+N, 100 Hz to 10 kHz, zero latency and linear phase) | -144 to -156 dB: the floor of 32-bit audio |
@@ -97,7 +97,7 @@ No model, no cloud: these measure your sound and calculate.
 - *Character*: subtle, warm or tape saturation after the curve, oversampled, without latency.
 - Surround up to 9.1.6.
 
-![Advise: three proposals on the graph, each with its reason; before and after are one click apart](docs/images/zygote_eq_ui_v0.8_advise.webp)
+![Advise: what it found in a voice, each point with its reason; before and after are one click apart](docs/images/zygote_eq_ui_v0.8_advise.webp)
 
 ![Two sounds, equally loud: hover to hear, click the better one](docs/images/zygote_eq_ui_v0.8_duel.webp)
 

@@ -412,8 +412,6 @@ void GraphView::timerCallback()
         }
         if (news)
         {
-            if (cpuRun)
-                publish();
             {
                 const std::lock_guard<std::mutex> guard (stateLock);
                 shared.version ^= 0x80000000u; // wakes a thread that counts still pictures; no state has this bit, so the next one is new too
@@ -474,7 +472,7 @@ void GraphView::mouseExit (const juce::MouseEvent&)
 void GraphView::mouseDown (const juce::MouseEvent& e)
 {
     closeField (true);
-    if (e.getNumberOfClicks() > 1 && mouse.state().offer.duel)
+    if (e.getNumberOfClicks() > 1 && (mouse.state().offer.duel || mouse.isUsedUp ({ e.position.x, e.position.y })))
         return; // a double-click is one answer
     if (! hasKeyboardFocus (true) && isShowing())
         grabKeyboardFocus();

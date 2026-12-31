@@ -88,6 +88,9 @@ public:
     void reset() noexcept;
     /** Control tick, before tick(). lookAhead: samples by which the detectors' input comes before the audio. */
     void configure (const std::array<BandSettings, kNumBands>& bands, double scale, int lookAhead) noexcept;
+    /** After configure(), when what the detectors read jumps in time (another latency plays now), or starts with this many samples
+        of nothing: until their filters have forgotten that, the bands stay as they are. */
+    void distrust (int emptySamples) noexcept;
     [[nodiscard]] bool idle() const noexcept { return numAwake == 0; }
     [[nodiscard]] bool uses (bool sidechain) const noexcept { return usesInput[sidechain ? 1 : 0]; }
     void tick() noexcept;
@@ -130,7 +133,9 @@ private:
         std::array<DetectorSection, 4> main {};
         std::array<DetectorSection, 2> low {}, high {};
         int numMain = 0, delay = 0;
-        int settling = 0, settled = 0; // control ticks until a detector that started in the middle of a sound can be believed; how many it takes
+        // Control ticks until a detector that started in the middle of a sound can be believed (the band stays as it is until then), and
+        // how many its filters need.
+        int settling = 0, settled = 0;
         bool flanked = false;
         double detectorGain = 1.0, neighbourCorrection = 0.0, lowShare = 0.5, highShare = 0.5;
         double envelope = 0.0, envelopeLow = 0.0, envelopeHigh = 0.0, smoothing = 0.0;
@@ -142,9 +147,11 @@ private:
         double quick = 0.0, lasting = 0.0; // two followers of the size of the change
         double gain = 0.0, level = -120.0, thresholdNow = -120.0;
 
-        // The moving filter.
+        // The moving filter: designs from 0 to `span`, the range rounded up, so that a range that moves keeps them.
+        double span = 0.0;
         int sections = 0;
-        bool live = false, ramping = false;
+        bool live = false, ramping = false, arrived = true; // arrived: at the design of its gain, not still on the way to it
+        double aimedAt = 0.0;                               // place in the table of the last aim
         int rampAt = 0;
         std::array<Coefficients, kMaxBandSections> cur {}, target {}, step {};
         std::array<LaneState, kMaxBandSections> state {};

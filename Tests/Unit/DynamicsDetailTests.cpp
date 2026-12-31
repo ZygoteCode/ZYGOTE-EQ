@@ -73,11 +73,11 @@ double largestAction (EqParameters p, std::vector<float> l, int at, const std::f
 }
 
 /** The loudest millisecond above 2 kHz (dBFS): what a click leaves. */
-double clickDb (const std::vector<float>& x, int from, int to)
+double clickDb (const std::vector<float>& x, int from, int to, double above = 2000.0, double fs = kRate)
 {
     std::array<Svf, 4> hp;
     for (std::size_t k = 0; k < hp.size(); ++k)
-        hp[k].setCoefficients (SvfCoefficients::fromBiquad (design::highPass (2000.0, design::butterworthSectionQ (8, (int) k), kRate)));
+        hp[k].setCoefficients (SvfCoefficients::fromBiquad (design::highPass (above, design::butterworthSectionQ (8, (int) k), fs)));
     double most = 0.0, sum = 0.0;
     for (int i = std::max (0, from - 9600); i < to; ++i)
     {
@@ -109,7 +109,7 @@ TEST_CASE ("What the graph draws while a band moves is what is heard: every shap
             // The side-chain holds the band somewhere on its way; an impulse shows the response it has there.
             constexpr int kSlopes[] { 12, 24, 48 };
             const double hz = 60.0 * std::pow (250.0, any (0.0, 1.0)), q = std::min (0.3 * std::pow (20.0, any (0.0, 1.0)), maxQFor (shape));
-            auto b = moving (hz, (any (0.0, 1.0) < 0.6 ? -1.0 : 1.0) * any (3.0, 18.0), BandDetection::Fixed, -20.0 - any (2.0, 22.0), q, shape);
+            auto b = moving (hz, (any (0.0, 1.0) < 0.6 ? -1.0 : 1.0) * any (3.0, round < 8 ? 18.0 : 30.0), BandDetection::Fixed, -20.0 - any (2.0, 22.0), q, shape);
             b.slope = shape == BandShape::FlatTilt ? 6 : kSlopes[round % 3];
             b.sidechain = true;
             b.freeDetection = true;
@@ -117,20 +117,24 @@ TEST_CASE ("What the graph draws while a band moves is what is heard: every shap
             b.detectHighHz = 2000.0;
             b.autoTime = false;
             b.attackMs = 1.0;
-            const int settle = (int) (0.6 * fs) / 480 * 480, length = (int) (0.5 * fs) / 480 * 480;
+            const int settle = (int) (0.6 * fs) / kTick * kTick, length = (int) (0.5 * fs) / kTick * kTick;
             const auto key = sine (settle + length, 1000.0, fs, 0.1);
             std::vector<float> l ((std::size_t) (settle + length), 0.0f);
             l[(std::size_t) settle] = 0.5f;
             auto r = l;
             EqProcessor eq;
             eq.setParameters (setting ({ b }));
-            eq.prepare (fs, 480, 2);
-            for (int s = 0; s < (int) l.size(); s += 480)
+            eq.prepare (fs, kTick, 2);
+            double gain = 0.0; // the mean of the first 10 ms of the response: a detector ripples by some hundredths of a dB
+            int count = 0;
+            for (int s = 0; s < (int) l.size(); s += kTick)
             {
                 const float* sc[2] { key.data() + s, key.data() + s };
-                processStereo (eq, l, r, s, 480, sc);
+                processStereo (eq, l, r, s, kTick, sc);
+                if (s >= settle && s < settle + (int) (0.010 * fs) && ++count > 0)
+                    gain += eq.getBlockTelemetry().bandGainDb[0];
             }
-            const double gain = eq.getBlockTelemetry().bandGainDb[0];
+            gain /= count;
             std::vector<double> ir;
             for (int i = settle; i < settle + length; ++i)
                 ir.push_back (2.0 * l[(std::size_t) i]);
@@ -444,4 +448,319 @@ TEST_CASE ("Hearing what one spectral band changes leaves the other one out", "[
     CHECK (low[0] > -6.0);
     CHECK (low[1] == Approx (low[0]).margin (0.01));
     CHECK (high[1] == Approx (high[0]).margin (0.01)); // its own skirt, 3.6 octaves away
+}
+
+TEST_CASE ("Another phase mode, or a longer filter, moves no band that had nothing to do", "[dynamicbands][detail][starts][linear]")
+{
+    // The detectors read the sound ahead of what plays; when that distance changes, they must not take the step for a sound.
+    struct Step
+    {
+        PhaseMode from, to;
+        LinearQuality before, after;
+        const char* what;
+    };
+    const auto step = GENERATE (Step { PhaseMode::Minimum, PhaseMode::Linear, LinearQuality::Low, LinearQuality::Low, "zero latency to linear" },
+                                Step { PhaseMode::Linear, PhaseMode::Minimum, LinearQuality::Low, LinearQuality::Low, "linear to zero latency" },
+                                Step { PhaseMode::Minimum, PhaseMode::Natural, LinearQuality::Low, LinearQuality::Low, "zero latency to natural" },
+                                Step { PhaseMode::Linear, PhaseMode::Linear, LinearQuality::Lowest, LinearQuality::Standard, "a longer filter" },
+                                Step { PhaseMode::Linear, PhaseMode::Linear, LinearQuality::Standard, LinearQuality::Lowest, "a shorter filter" });
+    const auto spectral = GENERATE (BandSpectral::Off, BandSpectral::Medium);
+    for (const double hz : { 3000.0, 9000.0 })
+        for (const double phase : { 0.0, 0.4, 0.8 })
+        {
+            const int n = 96000, at = 48000;
+            std::vector<float> l ((std::size_t) n);
+            for (int i = 0; i < n; ++i)
+                l[(std::size_t) i] = (float) (0.5 * std::sin (kTwoPi * (80.0 * i / kRate + phase)));
+            auto r = l;
+            auto b = moving (hz, -12.0, BandDetection::Fixed, -50.0);
+            b.spectral = spectral;
+            auto p = setting ({ b });
+            p.phase = step.from;
+            p.linearQuality = step.before;
+            EqProcessor eq;
+            eq.setParameters (p);
+            eq.prepare (kRate, kTick, 2);
+            double most = 0.0;
+            for (int s = 0; s + kTick <= n; s += kTick)
+            {
+                if (s == at)
+                {
+                    p.phase = step.to;
+                    p.linearQuality = step.after;
+                    eq.setParameters (p);
+                }
+                eq.serviceLinearPhase (p);
+                processStereo (eq, l, r, s, kTick);
+                if (s > at / 2)
+                    most = std::max (most, (double) std::abs (eq.getBlockTelemetry().bandActionDb[0]));
+            }
+            INFO (step.what << ", band at " << hz << " Hz" << (spectral == BandSpectral::Off ? "" : ", spectral") << ": " << most << " dB");
+            CHECK (most < 0.05);
+        }
+}
+
+TEST_CASE ("A band that moves slowly through its range never clicks: shelves and tilts, everywhere", "[dynamicbands][detail][clicks]")
+{
+    // The side-chain swells and carries the band from 0 to its whole range over a clean tone. The two settings where the fit of the
+    // sections changes its mind on the way, then ordinary ones at random.
+    struct Case
+    {
+        BandShape shape;
+        int slope;
+        double hz, q, range, fs, tone;
+    };
+    std::vector<Case> cases { { BandShape::Tilt, 48, 3687.26, 0.772, -16.29, 44100.0, 200.0 }, { BandShape::HighShelf, 24, 6516.85, 0.687, 14.22, 44100.0, 1000.0 } };
+    std::mt19937 rng (2);
+    const auto any = [&rng] (double a, double b) { return std::uniform_real_distribution<double> (a, b) (rng); };
+    for (const auto shape : { BandShape::Bell, BandShape::LowShelf, BandShape::HighShelf, BandShape::Tilt })
+        for (const int slope : { 12, 24 })
+            for (int k = 0; k < 12; ++k)
+                cases.push_back ({ shape, slope, 1000.0 * std::pow (12.0, any (0.0, 1.0)), 0.5 * std::pow (3.0, any (0.0, 1.0)), (any (0.0, 1.0) < 0.7 ? -1.0 : 1.0) * any (4.0, 12.0), k % 2 == 0 ? 48000.0 : 44100.0, 200.0 });
+    for (const auto& c : cases)
+    {
+        const int n = (int) c.fs / 480 * 480;
+        auto l = sine (n, c.tone, c.fs, 0.5), r = l;
+        auto key = sine (n, 1000.0, c.fs, 1.0);
+        for (int i = 0; i < n; ++i)
+            key[(std::size_t) i] *= (float) dbToAmplitude (-70.0 + (i < 0.3 * c.fs ? 0.0 : 60.0 * (i / c.fs - 0.3) / 0.6));
+        auto b = moving (c.hz, c.range, BandDetection::Fixed, -50.0, c.q, c.shape);
+        b.slope = c.slope;
+        b.sidechain = b.freeDetection = true;
+        b.detectLowHz = 500.0;
+        b.detectHighHz = 2000.0;
+        EqProcessor eq;
+        eq.setParameters (setting ({ b }));
+        eq.prepare (c.fs, 480, 2);
+        for (int s = 0; s < n; s += 480)
+        {
+            const float* sc[2] { key.data() + s, key.data() + s };
+            processStereo (eq, l, r, s, 480, sc);
+        }
+        const double click = clickDb (l, (int) (0.3 * c.fs), n, 10.0 * c.tone, c.fs);
+        INFO (bandShapeName (c.shape) << " " << c.slope << " dB/oct, " << c.hz << " Hz, Q " << c.q << ", range " << c.range << ", " << c.fs << ": " << click << " dBFS");
+        CHECK (eq.getBlockTelemetry().bandGainDb[0] == Catch::Approx (c.range).margin (0.5));
+        CHECK (click < -66.0);
+    }
+}
+
+TEST_CASE ("A sound that starts, after a long silence or in the middle, is no surge, in every phase", "[dynamicbands][detail][onset][starts]")
+{
+    const auto phase = GENERATE (PhaseMode::Minimum, PhaseMode::Natural, PhaseMode::Linear);
+    struct Case
+    {
+        BandShape shape;
+        double hz, q;
+    };
+    const auto c = GENERATE (Case { BandShape::Bell, 3000.0, 1.5 }, Case { BandShape::LowShelf, 150.0, 0.7 }, Case { BandShape::Bell, 400.0, 1.0 });
+    // Sound from the first sample, a second of it; 25 s of digital silence; sound; 8 s with only the noise of the room, 40 dB below; sound.
+    const auto source = pink (48000 * 4, 3), other = pink (48000 * 4, 4), room = pink (48000 * 8, 5, 0.001);
+    std::vector<float> l, r;
+    std::vector<int> starts;
+    const auto add = [&] (int from, int count) {
+        starts.push_back ((int) l.size());
+        l.insert (l.end(), source.begin() + from, source.begin() + from + count);
+        r.insert (r.end(), other.begin() + from, other.begin() + from + count);
+    };
+    add (0, 96000);
+    l.resize (l.size() + 48000 * 25, 0.0f);
+    r.resize (l.size(), 0.0f);
+    add (96000, 48000);
+    l.insert (l.end(), room.begin(), room.end());
+    r.insert (r.end(), room.begin(), room.end());
+    add (144000, 48000);
+    auto p = setting ({ moving (c.hz, -10.0, BandDetection::Auto, 0.0, c.q, c.shape) });
+    p.phase = phase;
+    p.linearQuality = LinearQuality::Low;
+    EqProcessor eq;
+    eq.setParameters (p);
+    eq.prepare (kRate, 96, 2);
+    std::array<double, 3> most {};
+    for (int s = 0; s + 96 <= (int) l.size(); s += 96)
+    {
+        eq.serviceLinearPhase (p);
+        processStereo (eq, l, r, s, 96);
+        for (std::size_t k = 0; k < 3; ++k)
+            if (s >= starts[k] && s < starts[k] + 7200) // 150 ms
+                most[k] = std::max (most[k], (double) std::abs (eq.getBlockTelemetry().bandGainDb[0]));
+    }
+    INFO (bandShapeName (c.shape) << " " << c.hz << " Hz, phase " << (int) phase << ": from the first sample " << most[0] << " dB, after 25 s of silence " << most[1] << ", after 8 s of room noise " << most[2]);
+    CHECK (most[0] < 0.6);
+    CHECK (most[1] < 0.9);
+    CHECK (most[2] < 0.9);
+}
+
+TEST_CASE ("In linear phase nothing acts on the first sound either: the filter delays it, and the detectors wait for it", "[dynamicbands][detail][starts][linear]")
+{
+    for (const auto spectral : { BandSpectral::Off, BandSpectral::Medium })
+        for (const double hz : { 3000.0, 9000.0 })
+            for (const bool switchedOn : { false, true })
+                for (const double phase : { 0.1, 0.35, 0.6 })
+                {
+                    const int n = 60000 / kTick * kTick, at = switchedOn ? 24000 / kTick * kTick : 0;
+                    std::vector<float> l ((std::size_t) n);
+                    for (int i = 0; i < n; ++i)
+                        l[(std::size_t) i] = (float) (0.5 * std::sin (kTwoPi * (80.0 * i / kRate + phase)));
+                    auto r = l;
+                    auto b = moving (hz, -12.0, BandDetection::Fixed, -50.0);
+                    b.spectral = spectral;
+                    b.on = ! switchedOn;
+                    auto p = setting ({ b });
+                    p.phase = PhaseMode::Linear;
+                    p.linearQuality = LinearQuality::Low;
+                    EqProcessor eq;
+                    eq.setParameters (p);
+                    eq.prepare (kRate, kTick, 2);
+                    double most = 0.0;
+                    for (int s = 0; s < n; s += kTick)
+                    {
+                        if (s == at && switchedOn)
+                        {
+                            p.bands[0].on = true;
+                            eq.setParameters (p);
+                        }
+                        eq.serviceLinearPhase (p);
+                        processStereo (eq, l, r, s, kTick);
+                        most = std::max (most, (double) std::abs (eq.getBlockTelemetry().bandActionDb[0]));
+                    }
+                    INFO (hz << " Hz" << (spectral == BandSpectral::Off ? "" : ", spectral") << (switchedOn ? ", switched on" : ", from the start") << ": " << most << " dB");
+                    CHECK (most < 0.05);
+                }
+}
+
+TEST_CASE ("A spectral band beside a loud low tone does at first no more than it does for good", "[dynamicbands][detail][starts][spectral]")
+{
+    const double hz = GENERATE (250.0, 600.0, 3000.0), threshold = GENERATE (-50.0, -60.0);
+    const bool jumps = GENERATE (false, true);
+    const int n = 96000, at = 48000;
+    double most = 0.0, good = 0.0; // what it does for good, or did where it was before
+    for (const double phase : { 0.0, 0.25, 0.5, 0.75 })
+    {
+        std::vector<float> l ((std::size_t) n);
+        for (int i = 0; i < n; ++i)
+            l[(std::size_t) i] = (float) (0.5 * std::sin (kTwoPi * (60.0 * i / kRate + phase)));
+        auto r = l;
+        auto b = moving (hz, -12.0, BandDetection::Fixed, threshold, 1.0);
+        b.spectral = BandSpectral::Medium;
+        auto p = setting ({ b });
+        if (jumps)
+            p.bands[0].frequency = 12000.0;
+        else
+            p.bands[0].on = false;
+        EqProcessor eq;
+        eq.setParameters (p);
+        eq.prepare (kRate, kTick, 2);
+        for (int s = 0; s < n; s += kTick)
+        {
+            if (s == at)
+            {
+                p.bands[0] = b;
+                eq.setParameters (p);
+            }
+            processStereo (eq, l, r, s, kTick);
+            const double g = std::abs (eq.getBlockTelemetry().bandActionDb[0]);
+            if (s >= at)
+                most = std::max (most, g);
+            if (s >= n - 9600 || (s >= at - 9600 && s < at))
+                good = std::max (good, g);
+        }
+    }
+    INFO (hz << " Hz, threshold " << threshold << (jumps ? ", jumped here" : ", switched on") << ": at first " << most << " dB, for good " << good << " dB");
+    CHECK (most < good + 0.25);
+}
+
+TEST_CASE ("Relative threshold: it does not jump anywhere on the way from the lows to the highs", "[dynamicbands][detail]")
+{
+    // A very wide band on a sound with heavy lows: its neighbourhoods reach beyond both ends of the spectrum.
+    const int n = 48000 * 3;
+    auto x = pink (n, 3, 0.05);
+    for (int i = 0; i < n; ++i)
+        x[(std::size_t) i] += (float) (0.3 * std::sin (kTwoPi * 33.0 * i / kRate));
+    EqParameters p;
+    std::vector<double> places;
+    for (double hz = 300.0; hz < 1700.0; hz *= std::exp2 (1.0 / 12.0))
+        places.push_back (hz);
+    REQUIRE (places.size() <= (std::size_t) kNumBands);
+    for (std::size_t k = 0; k < places.size(); ++k)
+        p.bands[k] = moving (places[k], 1.0e-3, BandDetection::Relative, 0.0, 0.5);
+    auto l = x, r = x;
+    EqProcessor eq;
+    eq.setParameters (p);
+    eq.prepare (kRate, 480, 2);
+    std::vector<double> threshold (places.size(), 0.0);
+    int count = 0;
+    for (int s = 0; s + 480 <= n; s += 480)
+    {
+        processStereo (eq, l, r, s, 480);
+        if (s < 48000)
+            continue;
+        ++count;
+        for (std::size_t k = 0; k < places.size(); ++k)
+            threshold[k] += eq.getBlockTelemetry().bandThresholdDb[k];
+    }
+    for (std::size_t k = 0; k + 1 < places.size(); ++k)
+    {
+        INFO (places[k] << " Hz: " << threshold[k] / count << " dB, " << places[k + 1] << " Hz: " << threshold[k + 1] / count << " dB");
+        CHECK (std::abs (threshold[k + 1] - threshold[k]) / count < 5.0); // steep where a neighbourhood with the loud lows comes in, but no step
+    }
+}
+
+TEST_CASE ("Hearing the change of one band gives the same bits however the host cuts its blocks, also when the band comes to rest", "[dynamicbands][detail][listening][realtime]")
+{
+    const int engine = GENERATE (0, 1, 2); // 0.7.0, whole, spectral
+    auto b = moving (1000.0, -12.0, BandDetection::Fixed, -40.0, 1.0);
+    b.classic = engine == 0;
+    b.spectral = engine == 2 ? BandSpectral::Medium : BandSpectral::Off;
+    b.autoTime = false;
+    b.attackMs = 1.0;
+    b.releaseMs = 20.0;
+    const int n = 48000;
+    auto x = sine (n, 1000.0, kRate, 0.2);
+    for (int i = 20000; i < n; ++i)
+        x[(std::size_t) i] *= 1.0e-3f; // it comes to rest
+    const auto play = [&] (unsigned seed) {
+        std::mt19937 rng (seed);
+        auto l = x, r = x;
+        EqProcessor eq;
+        eq.setParameters (setting ({ b }));
+        eq.setListening ({ Listening::Mode::Change, 0, 1000.0, 1.0 });
+        eq.prepare (kRate, 960, 2);
+        for (int s = 0; s < n;)
+        {
+            const int count = std::min (n - s, seed == 0 ? 960 : 1 + (int) (rng() % 90));
+            processStereo (eq, l, r, s, count);
+            s += count;
+        }
+        return l;
+    };
+    const auto whole = play (0);
+    for (const unsigned seed : { 1u, 2u, 3u })
+        CHECK (play (seed) == whole);
+    CHECK (std::all_of (whole.begin() + 40000, whole.end(), [] (float v) { return v == 0.0f; })); // at rest it changes nothing
+}
+
+TEST_CASE ("Automating the strength of the curve keeps dynamic bands in place: the change follows, nothing else does", "[dynamicbands][detail]")
+{
+    // The level is steady and far above the threshold: the whole range is in use, so what plays is the range of the moment.
+    const auto spectral = GENERATE (BandSpectral::Off, BandSpectral::Medium);
+    auto b = moving (1000.0, -10.0, BandDetection::Fixed, -60.0, 1.0);
+    b.spectral = spectral;
+    auto p = setting ({ b });
+    const int n = 96000;
+    auto l = sine (n, 1000.0, kRate, 0.3), r = l;
+    EqProcessor eq;
+    eq.setParameters (p);
+    eq.prepare (kRate, 96, 2);
+    double worst = 0.0;
+    for (int s = 0; s < n; s += 96)
+    {
+        p.scale = 1.0 + 0.8 * std::sin (kTwoPi * 0.7 * s / kRate);
+        eq.setParameters (p);
+        processStereo (eq, l, r, s, 96);
+        if (s > 24000)
+            worst = std::max (worst, std::abs (eq.getBlockTelemetry().bandActionDb[0] + 10.0 * p.scale));
+    }
+    INFO ((spectral == BandSpectral::Off ? "whole" : "spectral") << ": at most " << worst << " dB behind");
+    CHECK (worst < 1.2); // 20 ms behind a curve that moves by at most 35 dB a second
+    CHECK (clickDb (l, 24000, n, 3000.0) < -75.0);
 }

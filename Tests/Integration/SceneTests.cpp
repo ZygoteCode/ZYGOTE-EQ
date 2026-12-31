@@ -377,6 +377,50 @@ TEST_CASE ("The processor draws the same picture: the curve is bright where it s
     }
 }
 
+TEST_CASE ("Rounded boxes are even inside, also when their ends are half circles", "[render][detail]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    for (const float scale : { 1.0f, 1.5f, 2.0f })
+    {
+        render::Atlas atlas;
+        atlas.build (scale);
+        render::Frame frame (atlas);
+        frame.begin (scale);
+        frame.vignette = frame.bloom = 0.0f;
+        const render::Rgba half { 1.0f, 1.0f, 1.0f, 0.4f };
+        struct Box
+        {
+            float x, y, w, h, radius;
+        };
+        const Box boxes[] { { 10.0f, 10.0f, 70.0f, 27.0f, 13.5f }, { 100.3f, 10.7f, 52.0f, 27.0f, 13.5f }, { 170.0f, 10.0f, 20.0f, 60.0f, 10.0f }, { 10.0f, 80.0f, 90.0f, 40.0f, 11.0f }, { 120.5f, 80.5f, 30.0f, 30.0f, 15.0f } };
+        for (const auto& b : boxes)
+            frame.overlay.roundedRect (b.x, b.y, b.w, b.h, b.radius, half, half);
+        juce::Image image (juce::Image::RGB, (int) (220.0f * scale), (int) (140.0f * scale), true);
+        render::SoftwareRenderer software;
+        software.render (image, scale, frame);
+        for (const auto& b : boxes)
+        {
+            const auto level = [&] (float x, float y) { return image.getPixelAt ((int) (x * scale), (int) (y * scale)).getBrightness(); };
+            const float centre = level (b.x + 0.5f * b.w, b.y + 0.35f * b.h);
+            CHECK (centre > 0.2f);
+            float least = 1.0f, most = 0.0f;
+            for (float y = b.y + 0.15f * b.h; y < b.y + 0.85f * b.h; y += 0.5f / scale) // the middle third, from the top to the bottom, and along the middle
+            {
+                least = std::min (least, level (b.x + 0.4f * b.w, y));
+                most = std::max (most, level (b.x + 0.4f * b.w, y));
+            }
+            for (float x = b.x + 3.0f; x < b.x + b.w - 3.0f; x += 0.5f / scale)
+                for (const float y : { -0.8f, 0.0f, 0.8f })
+                {
+                    least = std::min (least, level (x, b.y + 0.5f * b.h + y));
+                    most = std::max (most, level (x, b.y + 0.5f * b.h + y));
+                }
+            INFO (b.w << " x " << b.h << " at " << scale << ": from " << least << " to " << most);
+            CHECK (most - least < 0.02f);
+        }
+    }
+}
+
 TEST_CASE ("The fonts of the graph hold every sign it writes, at every display scale", "[render]")
 {
     juce::ScopedJuceInitialiser_GUI juce;

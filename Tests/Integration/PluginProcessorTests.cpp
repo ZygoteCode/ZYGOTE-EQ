@@ -599,6 +599,52 @@ TEST_CASE ("MIDI learn: a controller drives the learned parameter; mappings surv
     CHECK (other.midiKeyFor (id) == -1);
 }
 
+TEST_CASE ("Presets that were only listened to leave no trace in the undo history", "[plugin][presets][detail]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    TempFolder folder;
+    ZygoteEqProcessor proc;
+    prepare (proc);
+    auto& m = proc.getBandModel();
+    const int k = m.add (band (BandShape::Bell, 1000.0, 3.0));
+    m.closeUndoStep ("New band");
+    m.change (k, Field::Gain, 5.0);
+    m.closeUndoStep ("Gain");
+    const auto own = m.read();
+    auto& u = proc.getUndoManager();
+    const int steps = u.getUndoDescriptions().size();
+    ui::PresetBrowser browser (proc.getPresetManager(), proc.getValueTreeState());
+    browser.open();
+    for (const int row : { 3, 40, 90 })
+    {
+        browser.preview (row);
+        (void) proc.getValueTreeState().copyState(); // what its timer does
+    }
+    REQUIRE_FALSE (m.read().bands == own.bands);
+    browser.cancel();
+    CHECK (m.read().bands == own.bands);
+    CHECK (u.getUndoDescriptions().size() == steps);
+    m.change (k, Field::Frequency, 2000.0);
+    m.closeUndoStep ("Frequency");
+    CHECK (u.undo());
+    CHECK (m.read().bands == own.bands);
+    CHECK (u.undo());
+    CHECK (m.get (k).gainDb == Approx (3.0).margin (1.0e-4));
+    CHECK (u.redo());
+
+    // One that is kept is one step, however many were heard before it.
+    browser.open();
+    for (const int row : { 5, 60, 12 })
+        browser.preview (row);
+    const auto heard = m.read();
+    browser.commit();
+    CHECK (u.getUndoDescription().startsWith ("Preset"));
+    CHECK (u.undo());
+    CHECK (m.read().bands == own.bands);
+    CHECK (u.redo());
+    CHECK (m.read().bands == heard.bands);
+}
+
 TEST_CASE ("Preset browser: search, tags, preview and cancel back to the exact values", "[plugin][presets][browser]")
 {
     juce::ScopedJuceInitialiser_GUI juce;

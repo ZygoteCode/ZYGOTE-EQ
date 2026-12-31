@@ -53,11 +53,14 @@ Tutto parte dagli ultimi 20 secondi, con le pause tolte (servono almeno 5 second
 - **Rimbombo sotto il suono** (*Rumble*). Dal basso in su, finché una banda non segue il programma (la sua regressione sul resto ha
   pendenza sotto 0.35 e il livello, mediato su un secondo, si muove meno di 7 dB) o non si sente mai. Il taglio è il più alto
   e ripido che costa meno di 0.6 dB alla prima banda sopra; una pendenza più ripida deve guadagnarsela. Un rimbombo forte fa sembrare
-  un mix qualunque voce: si cerca prima come se sotto ci fosse una voce sola, e solo se quello che resta sopra non lo è, come in un mix,
-  che ha bassi suoi.
+  un mix qualunque voce: si cerca prima come se sopra ci fosse una voce sola. Se quello che resta sopra non lo è, o se **quello che sta
+  sotto è suonato**, si cerca di nuovo come in un mix, che ha bassi suoi. Suonato vuol dire: una riga ferma fuori dalla rete elettrica
+  con buona parte della potenza, oppure uno spettro che, tolta la sua media, somiglia ancora a sé stesso 0.2 s dopo (nei rimbombi
+  provati la somiglianza sta tra 0 e 0.05, in un basso sopra 0.2).
 - **Toni fermi** (*Hum*, *Whistle*). Righe che non cambiano nemmeno nella metà più silenziosa degli istanti, almeno 14 dB sopra il
   rumore vicino, che sporgono dalla loro banda per un decimo del tempo e stanno meno di 62 dB sotto i momenti forti: quello che nessuno
-  sentirà mai non si nomina. Prima le più udibili, al più tre. In un brano finito una riga ferma è più spesso una nota tenuta:
+  sentirà mai non si nomina. Prima le più udibili, al più tre. Dove le note stanno ferme (canto, strumenti, brani) una riga ferma è più
+  spesso una nota tenuta:
   lì deve stare sulla serie della rete elettrica (50 o 60 Hz) o, sopra 120 Hz, 26 dB sotto la musica. Rimedio: un notch, Q 30.
 - **Risonanze** (*Ring*). Solo nel parlato: lì i parziali della voce girano per tutte le frequenze e nella media non lasciano
   traccia; quello che resta è ciò che risuona sempre. Nel canto e nella musica un picco fermo è una nota: non si tocca. Il parlato
@@ -136,13 +139,13 @@ dall'originale, prima e dopo:
 | difetto aggiunto | parlato (9) | canto (5) | mix (6) |
 |---|---|---|---|
 | nessuno | 0 → 0.11 | 0 → 0.03 | 0 → 0.02 |
-| rimbombo sotto i 100 Hz, un quarto del suono | 2.71 → 0.40 | 4.50 → 0.71 | 1.15 → 0.51 |
+| rimbombo sotto i 100 Hz, un quarto del suono | 2.71 → 0.40 | 4.50 → 0.70 | 1.15 → 0.51 |
 | rimbombo forte quanto il suono | 15.2 → 1.8 | 22.6 → 4.4 | 6.1 → 3.0 |
-| ronzio della rete, tre righe a −34, −40 e −40 dB | 0.14 → 0.11 | 0.44 → 0.04 | 0.09 → 0.06 |
+| ronzio della rete, tre righe a −34, −40 e −40 dB | 0.14 → 0.15 | 0.44 → 0.07 | 0.09 → 0.06 |
 | 9 dB di troppo attorno a 320 Hz | 2.40 → 1.87 | 2.24 → 2.27 | 2.23 → 2.20 |
-| anello di 11 dB a 1.9 kHz, Q 9 | 0.49 → 0.37 | 0.65 → 0.66 | 0.48 → 0.50 |
-| sibilanti più forti di 13 dB | 0.85 → 0.61 | 0.12 → 0.12 | 0.12 → 0.12 |
-| sibilanti più forti di 9 dB | 0.60 → 0.55 | 0.09 → 0.10 | 0.09 → 0.11 |
+| anello di 11 dB a 1.9 kHz, Q 9 | 0.49 → 0.37 | 0.65 → 0.65 | 0.48 → 0.50 |
+| sibilanti più forti di 13 dB | 0.84 → 0.59 | 0.12 → 0.10 | 0.11 → 0.12 |
+| sibilanti più forti di 9 dB | 0.59 → 0.54 | 0.08 → 0.10 | 0.09 → 0.11 |
 | acuti 11 dB sotto: non si corregge apposta | 1.15 → 1.20 | 0.85 → 0.86 | 1.03 → 1.05 |
 
 Quello che al suono non appartiene si trova quasi sempre. Il resto si trova soprattutto nel parlato, dove una buona registrazione

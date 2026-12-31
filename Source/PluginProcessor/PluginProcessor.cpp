@@ -877,12 +877,27 @@ void ZygoteEqProcessor::applySnapshot (const juce::ValueTree& t)
         }
 }
 
+void ZygoteEqProcessor::rememberSlots (const SlotState& from)
+{
+    struct Change final : public juce::UndoableAction
+    {
+        Change (ZygoteEqProcessor& p, SlotState a, SlotState b) : owner (p), before (std::move (a)), after (std::move (b)) {}
+        bool set (const SlotState& s) { owner.slots = s.slots; owner.activeSlot = s.active; owner.liveIsBlend.store (s.blend); return true; }
+        bool perform() override { return set (after); }
+        bool undo() override { return set (before); }
+        ZygoteEqProcessor& owner;
+        const SlotState before, after;
+    };
+    undoManager.perform (new Change (*this, from, slotState()));
+}
+
 void ZygoteEqProcessor::selectSlot (int slot)
 {
     slot = juce::jlimit (0, kNumSlots - 1, slot);
     if (slot == activeSlot && ! liveIsBlend.load())
         return;
     model.closeUndoStep ({}); // what was done in the other slot is a step of its own
+    const auto from = slotState();
     // A morph blend belongs to no slot: it is not written over the active slot.
     if (! liveIsBlend.load())
         slots[(std::size_t) activeSlot] = snapshot();
@@ -890,17 +905,9 @@ void ZygoteEqProcessor::selectSlot (int slot)
         applySnapshot (slots[(std::size_t) slot]);
     else
         slots[(std::size_t) slot] = snapshot(); // an empty slot starts as a copy of the current curve
-    // Taken back together with the values: the curve of the other slot returns to the other slot.
-    struct Switch final : public juce::UndoableAction
-    {
-        Switch (int& v, int a, int b) : value (v), from (a), to (b) {}
-        bool perform() override { value = to; return true; }
-        bool undo() override { value = from; return true; }
-        int& value;
-        const int from, to;
-    };
-    undoManager.perform (new Switch (activeSlot, activeSlot, slot));
+    activeSlot = slot;
     liveIsBlend.store (false);
+    rememberSlots (from);
     model.closeUndoStep (juce::String ("Curve ") + (slot == 0 ? "A" : (slot == 1 ? "B" : "C")));
 }
 
@@ -910,22 +917,30 @@ void ZygoteEqProcessor::copySlot (int from, int to)
     to = juce::jlimit (0, kNumSlots - 1, to);
     if (from == to)
         return;
+    model.closeUndoStep ({});
+    const auto was = slotState();
     if ((from == activeSlot && ! liveIsBlend.load()) || ! slots[(std::size_t) from].isValid())
         slots[(std::size_t) from] = snapshot();
     slots[(std::size_t) to] = slots[(std::size_t) from].createCopy();
     if (to == activeSlot)
         applySnapshot (slots[(std::size_t) to]);
+    rememberSlots (was);
+    model.closeUndoStep ("Copy a curve");
 }
 
 void ZygoteEqProcessor::storeToSlot (int slot)
 {
     slot = juce::jlimit (0, kNumSlots - 1, slot);
+    model.closeUndoStep ({});
+    const auto was = slotState();
     slots[(std::size_t) slot] = snapshot();
     if (liveIsBlend.load())
     {
         activeSlot = slot; // the stored blend is now that slot's curve
         liveIsBlend.store (false);
     }
+    rememberSlots (was);
+    model.closeUndoStep ("Store a curve");
 }
 
 void ZygoteEqProcessor::beginMorph()
@@ -933,12 +948,15 @@ void ZygoteEqProcessor::beginMorph()
     JUCE_ASSERT_MESSAGE_THREAD
     if (morphing)
         return;
+    model.closeUndoStep ({});
+    morphFrom = slotState();
     if (! liveIsBlend.load())
         slots[(std::size_t) activeSlot] = snapshot(); // keep the edits of the active slot
     for (auto& s : slots)
         if (! s.isValid())
             s = slots[(std::size_t) activeSlot].createCopy();
     undoManager.beginNewTransaction ("Morph A/B/C");
+    rememberSlots (morphFrom); // first of the step, so it is the last to be taken back: the values would clear the mark of a blend
     morphing = true;
     morphPosition = (double) activeSlot;
     for (auto* p : getParameters())
@@ -991,6 +1009,9 @@ void ZygoteEqProcessor::endMorph()
         activeSlot = (int) nearest; // landed on a slot: the live curve is that slot
         liveIsBlend.store (false);
     }
+    (void) state.copyState();
+    rememberSlots (morphFrom);
+    model.closeUndoStep ("Morph A/B/C");
 }
 
 void ZygoteEqProcessor::parameterChanged (const juce::String& parameterId, float)
@@ -1223,13 +1244,15 @@ void ZygoteEqProcessor::keepDynamicsOf070 (juce::ValueTree& tree, juce::ValueTre
     for (int b = 0; b < dsp::kNumBands; ++b)
     {
         const auto classic = params::bandId (b, Field::Classic);
-        if (! tree.getChildWithProperty ("id", classic).isValid())
-        {
-            juce::ValueTree child ("PARAM");
-            child.setProperty ("id", classic, nullptr);
-            child.setProperty ("value", 1.0, nullptr);
-            tree.appendChild (child, nullptr);
-        }
+        for (int f = params::kNumFields070; f < params::kNumFields; ++f)
+            if (const auto id = params::bandId (b, static_cast<Field> (f)); ! tree.getChildWithProperty ("id", id).isValid())
+            {
+                const auto* p = model.parameter (b, static_cast<Field> (f));
+                juce::ValueTree child ("PARAM");
+                child.setProperty ("id", id, nullptr);
+                child.setProperty ("value", static_cast<Field> (f) == Field::Classic ? 1.0 : (double) p->convertFrom0to1 (p->getDefaultValue()), nullptr);
+                tree.appendChild (child, nullptr);
+            }
         // The A/B/C slots: normalised values, one property per parameter. The fields that did not exist take their usual values.
         for (auto slot : abc)
         {

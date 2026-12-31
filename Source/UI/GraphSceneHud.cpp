@@ -314,17 +314,18 @@ void GraphScene::drawMeters (double, double dt, const GraphState& s)
     if (meterAlpha <= 0.01f)
         return;
     const auto& r = processor.getMeters();
-    auto lufs = [] (const std::atomic<float>& v) {
-        const float x = v.load (std::memory_order_relaxed);
-        return x > -70.0f ? juce::String::charToString (0x2212) + juce::String (std::abs (x), 1) : juce::String ("--");
+    auto lufs = [] (const std::atomic<float>& v, float gain) {
+        const float x = v.load (std::memory_order_relaxed) + gain;
+        return v.load (std::memory_order_relaxed) > -70.0f ? (x < 0.0f ? juce::String::charToString (0x2212) : juce::String ("+")) + juce::String (std::abs (x), 1) : juce::String ("--");
     };
+    const float gainIn = (float) settings.inputGainDb; // like the bar beside it: what goes into the curve
     const juce::String minus = juce::String::charToString (0x2212);
     struct Line
     {
         juce::String name, in, out;
     };
-    const Line lines[] { { "LUFS", "in", "out" }, { "momentary", lufs (r.inMomentary), lufs (r.outMomentary) }, { "short term", lufs (r.inShortTerm), lufs (r.outShortTerm) },
-                         { "integrated", lufs (r.inIntegrated), lufs (r.outIntegrated) }, { "true peak", {}, peakDb > -100.0f ? (peakDb < 0.0f ? minus : juce::String ("+")) + juce::String (std::abs (peakDb), 1) + " dB" : juce::String ("--") },
+    const Line lines[] { { "LUFS", "in", "out" }, { "momentary", lufs (r.inMomentary, gainIn), lufs (r.outMomentary, 0.0f) }, { "short term", lufs (r.inShortTerm, gainIn), lufs (r.outShortTerm, 0.0f) },
+                         { "integrated", lufs (r.inIntegrated, gainIn), lufs (r.outIntegrated, 0.0f) }, { "true peak", {}, peakDb > -100.0f ? (peakDb < 0.0f ? minus : juce::String ("+")) + juce::String (std::abs (peakDb), 1) + " dB" : juce::String ("--") },
                          { "gain", text::decibels (settings.inputGainDb), text::decibels (settings.outputGainDb) }, { "auto gain", {}, live.gainComp == GainCompMode::Off ? juce::String ("off") : text::decibels (r.gainCompDb.load (std::memory_order_relaxed)) } };
     constexpr float kWidth = 196.0f, kRow = 19.0f;
     const float h = kRow * (float) std::size (lines) + 14.0f, x = m.getX() - kWidth - 10.0f, y0 = std::clamp (s.mouse.y - 0.5f * h, m.getY() + 6.0f, m.getBottom() - h - 6.0f), a = smooth (meterAlpha);

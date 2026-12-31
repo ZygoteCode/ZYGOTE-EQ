@@ -50,6 +50,8 @@ PresetBar::PresetBar (presets::PresetManager& m, juce::AudioProcessorValueTreeSt
     update();
 }
 
+PresetBar::~PresetBar() { delete nameWindow.getComponent(); }
+
 void PresetBar::snapshotValues()
 {
     loadedValues.clear();
@@ -131,7 +133,9 @@ void PresetBar::showPresetMenu()
     if (list.empty())
         menu.addItem (-1, "No presets found", false);
 
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&nameButton), [this] (int result) {
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&nameButton), [this, safe = juce::Component::SafePointer<PresetBar> (this)] (int result) {
+        if (safe == nullptr)
+            return;
         if (result > 0)
             loadIndex (result - 1);
         else if (result == -2 && onBrowse)
@@ -166,7 +170,9 @@ void PresetBar::showActionsMenu()
                 menu.addItem (-1, line, false);
     }
 
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&moreButton), [this, index] (int result) {
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&moreButton), [this, safe = juce::Component::SafePointer<PresetBar> (this), index] (int result) {
+        if (safe == nullptr)
+            return;
         switch (result)
         {
             case 1:
@@ -198,7 +204,7 @@ void PresetBar::showActionsMenu()
                                          .withButton ("Delete", 1)
                                          .withButton ("Cancel", 0)
                                          .withAssociatedComponent (this);
-                juce::AlertWindow::showAsync (options, [this, index] (int choice) {
+                message = juce::AlertWindow::showScopedAsync (options, [this, index] (int choice) {
                     if (choice == 1)
                         if (const auto r = manager.deleteUser (index); r.failed()) showError (r);
                     update();
@@ -220,19 +226,21 @@ void PresetBar::showActionsMenu()
 
 void PresetBar::askForName (const juce::String& title, const juce::String& initial, std::function<void (juce::String)> onOk)
 {
+    delete nameWindow.getComponent();
     auto* w = new juce::AlertWindow (title, "Preset name:", juce::MessageBoxIconType::NoIcon, this);
+    nameWindow = w;
     w->addTextEditor ("name", initial);
     w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
     w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    w->enterModalState (true, juce::ModalCallbackFunction::create ([w, onOk] (int result) {
-        if (result == 1 && onOk)
-            onOk (w->getTextEditorContents ("name"));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([window = nameWindow, onOk] (int result) {
+        if (result == 1 && onOk && window != nullptr) // null: it went with the bar, and so did what onOk speaks to
+            onOk (window->getTextEditorContents ("name"));
     }), true);
 }
 
 void PresetBar::showError (const juce::Result& r)
 {
-    juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+    message = juce::AlertWindow::showScopedAsync (juce::MessageBoxOptions()
                                       .withIconType (juce::MessageBoxIconType::WarningIcon)
                                       .withTitle ("Preset")
                                       .withMessage (r.getErrorMessage())

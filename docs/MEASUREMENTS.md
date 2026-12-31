@@ -48,7 +48,7 @@ Modello Exact: 60 impostazioni casuali da 3 a 12 bande, la curva passa entro 0.0
 ## 4. Bande dinamiche
 
 Motore della 0.8.0 (`[dynamicbands]`): tabella completa in `DYNAMIC_EQ.md` §7. In breve: la legge del guadagno entro 0.08 dB; una
-banda ferma a metà del suo movimento suona come è disegnata entro 0.02 dB (180 impostazioni a caso), le bande spettrali entro 0.03 dB;
+banda ferma a metà del suo movimento suona come è disegnata entro 0.01 dB (180 impostazioni a caso), le bande spettrali entro 0.03 dB;
 distorsione su un tono fermo mai sopra −118 dB tra 30 Hz e 14 kHz; nessun movimento perché una banda è stata accesa o spostata.
 
 Motore della 0.7.0, tenuto per le bande di allora (`[dynamics]`):

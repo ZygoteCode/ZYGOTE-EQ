@@ -457,6 +457,7 @@ void EqProcessor::reset() noexcept
     dynamicBands.reset();
     spectral.reset();
     analyticLive = { false, false };
+    heardLatency = -1;
 
     gainComp.reset();
     gainComp.setMode (static_cast<GainCompensator::Mode> (static_cast<int> (target.gainComp)), target.gainCompLoudness);
@@ -718,10 +719,18 @@ void EqProcessor::controlTick() noexcept
     // While a FIR delays the sound, the detectors of the new bands hear it earlier.
     const int lookAhead = phaseLinear ? std::min (linear.latencySamples(), maxLookAhead) : 0;
     dynamicBands.configure (target.bands, target.scale, lookAhead);
+    // With another latency the detectors read another moment from one sample to the next, and after a reset nothing at first.
+    const int latencyHeard = phaseLinear ? linear.latencySamples() : 0, empty = heardLatency < 0 ? latencyHeard - lookAhead : 0;
+    const bool jumps = latencyHeard != heardLatency;
+    heardLatency = latencyHeard;
+    if (jumps)
+        dynamicBands.distrust (empty);
     if (! dynamicBands.idle())
         dynamicBands.tick();
     spectral.setSolo (listenCur.mode == Listening::Mode::Change ? listenCur.band : -1);
     spectral.configure (target.bands, target.scale, lookAhead);
+    if (jumps)
+        spectral.distrust (empty);
     if (! spectral.idle())
         spectral.tick();
     updateListenFilter (false);
@@ -778,7 +787,7 @@ void EqProcessor::runSolo (int band, const double* const* in, int channels, int 
     // Where the ramps of this control interval are (while a FIR plays the chains do not run, so they do not know).
     const auto& chain = chains[(std::size_t) (fading ? 1 - activeChain : activeChain)];
     chain.runSolo (band, solo.curve, lanes, count, (int) (sampleCounter % kControlInterval), n);
-    if (dynamics.gainDb (band) == 0.0)
+    if (dynamics.gainDb (band) == 0.0 && ! dynamics.isRunning (band))
         solo.classic = {};
     dynamics.processSolo (band, solo.classic, lanes, count, n);
     dynamicBands.processSolo (band, solo.moving, lanes, count, n);

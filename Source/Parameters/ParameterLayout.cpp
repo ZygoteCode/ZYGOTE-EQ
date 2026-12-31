@@ -383,8 +383,24 @@ int BandModel::firstFree() const noexcept
     return -1;
 }
 
-void BandModel::begin (int band, Field field) { parameter (band, field)->beginChangeGesture(); }
-void BandModel::end (int band, Field field) { parameter (band, field)->endChangeGesture(); }
+void BandModel::begin (int band, Field field)
+{
+    static_assert (kNumFields <= 32);
+    auto& open = gestures[(std::size_t) band];
+    const auto bit = 1u << static_cast<int> (field);
+    if ((open & bit) == 0)
+        parameter (band, field)->beginChangeGesture();
+    open |= bit;
+}
+
+void BandModel::end (int band, Field field)
+{
+    auto& open = gestures[(std::size_t) band];
+    const auto bit = 1u << static_cast<int> (field);
+    if ((open & bit) != 0)
+        parameter (band, field)->endChangeGesture();
+    open &= ~bit;
+}
 
 void BandModel::set (int band, Field field, double value)
 {
@@ -397,9 +413,11 @@ void BandModel::set (int band, Field field, double value)
 
 void BandModel::change (int band, Field field, double value)
 {
+    const bool open = (gestures[(std::size_t) band] & (1u << static_cast<int> (field))) != 0;
     begin (band, field);
     set (band, field, value);
-    end (band, field);
+    if (! open)
+        end (band, field);
 }
 
 void BandModel::write (int band, const dsp::BandSettings& s)
@@ -463,11 +481,21 @@ void BandModel::changeGlobal (const char* pid, double value)
 
 void BandModel::closeUndoStep (const juce::String& name)
 {
+    // No gesture goes on beyond its step (a preset or another slot chosen while the wheel still turns).
+    for (int band = 0; band < dsp::kNumBands; ++band)
+        for (int f = 0; gestures[(std::size_t) band] != 0 && f < kNumFields; ++f)
+            end (band, static_cast<Field> (f));
     // The value tree follows the parameters on a timer: write them now, so the step holds all of them.
     if (name.isNotEmpty())
         undoManager.setCurrentTransactionName (name);
     (void) state.copyState();
     undoManager.beginNewTransaction();
+}
+
+void BandModel::dropUndoStep()
+{
+    (void) state.copyState();
+    undoManager.undoCurrentTransactionOnly();
 }
 
 } // namespace zygote::eq::params

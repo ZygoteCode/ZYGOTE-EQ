@@ -13,21 +13,24 @@ namespace zygote::eq::dsp
     alone rises, is. spread() is the standard deviation of the band around its expectation: the automatic threshold stands
     0.6 of it above, at least 2 dB, so it fits a compressed track and a wild one alike.
 
-    Everything is in dB. Weak priors (half a second of evidence: beta 0.5, spread 4 dB) make the first moment sensible. */
+    Everything is in dB. Weak priors (half a second of evidence: beta 0.5, spread 4 dB) make the first moments sensible. The first
+    0.15 seconds of sound are only listened to, and while so little is known a much louder level replaces it: a sound that sets in
+    is not a surge above its own beginning. */
 class ExpectedLevel
 {
 public:
-    static constexpr double kMemorySeconds = 5.0, kPriorSeconds = 0.5;
+    static constexpr double kMemorySeconds = 5.0, kPriorSeconds = 0.5, kFirstSeconds = 0.15;
 
     void reset() noexcept { *this = ExpectedLevel {}; }
 
     /** y: level of the band, z: level of the rest, restKnown: there is a rest (a tilt has none). */
     void learn (double y, double z, bool restKnown, double seconds) noexcept
     {
-        if (evidence <= 0.0)
+        if (evidence <= 0.0 || (evidence < kFirstSeconds && y > my + 6.0))
         {
             my = y;
             mz = z;
+            cyy = cyz = czz = evidence = 0.0;
         }
         evidence = std::min (evidence + seconds, kMemorySeconds);
         const double a = std::min (1.0, seconds / evidence), dy = y - my, dz = restKnown ? z - mz : 0.0;
@@ -49,7 +52,7 @@ public:
     [[nodiscard]] double spread() const noexcept { return sigma; }
     /** Where the automatic threshold stands above the expectation. */
     [[nodiscard]] double margin() const noexcept { return std::max (2.0, 0.6 * sigma); }
-    [[nodiscard]] bool ready() const noexcept { return evidence > 0.0; }
+    [[nodiscard]] bool ready() const noexcept { return evidence >= kFirstSeconds; }
     [[nodiscard]] double slopeOnRest() const noexcept { return beta; }
 
 private:

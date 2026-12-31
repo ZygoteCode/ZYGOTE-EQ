@@ -138,12 +138,16 @@ struct Hand
         release (p, m);
         wait (0.02);
     }
+    /** As GraphView passes it on: the second press is left out where the first click has done its work. */
     void doubleClick (Pt p)
     {
         click (p);
         now += 0.1;
-        press (p);
-        release (p);
+        if (! graph.isUsedUp (p))
+        {
+            press (p);
+            release (p);
+        }
         graph.mouseDoubleClick (p, with ({}, 'l'));
         wait (0.02);
     }

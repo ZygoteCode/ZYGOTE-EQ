@@ -56,6 +56,8 @@ public:
 
     /** What band b does now (dB added to its static gain) and the level its detector reads. */
     [[nodiscard]] double gainDb (int b) const noexcept { return bands[(std::size_t) b].gain; }
+    /** Its filter runs: also while it plays its last way back to 0 dB. */
+    [[nodiscard]] bool isRunning (int b) const noexcept { return bands[(std::size_t) b].live; }
     [[nodiscard]] double levelDb (int b) const noexcept { return bands[(std::size_t) b].awake ? bands[(std::size_t) b].level : -120.0; }
     /** Auto: the level above which the band starts to act now (its recent level + kAutoThresholdDb), dBFS. */
     [[nodiscard]] double thresholdDb (int b) const noexcept { return bands[(std::size_t) b].awake ? bands[(std::size_t) b].thresholdNow : -120.0; }

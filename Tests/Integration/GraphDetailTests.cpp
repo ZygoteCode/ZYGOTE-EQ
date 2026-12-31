@@ -198,6 +198,308 @@ TEST_CASE ("A double-click whose first click did its work makes nothing more", "
     CHECK (h.count() == 1);
 }
 
+TEST_CASE ("Undo: comparing curves and hearing presets push nothing of one's own out of the history", "[graph][detail][abc]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    const int k = t.add (band (BandShape::Bell, 1000.0, 0.5));
+    for (int i = 0; i < 20; ++i)
+    {
+        t.proc.getBandModel().change (k, params::Field::Gain, 0.5 + 0.1 * (i + 1));
+        t.proc.getBandModel().closeUndoStep ("mine");
+    }
+    for (int i = 0; i < 60; ++i)
+        t.proc.selectSlot (1 - t.proc.getActiveSlot());
+    REQUIRE (t.proc.getActiveSlot() == 0);
+    CHECK (t.proc.getUndoManager().getUndoDescriptions().size() >= 81);
+    for (int i = 0; i < 80; ++i)
+        h.graph.undo();
+    CHECK (h.band (k).gainDb == Approx (0.5).margin (1.0e-3));
+}
+
+TEST_CASE ("Undo: slots come back as they were, blends and copies too", "[graph][detail][abc]")
+{
+    const auto gain = [] (Bench& t) { return t.proc.getBandModel().get (0).gainDb; };
+    {
+        // A holds 2 dB, B 12 dB; a blend of the two, then A is chosen, and that is taken back.
+        Bench t;
+        auto& h = *t.hand;
+        t.add (band (BandShape::Bell, 1000.0, 2.0));
+        t.proc.selectSlot (1);
+        t.proc.getBandModel().change (0, params::Field::Gain, 12.0);
+        t.proc.beginMorph();
+        t.proc.morphTo (0.5);
+        t.proc.endMorph();
+        REQUIRE (gain (t) == Approx (7.0).margin (0.05));
+        t.proc.selectSlot (0);
+        h.graph.undo();
+        CHECK (gain (t) == Approx (7.0).margin (0.05));
+        CHECK (t.proc.isLiveBlend());
+        t.proc.selectSlot (1);
+        CHECK (gain (t) == Approx (12.0).margin (0.01));
+        t.proc.selectSlot (0);
+        CHECK (gain (t) == Approx (2.0).margin (0.01));
+    }
+    {
+        // The strip all the way to B, taken back: B keeps its curve.
+        Bench t;
+        auto& h = *t.hand;
+        t.add (band (BandShape::Bell, 1000.0, 2.0));
+        t.proc.selectSlot (1);
+        t.proc.getBandModel().change (0, params::Field::Gain, 12.0);
+        t.proc.selectSlot (0);
+        t.proc.beginMorph();
+        t.proc.morphTo (1.0);
+        t.proc.endMorph();
+        REQUIRE (t.proc.getActiveSlot() == 1);
+        h.graph.undo();
+        CHECK (t.proc.getActiveSlot() == 0);
+        CHECK (gain (t) == Approx (2.0).margin (0.01));
+        t.proc.selectSlot (1);
+        CHECK (gain (t) == Approx (12.0).margin (0.01));
+    }
+    {
+        // A copied over the curve that plays, then a point is moved: two steps.
+        Bench t;
+        auto& h = *t.hand;
+        t.add (band (BandShape::Bell, 1000.0, 2.0));
+        t.proc.selectSlot (1);
+        t.proc.getBandModel().change (0, params::Field::Gain, 9.0);
+        t.proc.getBandModel().closeUndoStep ("mine");
+        t.proc.copySlot (0, 1);
+        h.wait (0.02);
+        REQUIRE (gain (t) == Approx (2.0).margin (0.01));
+        const auto p = h.graph.nodeAt (0);
+        h.pull (p, { p.x, p.y - 30.0f });
+        h.graph.undo();
+        CHECK (gain (t) == Approx (2.0).margin (0.01));
+        h.graph.undo();
+        CHECK (gain (t) == Approx (9.0).margin (0.01));
+    }
+}
+
+TEST_CASE ("Undo: what is new in 0.8.0 can be taken back in a session of 0.7.0, and Redo stays", "[graph][detail][legacy]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    TempFolder folder;
+    juce::MemoryBlock data, old;
+    {
+        ZygoteEqProcessor a;
+        auto b = moving (3000.0, -6.0);
+        b.classic = true;
+        a.getBandModel().add (b);
+        a.getStateInformation (data);
+        auto tree = juce::ValueTree::fromXml (*juce::AudioProcessor::getXmlFromBinary (data.getData(), (int) data.getSize()));
+        tree.setProperty ("stateVersion", 6, nullptr);
+        for (int k = 0; k < dsp::kNumBands; ++k)
+            for (int f = params::kNumFields070; f < params::kNumFields; ++f)
+                tree.removeChild (tree.getChildWithProperty ("id", params::bandId (k, static_cast<params::Field> (f))), nullptr);
+        juce::AudioProcessor::copyXmlToBinary (*tree.createXml(), old);
+    }
+    ZygoteEqProcessor proc;
+    proc.setStateInformation (old.getData(), (int) old.getSize());
+    prepare (proc);
+    Hand h (proc);
+    auto& m = proc.getBandModel();
+    m.change (0, params::Field::Classic, 0.0);
+    m.closeUndoStep ("Update");
+    m.change (0, params::Field::Gain, 2.0);
+    m.closeUndoStep ("Gain");
+    m.change (0, params::Field::Steepness, 0.5);
+    m.closeUndoStep ("Ratio");
+    h.wait (0.02);
+    h.graph.undo();
+    CHECK (h.band (0).steepness == Approx (dsp::BandSettings {}.steepness));
+    CHECK (h.band (0).gainDb == Approx (2.0).margin (1.0e-4));
+    h.graph.undo();
+    h.graph.undo();
+    CHECK (h.band (0).classic);
+
+    // Points dragged anywhere, taken back: the state writes itself some time later, and the way forward is still there.
+    std::mt19937 rng (4);
+    std::uniform_real_distribution<float> any (-60.0f, 60.0f);
+    int lost = 0;
+    for (int i = 0; i < 40; ++i)
+    {
+        const auto p = h.graph.nodeAt (0);
+        h.pull (p, { std::clamp (p.x + any (rng), 100.0f, 1000.0f), std::clamp (p.y + any (rng), 100.0f, 560.0f) });
+        h.graph.undo();
+        (void) proc.getValueTreeState().copyState(); // what its timer does
+        lost += proc.getUndoManager().canRedo() ? 0 : 1;
+        h.graph.redo();
+    }
+    CHECK (lost == 0);
+}
+
+TEST_CASE ("Undo: the wheel on a point and then on the read-out are two steps", "[graph][detail]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    const int k = t.add (band (BandShape::Bell, 1000.0, 3.0, 1.0));
+    h.click (h.graph.nodeAt (k));
+    const auto q = h.hud (HudKind::Q);
+    h.wheel (q, 1.0f); // the value the read-out turned last
+    const int before = t.steps();
+    const auto p = h.graph.nodeAt (k);
+    h.move (p);
+    h.now += 0.03;
+    h.graph.mouseWheel (p, 1.0f, {});
+    h.move (q);
+    h.now += 0.10;
+    h.graph.mouseWheel (q, 1.0f, {});
+    h.wait (1.0);
+    CHECK (t.steps() == before + 2);
+}
+
+TEST_CASE ("The host never sees a gesture begin twice or end twice, whatever is chosen while the wheel still turns", "[graph][detail]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    t.add (band (BandShape::Bell, 1000.0, 3.0));
+    t.proc.selectSlot (1);
+    struct Watcher final : juce::AudioProcessorListener
+    {
+        std::map<int, int> open;
+        int wrong = 0;
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+        void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int index) override { wrong += open[index]++ != 0 ? 1 : 0; }
+        void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int index) override { wrong += --open[index] != 0 ? 1 : 0; }
+    } watcher;
+    t.proc.addListener (&watcher);
+    const std::function<void()> choices[] { [&] { t.proc.selectSlot (0); }, [&] { t.proc.getPresetManager().load (3); }, [&] { t.proc.copySlot (1, 0); }, [&] { t.proc.beginMorph(); t.proc.morphTo (0.4); t.proc.endMorph(); }, [&] { h.graph.undo(); } };
+    for (const auto& choose : choices)
+    {
+        const auto p = h.graph.nodeAt (0);
+        h.move (p);
+        h.graph.mouseWheel (p, 1.0f, {});
+        h.now += 0.1;
+        choose();
+        h.now += 0.05;
+        h.graph.mouseWheel (p, 1.0f, {});
+        h.wait (1.0);
+    }
+    t.proc.removeListener (&watcher);
+    CHECK (watcher.wrong == 0);
+    for (const auto& [index, count] : watcher.open)
+        CHECK (count == 0);
+}
+
+TEST_CASE ("A band of 0.7.0 keeps its dynamics until Update: no gesture changes them on the side", "[graph][detail][legacy]")
+{
+    auto b = moving (1000.0, -9.0, -30.0);
+    b.classic = true;
+    b.attackMs = 3.0;
+    b.releaseMs = 80.0;
+    {
+        // Double-click on its range, then Esc: nothing has happened.
+        Bench t;
+        auto& h = *t.hand;
+        const int k = t.add (b);
+        juce::String first;
+        h.graph.onType = [&] (juce::Rectangle<float>, juce::String s, std::function<void (juce::String)>) { first = s; };
+        h.click (h.graph.nodeAt (k));
+        h.wait (1.0);
+        h.doubleClick (h.hud (HudKind::Range));
+        CHECK (first.contains ("9"));
+        CHECK (h.band (k).classic);
+        CHECK (h.band (k).rangeDb == Approx (-9.0));
+        // On its threshold, wherever on the value the mouse is, although the row gets narrower after the first click.
+        for (const float part : { 0.15f, 0.5f, 0.85f })
+        {
+            h.wait (1.0);
+            first = {};
+            render::Pt p {};
+            for (const auto& i : h.state().hudItems)
+                if (i.kind == HudKind::Threshold)
+                    p = { h.state().hudBox.getX() + i.box.getX() + part * i.box.getWidth(), h.state().hudBox.getY() + i.box.getCentreY() };
+            h.doubleClick (p);
+            INFO ("at " << part << " of the value");
+            CHECK (first.contains ("30"));
+            CHECK (h.band (k).on);
+            CHECK (h.band (k).classic);
+            CHECK (h.band (k).rangeDb == Approx (-9.0));
+            CHECK (t.proc.getListening().mode == dsp::Listening::Mode::Off);
+        }
+    }
+    {
+        // The wheel takes the range through 0 and back in one turn.
+        Bench t;
+        auto& h = *t.hand;
+        auto small = b;
+        small.rangeDb = -1.0;
+        const int k = t.add (small);
+        const auto p = h.graph.nodeAt (k);
+        h.move (p, Hand::mods (false, false, true));
+        for (const float notch : { 1.0f, 1.0f, 1.0f, 1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f })
+        {
+            h.now += 0.05;
+            h.graph.mouseWheel (p, notch, Hand::mods (false, false, true));
+        }
+        h.wait (1.0);
+        CHECK (h.band (k).classic);
+    }
+    {
+        // Spectral needs the dynamics of today: the times set by hand come along.
+        Bench t;
+        auto& h = *t.hand;
+        const int k = t.add (b);
+        h.click (h.graph.nodeAt (k), {}, 'r');
+        h.click (h.wheelItem (WheelAction::Spectral));
+        CHECK (h.band (k).spectral != dsp::BandSpectral::Off);
+        CHECK_FALSE (h.band (k).classic);
+        CHECK_FALSE (h.band (k).autoTime);
+        CHECK (h.band (k).attackMs == Approx (3.0));
+    }
+}
+
+TEST_CASE ("A double-click on a button of the read-out is one click", "[graph][detail]")
+{
+    for (const auto kind : { HudKind::Shape, HudKind::Delete, HudKind::Update })
+        for (const float dx : { -6.0f, 0.0f, 6.0f })
+        {
+            Bench t;
+            auto& h = *t.hand;
+            auto b = moving (1000.0, -6.0);
+            b.classic = true;
+            const int k = t.add (b);
+            h.click (h.graph.nodeAt (k));
+            h.wait (1.0);
+            auto p = h.hud (kind);
+            p.x += dx;
+            h.doubleClick (p);
+            INFO ("button " << (int) kind << ", " << dx << " px beside its middle");
+            CHECK (h.state().wheel == (kind == HudKind::Shape));
+            CHECK (h.count() == (kind == HudKind::Delete ? 0 : 1));
+            if (kind != HudKind::Delete)
+            {
+                CHECK (h.band (k).on);
+                CHECK (h.band (k).shape == BandShape::Bell);
+                CHECK (h.band (k).placement == StereoMode::Stereo);
+                CHECK (h.band (k).spectral == dsp::BandSpectral::Off);
+                CHECK (h.band (k).classic == (kind != HudKind::Update));
+            }
+        }
+}
+
+TEST_CASE ("Switched on with a click and typed right after: Esc leaves the band as the click made it", "[graph][detail]")
+{
+    Bench t;
+    auto& h = *t.hand;
+    const int k = t.add (band (BandShape::Bell, 1000.0, 3.0));
+    juce::String first;
+    h.graph.onType = [&] (juce::Rectangle<float>, juce::String s, std::function<void (juce::String)>) { first = s; };
+    h.click (h.graph.nodeAt (k));
+    h.wait (1.0);
+    h.click (h.hud (HudKind::Range)); // Dynamic
+    const double range = h.band (k).rangeDb;
+    REQUIRE (range != 0.0);
+    h.now += 0.35;
+    h.doubleClick (h.hud (HudKind::Range));
+    CHECK (h.band (k).rangeDb == Approx (range));
+    CHECK (first.getDoubleValue() != 0.0);
+}
+
 // ---- a gesture and what happens meanwhile --------------------------------------------------------
 
 TEST_CASE ("A group that is dragged stays together, whatever happens to the selection", "[graph][detail][advice]")
@@ -420,6 +722,35 @@ TEST_CASE ("Pulling a side of a narrow band inwards makes its region narrower", 
     CHECK (ui::detectionRegion (h.band (k)).getEnd() < before);
 }
 
+TEST_CASE ("The open side of a shelf stays under the hand, also in a zoomed view", "[graph][detail][zone]")
+{
+    for (const auto shape : { BandShape::LowShelf, BandShape::HighShelf, BandShape::Tilt })
+        for (const bool high : { false, true })
+        {
+            Bench t;
+            auto& h = *t.hand;
+            auto b = moving (800.0, -10.0, -40.0, 0.7);
+            b.shape = shape;
+            const int k = t.add (b);
+            t.tone (800.0, 0.01, 20);
+            const auto axis = render::Pt { h.plane().x (800.0), h.plane().bottom() + 12.0f };
+            h.wheel (axis, 3.0f); // closer
+            REQUIRE (h.plane().lowHz > 25.0);
+            h.click (h.graph.nodeAt (k));
+            const float lift = h.state().options.lift (ui::detectionHz (h.band (k)));
+            const float middle = 0.5f * (h.plane().ySpectrum (-40.0 + lift) + h.plane().ySpectrum (-40.0 + ui::fullAbove (h.band (k), 1.0) + lift));
+            const auto span = ui::thresholdSpan (h.plane(), h.band (k));
+            const render::Pt from { high ? span.getEnd() : span.getStart(), middle }, to { from.x + (high ? -120.0f : 120.0f), middle };
+            h.move (h.graph.nodeAt (k));
+            h.move (from);
+            INFO (dsp::bandShapeName (shape) << (high ? ", upper side" : ", lower side"));
+            REQUIRE (h.state().hoverPart == (high ? Part::DetectHigh : Part::DetectLow));
+            h.pull (from, to);
+            const auto now = ui::thresholdSpan (h.plane(), h.band (k));
+            CHECK ((high ? now.getEnd() : now.getStart()) == Approx (to.x).margin (1.5));
+        }
+}
+
 TEST_CASE ("The zone never promises more than 30 dB", "[graph][detail][zone]")
 {
     auto b = moving (1000.0, -20.0);
@@ -563,6 +894,30 @@ TEST_CASE ("The hand takes the curve that is drawn: a proposal, a band that move
     const double low = d.scene.drawnCurveDb (1350.0);
     REQUIRE (low < -2.0);
     CHECK (t.under (h.at (1350.0, low)) == Part::Curve); // the bright line
+
+    // A band that only moves, and only on the sides: its line is not part of the curve at rest.
+    h.graph.clearAll();
+    auto side = moving (1000.0, -10.0, -60.0);
+    side.placement = StereoMode::Side;
+    t.add (side);
+    juce::MidiBuffer midi;
+    for (int block = 0; block < 60; ++block)
+    {
+        for (int i = 0; i < 512; ++i)
+        {
+            const auto v = (float) (0.3 * std::sin (dsp::kTwoPi * 1000.0 * (block * 512 + i) / 48000.0));
+            t.buffer.setSample (0, i, v);
+            t.buffer.setSample (1, i, -v);
+        }
+        t.proc.processBlock (t.buffer, midi);
+    }
+    h.graph.deselect();
+    REQUIRE (t.proc.getMeters().bandGainDb[0].load() < -5.0f);
+    dsp::BandDesign now;
+    dsp::designBand (side, t.proc.getMeters().bandGainDb[0].load(), side.q, 48000.0, now);
+    const double moved = 10.0 * std::log10 (now.digitalPower (dsp::BiquadCoefficients::sinHalfSquared (dsp::kTwoPi * 1350.0 / 48000.0)));
+    REQUIRE (moved < -2.0);
+    CHECK (t.under (h.at (1350.0, moved)) == Part::Curve);
 }
 
 TEST_CASE ("Assist: a corrected mark does not come back, and a proposal takes the marks away", "[graph][detail][advice]")
@@ -610,6 +965,73 @@ TEST_CASE ("Assist looks when there is something new, not again and again at the
     h.wait (12.0);
     CHECK (t.proc.getAdvice().running() != AdviceService::Job::None);
     t.finishJob();
+}
+
+TEST_CASE ("Assist: off and on again shows the marks although nothing plays; another strength of the curve is something new", "[graph][detail][advice]")
+{
+    Bench t (true);
+    auto& h = *t.hand;
+    h.graph.setAssist (true);
+    t.listen (rumblingVoice());
+    h.wait (3.0);
+    t.finishJob();
+    const auto marks = h.state().marks.size();
+    REQUIRE (marks > 0);
+    h.graph.setAssist (false);
+    CHECK (h.state().marks.empty());
+    h.graph.setAssist (true);
+    h.wait (3.0);
+    t.finishJob();
+    CHECK (h.state().marks.size() == marks);
+    h.wait (20.0);
+    REQUIRE (t.proc.getAdvice().running() == AdviceService::Job::None);
+    setParam (t.proc, params::id::scale, 0.5);
+    h.wait (3.0);
+    CHECK (t.proc.getAdvice().running() == AdviceService::Job::Look);
+    t.finishJob();
+}
+
+TEST_CASE ("Assist does not wait longer because its answer waited for the hand", "[graph][detail][advice]")
+{
+    Bench t (true);
+    auto& h = *t.hand;
+    h.graph.setAssist (true);
+    const int k = t.add (band (BandShape::Bell, 3000.0, 1.0));
+    t.listen (rumblingVoice());
+    const auto p = h.graph.nodeAt (k);
+    h.press (p);
+    h.drag (p, { p.x + 20.0f, p.y });
+    h.wait (3.0); // the look starts, and its answer comes while the point is held
+    t.proc.getAdvice().wait();
+    for (int i = 0; i < 100; ++i)
+        h.wait (0.1);
+    h.release ({ p.x + 20.0f, p.y });
+    h.wait (0.05);
+    t.listen (sine (9600, 300.0, 48000.0, 0.05));
+    h.wait (3.0);
+    CHECK (t.proc.getAdvice().running() == AdviceService::Job::Look);
+    t.finishJob();
+}
+
+TEST_CASE ("The first question of a comparison plays the sound the mouse is waiting on", "[graph][detail][advice]")
+{
+    Bench t (true);
+    auto& h = *t.hand;
+    t.listen (rumblingVoice());
+    h.graph.askDuel();
+    t.finishJob();
+    REQUIRE (h.state().offer.duel);
+    const auto b = t.button (GraphOffer::Action::B);
+    h.graph.closeOffer();
+    h.wait (0.1);
+    h.move (b);
+    h.graph.askDuel();
+    t.finishJob();
+    REQUIRE (h.state().offer.duel);
+    REQUIRE (h.state().offer.hotButton >= 0);
+    for (std::size_t i = 0; i < h.state().offer.buttons.size(); ++i)
+        if (const auto& x = h.state().offer.buttons[i]; x.action == GraphOffer::Action::A || x.action == GraphOffer::Action::B)
+            CHECK (x.on == ((int) i == h.state().offer.hotButton));
 }
 
 TEST_CASE ("No place left: the plug-in says so, before and after", "[graph][detail][advice]")

@@ -32,8 +32,8 @@ Quello che si vede è quello che si sente. Criteri di accettazione:
 - **Kernel SIMD**: AVX2, SSE2 e scalare danno gli stessi bit.
 
 - **Una prova per ogni difetto trovato.** Prima della 0.8.0 tre revisioni indipendenti hanno cercato errori con programmi di misura
-  propri; ogni difetto è diventato una prova che falliva: `DynamicsDetailTests.cpp`, `GraphDetailTests.cpp`, `AdviceTests.cpp`
-  (`[detail]`).
+  propri, e una quarta ha cercato quelli portati dalle correzioni; ogni difetto è diventato una prova che falliva:
+  `DynamicsDetailTests.cpp`, `GraphDetailTests.cpp`, `AdviceTests.cpp` (`[detail]`).
 
 ## 4. Preset
 

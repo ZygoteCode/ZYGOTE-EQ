@@ -93,17 +93,25 @@ void GraphScene::drawOffer (double now, double dt, const GraphState& s)
         moving = true;
 
     // The proposed bands: a dashed ring that turns, what it is about next to it.
+    constexpr float kRing = 17.5f; // the largest a ring gets: the words do not move with its beat
+    const auto pointOf = [this] (dsp::BandSettings b) {
+        b.gainDb *= shownParameters.scale;
+        return Pt { std::clamp (plane.x (b.frequency), plane.left + 6.0f, plane.right() - 6.0f), std::clamp (plane.y (pointLevelDb (b)), plane.top + 3.0f, plane.bottom() - 3.0f) };
+    };
     std::vector<juce::Rectangle<float>> taken { o.box.expanded (6.0f) };
+    for (const auto& item : o.items)
+    {
+        const auto at = pointOf (item.band);
+        taken.push_back ({ at.x - kRing, at.y - kRing, 2.0f * kRing, 2.0f * kRing });
+    }
     const auto free = [&] (juce::Rectangle<float> r) {
         return r.getY() > plane.top + 26.0f && r.getBottom() < plane.bottom() - 2.0f && std::none_of (taken.begin(), taken.end(), [&r] (const auto& t) { return t.intersects (r); });
     };
     for (std::size_t i = 0; i < o.items.size(); ++i)
     {
         const auto& item = o.items[i];
-        auto b = item.band;
-        b.gainDb *= shownParameters.scale;
-        const Pt at { std::clamp (plane.x (b.frequency), plane.left + 6.0f, plane.right() - 6.0f), std::clamp (plane.y (pointLevelDb (b)), plane.top + 3.0f, plane.bottom() - 3.0f) };
-        const auto c = colourAt (b.frequency);
+        const auto at = pointOf (item.band);
+        const auto c = colourAt (item.band.frequency);
         const bool hot = (int) i == o.hotItem, heard = item.kept && o.after;
         const float strength = a * (item.kept ? 1.0f : 0.45f), r = 15.0f + (heard ? 1.6f * beat : 0.0f) + (hot ? 2.5f : 0.0f);
         d.softLight (at, r * 1.9f, c.alpha ((heard ? 0.42f : 0.16f) * strength));
@@ -116,13 +124,21 @@ void GraphScene::drawOffer (double now, double dt, const GraphState& s)
             d.ring (at, r + 4.0f, 1.2f, kWhite.alpha (0.8f * a));
 
         const float w = std::max (d.textWidth (Font::Small, item.title), hot ? d.textWidth (Font::Small, item.detail) : 0.0f), h = hot ? 31.0f : 16.0f;
+        // Above it, below it, beside it, then further away: the first place that covers no point and no other words.
         juce::Rectangle<float> label;
-        for (const float shift : { -r - 7.0f - h, r + 7.0f, -r - 25.0f - h, r + 25.0f, -r - 43.0f - h, r + 43.0f, -r - 61.0f - h, r + 61.0f })
+        const auto fits = [&] (float x, float y) {
+            label = { std::clamp (x, plane.left + 6.0f, std::max (plane.left + 6.0f, plane.right() - w - 6.0f)), y, w, h };
+            return free (label.expanded (4.0f, 1.0f));
+        };
+        bool found = false;
+        for (const float away : { kRing + 6.0f, kRing + 24.0f, kRing + 42.0f, kRing + 60.0f })
         {
-            label = { std::clamp (at.x - 0.5f * w, plane.left + 6.0f, std::max (plane.left + 6.0f, plane.right() - w - 6.0f)), at.y + shift, w, h };
-            if (free (label))
+            found = fits (at.x - 0.5f * w, at.y - away - h) || fits (at.x - 0.5f * w, at.y + away) || (away < kRing + 10.0f && (fits (at.x + away, at.y - 0.5f * h) || fits (at.x - away - w, at.y - 0.5f * h)));
+            if (found)
                 break;
         }
+        if (! found)
+            (void) fits (at.x - 0.5f * w, at.y - kRing - 6.0f - h);
         taken.push_back (label.expanded (5.0f, 1.0f));
         if (hot)
             g.roundedRect (label.getX() - 9.0f, label.getY() - 5.0f, w + 18.0f, h + 9.0f, 8.0f, kGlassTop.alpha (a), kGlassBottom.alpha (a));

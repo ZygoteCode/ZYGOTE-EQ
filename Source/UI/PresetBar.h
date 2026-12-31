@@ -12,6 +12,7 @@ class PresetBar final : public juce::Component
 {
 public:
     PresetBar (presets::PresetManager& manager, juce::AudioProcessorValueTreeState& state);
+    ~PresetBar() override;
 
     void resized() override;
 
@@ -39,6 +40,9 @@ private:
     juce::String shownName;
     bool modified = false;
     double wheelSteps = 0.0;
+    // Windows that ask or tell something: they go with the bar.
+    juce::Component::SafePointer<juce::AlertWindow> nameWindow;
+    juce::ScopedMessageBox message;
 };
 
 } // namespace zygote::eq::ui

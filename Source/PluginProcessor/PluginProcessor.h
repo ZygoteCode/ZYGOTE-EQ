@@ -254,7 +254,7 @@ private:
     /** An offline render plays what the session holds, not a proposal that waits for an answer. */
     [[nodiscard]] bool isPreviewHeard() const noexcept { return previewOn.load (std::memory_order_acquire) && ! isNonRealtime(); }
 
-    juce::UndoManager undoManager;
+    juce::UndoManager undoManager { 8000000, 200 }; // a slot or a preset is hundreds of values: with the usual 30000 units they would push everything else out
     juce::AudioProcessorValueTreeState state;
     params::ParameterReader reader;
     params::BandModel model;
@@ -298,6 +298,16 @@ private:
 
     std::array<juce::ValueTree, kNumSlots> slots;
     int activeSlot = 0;
+    /** What the values of the parameters do not say: taken back and done again together with them. */
+    struct SlotState
+    {
+        std::array<juce::ValueTree, kNumSlots> slots;
+        int active = 0;
+        bool blend = false;
+    };
+    SlotState morphFrom;
+    [[nodiscard]] SlotState slotState() const { return { slots, activeSlot, liveIsBlend.load() }; }
+    void rememberSlots (const SlotState& from);
     std::atomic<bool> levelMatched { false };
     bool morphing = false;
     double morphPosition = 0.0;

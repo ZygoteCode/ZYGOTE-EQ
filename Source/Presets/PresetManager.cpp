@@ -268,7 +268,7 @@ void PresetManager::refresh()
 }
 
 //==================================================================================================
-juce::Result PresetManager::applyJson (const juce::String& text, const juce::String& displayName)
+juce::Result PresetManager::applyJson (const juce::String& text, const juce::String& displayName, bool asStep)
 {
     PresetInfo info;
     PresetContent content;
@@ -279,7 +279,8 @@ juce::Result PresetManager::applyJson (const juce::String& text, const juce::Str
     // Everything a curve consists of is set: values missing from the file revert to defaults, so a preset always
     // produces the same sound regardless of the previous state. Session settings (bypass, phase mode, FIR length,
     // gain compensation) are never touched.
-    model.closeUndoStep ({});
+    if (asStep)
+        model.closeUndoStep ({});
     for (const auto& pid : curveParameters())
     {
         auto* p = state.getParameter (pid);
@@ -299,17 +300,18 @@ juce::Result PresetManager::applyJson (const juce::String& text, const juce::Str
     }
     model.replaceAll (content.bands);
     setCurrentName (displayName.isNotEmpty() ? displayName : info.name);
-    model.closeUndoStep ("Preset: " + getCurrentName());
+    if (asStep)
+        model.closeUndoStep ("Preset: " + getCurrentName());
     return juce::Result::ok();
 }
 
-bool PresetManager::load (int index)
+bool PresetManager::load (int index, bool asStep)
 {
     if (index < 0 || index >= (int) presets.size())
         return false;
     const auto& p = presets[(size_t) index];
     const auto text = p.factory ? p.json : p.file.loadFileAsString();
-    return applyJson (text, p.name).wasOk();
+    return applyJson (text, p.name, asStep).wasOk();
 }
 
 bool PresetManager::loadNext (int direction)

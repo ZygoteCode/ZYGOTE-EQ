@@ -26,9 +26,11 @@ Il filtro statico di guadagno G è seguito da un secondo filtro **della stessa f
 all'intervallo R. Due campane uguali di guadagni G e d valgono G + d al centro e metà ai bordi, come una campana sola di
 guadagno G + d. Ogni banda è un filtro in serie, quindi due bande dinamiche vicine si sommano in dB come le statiche.
 
-Il filtro mobile viene da una tabella di 33 progetti tra 0 e R, interpolata; si ricalcola ogni 32 campioni e in mezzo i
-coefficienti scorrono in linea retta. Dove due progetti vicini hanno sezioni molto diverse (shelf e tilt verso l'alto) non si
-interpola: si progetta il guadagno di quel momento, che è quello che il grafico disegna. Resta stabile perché lo stato della SVF
+Il filtro mobile viene da una tabella di 33 progetti tra 0 e il primo multiplo di 6 dB oltre R, interpolata; si ricalcola ogni 32
+campioni e in mezzo i coefficienti scorrono in linea retta. Dove due progetti vicini hanno sezioni diverse (shelf e tilt, verso l'alto
+e vicino a 0 dB) non si interpola: si progetta il guadagno di quel momento, che è quello che il grafico disegna. A certi guadagni
+l'adattamento delle sezioni passa da una soluzione a un'altra che suona uguale ma ha coefficienti lontani: farlo in un passo sarebbe un
+clic (fino a −38 dBFS), quindi i coefficienti ci arrivano in qualche passo. Resta stabile perché lo stato della SVF
 trapezoidale è affine nei suoi coefficienti e non espansivo in ogni progetto, quindi anche tra due progetti. Una banda tornata a
 riposo è un passaggio esatto, bit per bit.
 
@@ -57,7 +59,8 @@ side-chain. L'inviluppo di potenza ha un polo di 1.5 Q / f secondi, tra 0.3 e 60
 
 **L'inizio.** Un filtro che si accende in mezzo a un suono forte legge per un attimo anche quello che non è suo. Quando una banda si
 accende o cambia forma, posizione, ingresso, soglia o regione, il rivelatore riparte da zero e, finché non ha dimenticato come è
-cominciato (10–200 ms secondo i suoi filtri), la banda non agisce. Niente si muove solo perché è cominciato.
+cominciato (10–200 ms secondo i suoi filtri), la banda **resta com'è**. Lo stesso quando cambia la latenza (un'altra fase, un FIR più
+lungo): il rivelatore si trova a leggere un altro momento da un campione all'altro. Niente si muove solo perché è cominciato.
 
 ## 4. Quando e quanto agisce
 
@@ -73,13 +76,15 @@ ascoltata), con medie e covarianze che scorrono su 5 secondi:
 
 Quando tutto diventa più forte sale anche l'atteso, e la banda sta ferma; una sibilante o una nota che rimbomba, dove sale solo
 quella regione, supera l'atteso. σ adatta la soglia a una traccia compressa come a una selvaggia. Mezzo secondo di evidenza
-fittizia (β 0.5, σ 4 dB) rende sensato anche il primo istante.
+fittizia (β 0.5, σ 4 dB) rende sensati anche i primi istanti. I primi 0.15 secondi di suono si ascoltano soltanto, e finché si sa così
+poco un livello molto più forte prende il posto di quello imparato: un suono che attacca non è un'impennata rispetto al proprio inizio.
 
 **Le pause e gli attacchi** sono il punto difficile: le ottave basse ci mettono più di quelle alte ad arrivare, e all'inizio di una
 parola il resto sembra ancora in silenzio, quindi la banda sembra di troppo. Per questo le ottave del resto salgono in un millisecondo
 e scendono in due periodi; quelle più di tre ottave e mezza sotto la banda non contano; per i primi 40 ms dopo una pausa la soglia non
 scende sotto il livello che la banda ha **di solito**, poi sempre meno (400 dB al secondo). Mentre il suono si spegne non si impara: serve
-che l'insieme stia entro 20 dB dal suo forte recente, seguito in 5 ms, e le ottave entro 35.
+che l'insieme stia entro 20 dB dal suo forte recente, seguito in 5 ms, e le ottave entro 35. Quel "forte recente" si dimentica di 1.5
+dB al secondo: anche dieci secondi di pausa con il rumore della stanza restano una pausa.
 
 Quando la mano sposta la banda, quello che ha imparato altrove conta per 0.3 secondi.
 **Offset** è quanto la mano alza o abbassa questa soglia: resta automatica.
@@ -92,7 +97,8 @@ Per le campane: il livello della banda ascoltata con Q doppio meno la potenza me
     I(Q) ∝ ∫ (1 + 4 Q² sinh² x)⁻² dx,   correzione = 10 log10 (I(0.6436 Q) / I(1.2872 Q))
 
 I due lati contano finché stanno dove c'è suono, tra 30 Hz e 16 kHz; nella mezza ottava prima di questi estremi un lato cede il
-posto all'altro. Così il confronto è lo stesso a ogni frequenza di campionamento e fino ai bordi dello spettro.
+posto all'altro (e una banda così larga che escono tutti e due torna, un poco per volta, a tenerli agli estremi). Così il confronto è lo
+stesso a ogni frequenza di campionamento e fino ai bordi dello spettro.
 
 La soglia è di quanto deve sporgere, tra −24 e 24 dB, a qualunque livello d'ingresso. Una soglia negativa fa agire la banda
 sempre, tranne quando manca: serve ai rinforzi che spariscono. Per le altre forme *Relative* è come *Automatic* con la distanza
@@ -136,7 +142,8 @@ frequenze che sporgono**, ognuna per conto suo. Il resto della banda resta bit p
 Dodici canali per ottava, sulle note temperate: 440 Hz è uno di loro, il primo sta a 19.4 Hz e l'ultimo a 19.9 kHz. Ogni canale è un
 risonatore complesso sul segnale analitico, due poli uguali, largo un dodicesimo d'ottava a −3 dB; la sua potenza si liscia su 40
 periodi (5–250 ms). Un tono a metà strada tra due canali leggerebbe 3 dB in meno su tutti e due: dai vicini si riconosce che è un
-tono solo e il livello torna al suo posto, così ogni nota conta uguale. A ogni passo di controllo ogni canale si
+tono solo e il livello torna al suo posto, così ogni nota conta uguale. Un canale che si aggiunge conta, per sé e per i vicini, dopo 25
+periodi (10–300 ms): prima sente ancora il proprio inizio. A ogni passo di controllo ogni canale si
 confronta con il suo **intorno**: la potenza media dell'ottava per lato, senza i due canali vicini. Così un parziale si misura con
 gli altri parziali, non con le valli in mezzo.
 
@@ -193,7 +200,7 @@ Le prove sono in `Tests/Unit/DynamicBandsTests.cpp`, `DynamicsDetailTests.cpp` e
 | prova | risultato |
 |---|---|
 | suono contro curva disegnata, plug-in intero: bande dinamiche intere e spettrali insieme a taglio e shelf, in latenza zero, fase naturale e lineare, sette toni | entro 0.05 dB |
-| una banda intera ferma a metà del suo movimento: 180 impostazioni a caso (campane, shelf, tilt, da 6 a 48 dB per ottava, 60 Hz–15 kHz; 44.1, 48 e 96 kHz), ascoltate da 25 Hz a 20 kHz | entro 0.02 dB dalla curva disegnata |
+| una banda intera ferma a metà del suo movimento: 180 impostazioni a caso (campane, shelf, tilt, da 6 a 48 dB per ottava, 60 Hz–15 kHz, intervalli fino a 30 dB; 44.1, 48 e 96 kHz), ascoltate da 25 Hz a 20 kHz | entro 0.01 dB dalla curva disegnata |
 | risposta delle bande spettrali contro quella che il grafico disegna, 44.1, 48 e 96 kHz | entro 0.03 dB |
 | regione intera sopra la soglia, intervalli −28, −8, +5 dB, tre larghezze | l'intervallo, tra 0 e −3 % |
 | legge del guadagno su un tono fermo, 60 Hz–12 kHz, sei livelli | entro 0.08 dB; il livello letto entro 0.1 dB |
@@ -205,8 +212,10 @@ Le prove sono in `Tests/Unit/DynamicBandsTests.cpp`, `DynamicsDetailTests.cpp` e
 | ritorno entro 2.5 dB dopo un colpo di 30 ms / dopo 1.5 s | 55 ms / 220 ms |
 | primi 5 ms di un attacco sopra il livello a regime, latenza zero / fase lineare | 6.3 dB / 0.9 dB |
 | rumore rosa a scatti di mezzo secondo, sette bande automatiche: movimento medio nei primi 50 ms dopo ogni pausa | al più 0.25 dB (0.7.0: fino a 2.6 dB) |
-| accendere una banda, spostarla di colpo, cambiarle forma, posizione, soglia, regione o ingresso mentre suona altro | non si muove (meno di 0.02 dB) |
+| lo stesso dal primo campione, dopo 25 s di silenzio, dopo 8 s con il solo rumore della stanza, in ogni fase | sotto 0.9 dB (0.7.0 e le prime versioni di questa: 3–7 dB) |
+| accendere una banda, spostarla di colpo, cambiarle forma, posizione, soglia, regione o ingresso mentre suona altro; cambiare fase o lunghezza del FIR | non si muove (meno di 0.05 dB) |
 | quindici cambiamenti mentre la banda agisce su un tono grave a −6 dBFS: il millisecondo più forte sopra 2 kHz | −76 dBFS o meno |
+| una banda che passa piano per tutto il suo intervallo sopra un tono pulito: 98 campane, shelf e tilt, compresi i due casi peggiori | −66 dBFS o meno |
 | *Relative* su rumore rosa, 72 casi da 40 Hz a 15 kHz, da 44.1 a 192 kHz | legge zero entro 0.45 dB |
 | banda spettrale: lo stesso tono in ogni posto tra due canali | si muove uguale entro 0.55 dB (1/12), 0.35 (1/6 e 1/3) |
 | riposo; silenzio | passaggio esatto bit per bit; mai attivata |

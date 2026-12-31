@@ -254,6 +254,7 @@ private:
     std::array<bool, 2> analyticLive { false, false };
     std::array<std::vector<double>, kMaxChannels> inDelay; // the input after its gain
     int maxLookAhead = 0, watchedBand = -1;
+    int heardLatency = -1; // of the FIR the detectors read their input for; -1: not yet, after a reset
     Saturator character;
 
     // Gain compensation.

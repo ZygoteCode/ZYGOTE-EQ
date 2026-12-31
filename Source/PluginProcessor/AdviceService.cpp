@@ -18,7 +18,7 @@ namespace
     constexpr double kForgetAfter = 60.0;       // seconds with the editor closed: what was heard before is another matter
     constexpr const char* kExtension = ".json";
 
-    juce::String fileNameFor (const juce::String& name) { return juce::File::createLegalFileName (name.trim()).substring (0, 60).trim(); }
+    juce::String fileNameFor (const juce::String& name) { return juce::File::createLegalFileName (name.trim()).trimCharactersAtStart (". ").substring (0, 60).trim(); }
     double seconds() { return 1.0e-3 * juce::Time::getMillisecondCounterHiRes(); }
 
     /** All of it or nothing: a disk that is full, or a file somebody holds, leaves the old one as it was. */
@@ -384,7 +384,8 @@ juce::StringArray AdviceService::signatures()
 {
     juce::StringArray names;
     for (const auto& f : folder().findChildFiles (juce::File::findFiles, false, juce::String ("*") + kExtension))
-        names.add (f.getFileNameWithoutExtension());
+        if (! f.getFileName().startsWithChar ('.')) // half written, by somebody who was interrupted
+            names.add (f.getFileNameWithoutExtension());
     names.sortNatural();
     return names;
 }

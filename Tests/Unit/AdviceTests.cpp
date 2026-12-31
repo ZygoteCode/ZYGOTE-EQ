@@ -641,3 +641,79 @@ TEST_CASE ("Duel: the curve found meets the untouched sound twice, and has to wi
     REQUIRE_FALSE (early.finished());
     CHECK_FALSE (Duel::bands (early.result()).empty());
 }
+
+TEST_CASE ("The adviser takes no bass that is played for a rumble, and finds the rumble under a melody", "[advice][advisor][detail]")
+{
+    // Mono: a melody that changes its note every 0.45 s; under it a held note, plucked notes, or a rumble.
+    const int n = 48000 * 14;
+    std::vector<float> melody ((std::size_t) n);
+    constexpr double kMelody[] { 329.63, 392.0, 440.0, 493.88, 392.0, 587.33, 523.25, 440.0 }, kBass[] { 55.0, 73.42, 82.41, 65.41 };
+    double phase = 0.0;
+    for (int i = 0; i < n; ++i)
+    {
+        const double t = i / kRate, in = std::fmod (t, 0.45), envelope = std::min (in / 0.01, 1.0) * std::exp (-1.5 * in);
+        phase += kTwoPi * kMelody[(int) (t / 0.45) % 8] / kRate;
+        for (int h = 1; h <= 8; ++h)
+            melody[(std::size_t) i] += (float) (0.12 * envelope / h * std::sin (h * phase));
+    }
+    const auto harmonics = [] (double x) { return std::sin (x) + 0.5 * std::sin (2.0 * x) + 0.25 * std::sin (3.0 * x); };
+    for (const double hz : { 41.2, 55.0, 73.42, 82.41 })
+    {
+        auto x = melody;
+        for (int i = 0; i < n; ++i)
+            x[(std::size_t) i] += (float) (0.15 * harmonics (kTwoPi * hz * i / kRate));
+        const auto a = advise (x);
+        INFO ("a note held at " << hz << " Hz: " << describe (a));
+        CHECK (find (a, AdviceItem::Kind::Tone) == nullptr);
+        const auto* cut = find (a, AdviceItem::Kind::LowCut);
+        CHECK ((cut == nullptr || cut->band.frequency < 0.75 * hz));
+    }
+    {
+        auto x = melody;
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = i / kRate, in = std::fmod (t, 0.45);
+            x[(std::size_t) i] += (float) (0.25 * std::min (in / 0.008, 1.0) * std::exp (-3.0 * in) * harmonics (kTwoPi * kBass[(int) (t / 0.9) % 4] * in));
+        }
+        const auto a = advise (x);
+        INFO ("plucked notes: " << describe (a));
+        CHECK (find (a, AdviceItem::Kind::Tone) == nullptr);
+        const auto* cut = find (a, AdviceItem::Kind::LowCut);
+        CHECK ((cut == nullptr || cut->band.frequency < 45.0));
+    }
+    {
+        auto x = melody;
+        std::mt19937 rng (5);
+        std::normal_distribution<double> g;
+        double y1 = 0.0, y2 = 0.0;
+        for (auto& v : x)
+        {
+            y1 += 0.004 * (g (rng) - y1);
+            y2 += 0.004 * (y1 - y2);
+            v += (float) (2.0 * y2);
+        }
+        const auto a = advise (x);
+        INFO ("a rumble: " << describe (a));
+        const auto* cut = find (a, AdviceItem::Kind::LowCut);
+        REQUIRE (cut != nullptr);
+        CHECK (cut->band.frequency > 70.0);
+    }
+}
+
+TEST_CASE ("The adviser keeps the remedy of a hard S beside that of a hum, wherever the hum falls between its bands", "[advice][advisor][detail]")
+{
+    const auto hard = talking (16.0, 7, 0.7);
+    for (const double hz : { 199.2, 202.1, 999.0, 1002.0 })
+    {
+        auto x = hard;
+        for (std::size_t i = 0; i < x.size(); ++i)
+            x[i] += (float) (0.02 * std::sin (kTwoPi * hz * (double) i / kRate));
+        const auto a = advise (x);
+        INFO (hz << " Hz: " << describe (a) << ", from " << a.before << " to " << a.after);
+        CHECK (find (a, AdviceItem::Kind::Tone) != nullptr);
+        const auto* s = find (a, AdviceItem::Kind::Surge);
+        REQUIRE (s != nullptr);
+        CHECK (s->solved > 0.4);
+        CHECK (a.after < a.before);
+    }
+}

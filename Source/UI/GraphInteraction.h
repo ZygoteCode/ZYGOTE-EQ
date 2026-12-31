@@ -44,6 +44,9 @@ public:
     bool keyPressed (const juce::KeyPress& key);
     [[nodiscard]] juce::MouseCursor::StandardCursorType cursor() const noexcept;
 
+    /** The click before did its work there and then: the second one of a double-click has nothing to do. */
+    [[nodiscard]] bool isUsedUp (Pt p) const { return clock() - usedUpAt < 0.7 && std::hypot (p.x - usedUpPlace.x, p.y - usedUpPlace.y) < 6.0f; }
+
     /** About 60 times a second: follows the parameters, places the read-out, refreshes the findings. */
     void tick();
 
@@ -191,6 +194,9 @@ private:
     void swapQuietAndLoud (const std::vector<int>& which);
     void useNewDynamics (const std::vector<int>& which);
     void renew (int band);
+    void useUp(); // this click has done its work
+    /** The second click of a double-click belongs to the value of the first one, also when the row has moved under the mouse. */
+    [[nodiscard]] int sameValue (Pt p, int item) const;
     void cycleListening (int band);
     void changeInput (double db);
     // Advice.
@@ -237,10 +243,14 @@ private:
     bool moved = false, altLock = false, altHorizontal = true, selectedOnPress = false, created = false, pressAlt = false, pressCtrl = false, pressShift = false;
     int primary = -1, dragBand = -1, dragItem = -1;
     std::vector<int> group;                       // the bands a drag moves: chosen when it begins
-    HudKind dragKind = HudKind::Frequency, wheelKind = HudKind::Frequency;
-    std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands> clickedBefore, lookedOn;
+    HudKind dragKind = HudKind::Frequency, wheelKind = HudKind::Frequency, clickedKind = HudKind::Frequency;
+    bool hudTurns = false; // the open turn of the wheel is one on the read-out
+    std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands> clickedBefore, clickedEarlier; // before the last click on the read-out, and before the one before it
+    Pt clickedPlace;
+    dsp::EqParameters lookedOn;
     double clickedAt = -10.0, usedUpAt = -10.0; // usedUpAt: a click that did its work there and then; its double-click must not fall through
     std::uint64_t lookedAt = ~0ull;
+    Pt usedUpPlace;
     bool staleLook = false;
     dsp::EqDesign heard;                          // while a proposal plays
     Hit hover;
@@ -268,7 +278,7 @@ private:
     std::vector<GraphMark> findings;
     GraphMark peak;
     bool peakOn = false;
-    double nextFindings = 0.0, lookBegan = 0.0;
+    double nextFindings = 0.0, lookBegan = 0.0, lookTook = 0.0;
 };
 
 } // namespace zygote::eq::ui

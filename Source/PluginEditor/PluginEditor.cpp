@@ -839,10 +839,8 @@ void ZygoteEqEditor::updateMasking()
         setMaskingTarget (0);
         return;
     }
-    if (! other.hasSpectrum)
-        return;
     const double now = juce::Time::getMillisecondCounterHiRes() * 1.0e-3;
-    if (now - other.updated > 1.5)
+    if (! other.hasSpectrum || now - other.updated > 1.5)
     {
         view.interaction().setExternalSpectrum (other.name, {}, {}, {}); // that track has stopped
         return;

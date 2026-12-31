@@ -37,6 +37,7 @@ void PresetBrowser::open()
             before.push_back ({ r, r->getValue(), state.getRawParameterValue (r->getParameterID())->load() });
     nameBefore = manager.getCurrentName();
     previewed = -1;
+    manager.closeStep ({});
     rebuildTags();
     refilter();
     search.grabKeyboardFocus();
@@ -147,7 +148,7 @@ void PresetBrowser::preview (int row)
         return;
     }
     previewed = shown[(size_t) row];
-    manager.load (previewed);
+    manager.load (previewed, false);
     repaint (detailArea);
 }
 
@@ -155,6 +156,8 @@ void PresetBrowser::commit()
 {
     if (previewed < 0 && list.getSelectedRow() >= 0)
         preview (list.getSelectedRow());
+    if (previewed >= 0)
+        manager.closeStep ("Preset: " + manager.getCurrentName());
     previewed = -1;
     before.clear();
     if (onClose)
@@ -163,6 +166,8 @@ void PresetBrowser::commit()
 
 void PresetBrowser::cancel()
 {
+    if (previewed >= 0)
+        manager.dropStep(); // what was only listened to is no step of the history
     if (previewed >= 0)
         for (auto& saved : before)
         {
@@ -175,6 +180,7 @@ void PresetBrowser::cancel()
             // Exactly the value it had (a skewed range can move a normalised round trip by one ulp).
             state.getRawParameterValue (saved.parameter->getParameterID())->store (saved.raw);
         }
+    manager.closeStep ("Presets heard"); // (a step only if something was changed by hand meanwhile)
     previewed = -1;
     before.clear();
     if (onClose)

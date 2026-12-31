@@ -138,7 +138,10 @@ void GraphInteraction::learnSignature (const juce::String& name, const juce::Str
 {
     closeOffer();
     if (! processor.getAdvice().learn (name, files))
+    {
+        setNotice ("A sound cannot have this name", 2.6);
         return;
+    }
     showOffer ("Listening to " + count (files.size(), "track"), {}, {}, 0.0);
     s.offer.progress = 0.0f;
     placeOffer();
@@ -172,6 +175,8 @@ void GraphInteraction::showSignature (const juce::String& name)
 void GraphInteraction::followAdvice()
 {
     auto& service = processor.getAdvice();
+    if (service.running() == AdviceService::Job::Look)
+        lookTook = clock() - lookBegan;
     if (service.running() != AdviceService::Job::None)
     {
         if (const float p = service.progress(); s.offer.on && s.offer.progress >= 0.0f && std::abs (p - s.offer.progress) > 0.004f)
@@ -185,7 +190,7 @@ void GraphInteraction::followAdvice()
     {
         if (r->job == AdviceService::Job::Look)
         {
-            nextFindings = std::max (nextFindings, clock() + 10.0 * (clock() - lookBegan)); // on a slow computer less often
+            nextFindings = std::max (nextFindings, clock() + 10.0 * lookTook); // on a slow computer less often
             if (std::exchange (staleLook, false))
                 nextFindings = 0.0;
             else
@@ -240,13 +245,13 @@ void GraphInteraction::updateFindings (double t)
         return;
     nextFindings = t + kEvery;
     const auto pieces = processor.getAdvice().piecesHeard();
-    if (pieces == lookedAt && lookedOn == now.bands)
+    if (pieces == lookedAt && lookedOn.bands == now.bands && lookedOn.scale == now.scale && lookedOn.model == now.model && lookedOn.inputGainDb == now.inputGainDb)
         return; // the same sound through the same bands
     if (processor.getAdvice().look())
     {
         lookBegan = t;
         lookedAt = pieces;
-        lookedOn = now.bands;
+        lookedOn = now;
     }
 }
 
@@ -350,6 +355,7 @@ void GraphInteraction::showOffer (juce::String title, juce::String detail, std::
         setSketchMode (false);
     s.offer = {};
     s.offer.on = true;
+    s.noticeUntil = 0.0; // what was said before is said in its place
     s.offer.title = std::move (title);
     s.offer.detail = std::move (detail);
     s.offer.items = std::move (items);
@@ -595,6 +601,7 @@ void GraphInteraction::nextQuestion()
     {
         showOffer ("Which one sounds better?", {}, {}, 0.0);
         s.offer.duel = s.offer.blind = true;
+        placeOffer(); // where A and B are, for the mouse that waits there already
     }
     s.offer.detail = "question " + juce::String (duel->asked() + 1) + " of at most " + juce::String (Duel::kMostQuestions) + "    " + juce::String::charToString (0xb7)
                      + "    equally loud, the curve is hidden";

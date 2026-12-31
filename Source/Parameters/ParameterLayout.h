@@ -140,6 +140,7 @@ public:
     /** Replaces the whole curve. */
     void replaceAll (const std::vector<dsp::BandSettings>& bands);
 
+    /** A gesture is open once, whoever else changes the parameter meanwhile (a preset chosen while the wheel still turns). */
     void begin (int band, Field field);
     void set (int band, Field field, double value);
     void end (int band, Field field);
@@ -155,12 +156,15 @@ public:
 
     /** Closes the undo step of everything changed since the last one. */
     void closeUndoStep (const juce::String& name);
+    /** Takes back everything changed since the last step, and leaves no step of it. */
+    void dropUndoStep();
 
 private:
     juce::AudioProcessorValueTreeState& state;
     juce::UndoManager& undoManager;
     ParameterReader reader;
     std::array<std::array<juce::RangedAudioParameter*, (std::size_t) kNumFields>, (std::size_t) dsp::kNumBands> parameters {};
+    std::array<std::uint32_t, (std::size_t) dsp::kNumBands> gestures {}; // open ones, a bit for each field
 };
 
 } // namespace zygote::eq::params

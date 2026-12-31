@@ -16,7 +16,7 @@ namespace
     // (the ripple of bells h apart, in units of their half width, is 2 exp (-2 pi / h)).
     constexpr double kBellWidth = 1.75 / SpectralGrid::kPerOctave;
     constexpr double kAutoMarginDb = 4.0, kFixedTiltDb = -1.5;
-    constexpr double kSettlingSeconds = 0.010;
+    constexpr double kSettlingSeconds = 0.010, kYoungPeriods = 25.0;
     constexpr int kLanes = AnalyticInput::kLanes;
 
     double widthToQ (double octaves) noexcept { return 0.5 / std::sinh (0.5 * std::numbers::ln2 * octaves); }
@@ -326,6 +326,9 @@ void SpectralBands::configure (const std::array<BandSettings, kNumBands>& settin
                         row[(std::size_t) c] = 0.0f;
                     for (int part = 0; part < kNumStereoModes; ++part)
                         levels[levelIndex (i == 1, static_cast<StereoMode> (part))].forget (c);
+                    // Two poles this narrow take some twenty periods to forget how they started.
+                    bank.young[(std::size_t) c] = ticksToForget (c, 0);
+                    bank.held[(std::size_t) c] = 0;
                 }
         bank.used = used;
         bank.lo = used ? lo[i] : 0;
@@ -338,6 +341,26 @@ void SpectralBands::configure (const std::array<BandSettings, kNumBands>& settin
                 levels[i].forget (c);
         levels[i].used = wantLevels[i];
     }
+    if (numAwake == 0 && soloReady >= 0)
+    {
+        soloPart = Part {}; // nobody ticks it any more: it must not go on with its last ramp
+        soloReady = -1;
+    }
+}
+
+int SpectralBands::behind() const noexcept { return ahead - std::min (ahead, (int) (0.006 * fs)); }
+
+int SpectralBands::ticksToForget (int channel, int emptySamples) const noexcept
+{
+    return (int) std::ceil ((std::clamp (kYoungPeriods / grid->hz[(std::size_t) channel], 0.010, 0.300) * fs + behind() + emptySamples) / kInterval);
+}
+
+void SpectralBands::distrust (int emptySamples) noexcept
+{
+    for (auto& bank : banks)
+        if (bank.used)
+            for (int c = bank.lo; c < bank.hi; ++c)
+                (bank.young[(std::size_t) c] > 0 ? bank.young : bank.held)[(std::size_t) c] = ticksToForget (c, emptySamples);
 }
 
 void SpectralBands::measure (int input, StereoMode part) noexcept
@@ -349,6 +372,7 @@ void SpectralBands::measure (int input, StereoMode part) noexcept
     const auto& rr = bank.y[6];
     const auto& ri = bank.y[7];
     std::array<double, (std::size_t) kMaxChannels + 1> sum {};
+    std::array<int, (std::size_t) kMaxChannels + 1> believed {};
     for (int c = bank.lo; c < bank.hi; ++c)
     {
         const auto i = (std::size_t) c;
@@ -372,16 +396,26 @@ void SpectralBands::measure (int input, StereoMode part) noexcept
             case StereoMode::Left:
             case StereoMode::Count: p = (double) lr[i] * lr[i] + (double) li[i] * li[i]; break;
         }
-        l.power[i] = (float) (p + smoothing[i] * (l.power[i] - p));
+        if (bank.young[i] > 0)
+        {
+            l.power[i] = 0.0f; // as if it heard nothing, for itself and for its neighbours
+            l.db[i] = -130.0f;
+            sum[i + 1] = sum[i];
+            believed[i + 1] = believed[i];
+            continue;
+        }
+        if (bank.held[i] == 0)
+            l.power[i] = (float) (p + smoothing[i] * (l.power[i] - p));
         l.db[i] = (float) fastPowerDb (std::max ((double) l.power[i], 1.0e-13));
         sum[i + 1] = sum[i] + l.power[i];
+        believed[i + 1] = believed[i] + 1;
     }
     // Power mean of the octave on each side, without the two nearest channels.
     constexpr int far = SpectralGrid::kPerOctave, near = 2;
     for (int c = bank.lo; c < bank.hi; ++c)
     {
         const int l0 = std::max (bank.lo, c - far), l1 = std::max (bank.lo, c - near), h0 = std::min (bank.hi, c + near + 1), h1 = std::min (bank.hi, c + far + 1);
-        const int n = (l1 - l0) + (h1 - h0);
+        const int n = (believed[(std::size_t) l1] - believed[(std::size_t) l0]) + (believed[(std::size_t) h1] - believed[(std::size_t) h0]);
         const double total = (sum[(std::size_t) l1] - sum[(std::size_t) l0]) + (sum[(std::size_t) h1] - sum[(std::size_t) h0]);
         l.around[(std::size_t) c] = n > 0 ? (float) fastPowerDb (std::max (total / n, 1.0e-13)) : -120.0f;
     }
@@ -440,9 +474,9 @@ void SpectralBands::act (Band& b) noexcept
     const double size = std::abs (b.range), slope = b.now.steepness;
     Row asked {};
     const int spread = b.now.spectral == BandSpectral::Wide ? 4 : (b.now.spectral == BandSpectral::Medium ? 2 : 0);
-    const bool settling = b.settling > 0;
+    const bool holds = b.settling > 0 && ! leaving;
     b.settling = std::max (0, b.settling - 1);
-    if (! leaving && ! settling)
+    if (! leaving && ! holds)
         for (int c = b.lo; c < b.hi; ++c)
         {
             const auto i = (std::size_t) c;
@@ -480,11 +514,16 @@ void SpectralBands::act (Band& b) noexcept
         }
         else
         {
-            quick = dynamics::follow (std::min (quick, size), wanted, b.rise[i], b.fall[i]);
-            lasting = dynamics::follow (std::min (lasting, size), wanted, b.slowRise[i], b.slowFall[i]);
+            quick = std::min (quick, size);
+            lasting = std::min (lasting, size);
+            if (! holds)
+            {
+                quick = dynamics::follow (quick, wanted, b.rise[i], b.fall[i]);
+                lasting = dynamics::follow (lasting, wanted, b.slowRise[i], b.slowFall[i]);
+            }
         }
         double g = std::max (quick, lasting);
-        if (wanted == 0.0 && g < 2.0e-3)
+        if (wanted == 0.0 && ! holds && g < 2.0e-3)
             g = quick = lasting = 0.0;
         b.quick[i] = (float) quick;
         b.lasting[i] = (float) lasting;
@@ -619,6 +658,10 @@ void SpectralBands::tick() noexcept
     for (auto& b : bands)
         if (b.awake)
             act (b);
+    for (auto& bank : banks)
+        for (auto* counts : { &bank.young, &bank.held })
+            for (auto& n : *counts)
+                n = std::max (0, n - 1);
     const auto moves = [] (const Part& p) { return p.acting || std::any_of (p.wanted.begin(), p.wanted.end(), [] (float g) { return g != 0.0f; }); };
     for (auto& p : parts)
         if (moves (p))
@@ -708,12 +751,11 @@ void SpectralBands::processSolo (double* const* audio, int lanes, int n) noexcep
 
 void SpectralBands::process (const AnalyticInput& input, const AnalyticInput& sidechain, double* const* audio, int channels, int n) noexcept
 {
-    const int behind = ahead - std::min (ahead, (int) (0.006 * fs));
     for (int i = 0; i < 2; ++i)
         if (banks[(std::size_t) i].used)
         {
             double frames[kInterval * kLanes];
-            (i == 1 ? sidechain : input).read (frames, behind, n);
+            (i == 1 ? sidechain : input).read (frames, behind(), n);
             runBank (banks[(std::size_t) i], frames, n);
         }
     auto partOf = [this] (StereoMode m) -> Part& { return parts[(std::size_t) static_cast<int> (m)]; };

@@ -54,10 +54,13 @@ public:
     [[nodiscard]] int getCurrentIndex() const;
     [[nodiscard]] juce::String getCurrentName() const;
 
-    /** Message thread only. Applies the preset as host-visible parameter changes. */
-    bool load (int index);
+    /** Message thread only. Applies the preset as host-visible parameter changes. asStep: a step of the undo history of its own; the
+        browser, where one only listens, makes one step of all of them (closeStep). */
+    bool load (int index, bool asStep = true);
+    void closeStep (const juce::String& name) { model.closeUndoStep (name); }
+    void dropStep() { model.dropUndoStep(); }
     bool loadNext (int direction);
-    juce::Result applyJson (const juce::String& jsonText, const juce::String& displayName);
+    juce::Result applyJson (const juce::String& jsonText, const juce::String& displayName, bool asStep = true);
 
     juce::Result saveUser (const juce::String& name, const juce::String& category, const juce::String& description);
     juce::Result renameUser (int index, const juce::String& newName);

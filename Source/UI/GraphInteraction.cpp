@@ -212,8 +212,10 @@ double GraphInteraction::curveNear (Pt p) const noexcept
             if (best > 1.0e5 || std::abs (s.plane.y (db) - p.y) < std::abs (s.plane.y (best) - p.y))
                 best = db;
     };
+    // (A band that only moves has no part in the curve at rest.)
+    const auto used = [&] (StereoMode m) { return still.uses (m) || std::any_of (played.bands.begin(), played.bands.end(), [m] (const auto& b) { return b.dynamic() && b.placement == m; }); };
     for (const auto [a, b] : { std::pair { StereoMode::Mid, StereoMode::Side }, std::pair { StereoMode::Left, StereoMode::Right } })
-        if (still.uses (a) || still.uses (b))
+        if (used (a) || used (b))
         {
             pairs = true;
             for (const auto m : { a, b })
@@ -937,7 +939,7 @@ BandSettings GraphInteraction::bandFromPeak (double f) const
 
 void GraphInteraction::put (int band, Field f, double value)
 {
-    if (const auto& b = now.bands[(std::size_t) band]; f == Field::Range && value != 0.0 && b.classic && b.rangeDb == 0.0 && (! dragsBand() || before[(std::size_t) band].rangeDb == 0.0))
+    if (const auto& b = now.bands[(std::size_t) band]; f == Field::Range && value != 0.0 && b.classic && b.rangeDb == 0.0 && (open[(std::size_t) band] & (1u << static_cast<int> (f))) == 0 && (! dragsBand() || before[(std::size_t) band].rangeDb == 0.0))
         renew (band); // it never moved: by hand it starts with the dynamics of today
     auto& mask = open[(std::size_t) band];
     const auto bit = 1u << static_cast<int> (f);
@@ -1245,7 +1247,8 @@ void GraphInteraction::moveDetection (const std::vector<int>& which, bool high, 
             continue;
         const auto region = detectionRegion (b);
         double lo = std::clamp (region.getStart(), kMinBandHz, kMaxBandHz), hi = std::clamp (region.getEnd(), kMinBandHz, kMaxBandHz);
-        const double side = s.plane.hz (s.plane.x (high ? hi : lo) + pixels); // from where it listens, not from where a narrow zone is drawn
+        const auto drawn = thresholdSpan (s.plane, b);
+        const double side = s.plane.hz ((high ? std::min (s.plane.x (hi), drawn.getEnd()) : std::max (s.plane.x (lo), drawn.getStart())) + pixels);
         const double narrowest = std::min (kNarrowest, hi / lo);
         if (high)
             hi = std::clamp (side, std::min (kMaxBandHz, lo * narrowest), kMaxBandHz);
@@ -1268,7 +1271,7 @@ void GraphInteraction::toggleSpectral (const std::vector<int>& which, BandSpectr
         if (mode == BandSpectral::Off)
             continue;
         if (b.classic)
-            put (k, Field::Classic, 0.0);
+            renew (k);
         if (b.rangeDb == 0.0)
             put (k, Field::Range, -6.0);
     }
@@ -1443,6 +1446,15 @@ void GraphInteraction::duplicateSelection()
     changed();
 }
 
+/** What comes back through the normalised range can be an ulp away from what was stored: left alone, the state would write it as a
+    new step within half a second and forget the way forward. */
+static void settle (juce::AudioProcessorValueTreeState& state)
+{
+    for (const auto& child : state.state)
+        if (auto* raw = child.hasProperty ("value") ? state.getRawParameterValue (child.getProperty ("id").toString()) : nullptr)
+            raw->store ((float) child.getProperty ("value"));
+}
+
 void GraphInteraction::undo()
 {
     finish ({});
@@ -1450,6 +1462,7 @@ void GraphInteraction::undo()
     const auto name = u.getUndoDescription();
     if (u.undo())
         setNotice ("Undo" + (name.isNotEmpty() ? ": " + name : juce::String()), 1.2);
+    settle (processor.getValueTreeState());
     refreshBands();
     showEverything();
     placeHud();
@@ -1462,6 +1475,7 @@ void GraphInteraction::redo()
     const auto name = u.getRedoDescription();
     if (u.redo())
         setNotice ("Redo" + (name.isNotEmpty() ? ": " + name : juce::String()), 1.2);
+    settle (processor.getValueTreeState());
     refreshBands();
     showEverything();
     placeHud();
@@ -1534,6 +1548,7 @@ void GraphInteraction::setAssist (bool on)
     s.marks.clear();
     peakOn = false;
     nextFindings = 0.0;
+    lookedAt = ~0ull;
     setNotice (on && processor.getAdvice().secondsHeard() < dsp::Advisor::kShortestSeconds ? "Listening: play some music" : "", 3.0);
 }
 
@@ -1630,6 +1645,12 @@ bool GraphInteraction::parsePoint (const juce::String& input, BandSettings& b)
 
 // ---- mouse --------------------------------------------------------------------------------------
 
+void GraphInteraction::useUp()
+{
+    usedUpAt = clock();
+    usedUpPlace = s.mouse;
+}
+
 void GraphInteraction::mouseDown (Pt p, Mods m)
 {
     if (closeAt > 0.0)
@@ -1648,7 +1669,7 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
     if (s.help)
     {
         setHelp (false);
-        usedUpAt = clock();
+        useUp();
         return;
     }
     updatePeaks (p);
@@ -1657,7 +1678,7 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
 
     if (s.wheel)
     {
-        usedUpAt = clock();
+        useUp();
         if (h.item >= 0)
             wheelRun (h.item);
         else
@@ -1670,7 +1691,7 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
             toggleOffer (h.item);
         else if (m.left && h.item >= 0)
         {
-            usedUpAt = clock();
+            useUp();
             runOffer (s.offer.buttons[(std::size_t) h.item].action);
         }
         return;
@@ -1863,9 +1884,9 @@ void GraphInteraction::mouseDown (Pt p, Mods m)
         case Part::MatchHigh: drag = Drag::MatchHigh; break;
         case Part::Hud:
             drag = Drag::Hud;
-            dragItem = h.item;
-            if (h.item >= 0)
-                dragKind = s.hudItems[(std::size_t) h.item].kind;
+            dragItem = sameValue (p, h.item);
+            if (dragItem >= 0)
+                dragKind = s.hudItems[(std::size_t) dragItem].kind;
             break;
         default: break;
     }
@@ -2157,7 +2178,7 @@ void GraphInteraction::mouseUp (Pt p, Mods)
 
 void GraphInteraction::mouseDoubleClick (Pt p, Mods m)
 {
-    if (s.wheel || s.help || s.sketchMode || m.right || m.middle || m.alt || m.ctrl || clock() - usedUpAt < 0.7)
+    if (s.wheel || s.help || s.sketchMode || m.right || m.middle || m.alt || m.ctrl || isUsedUp (p))
         return;
     refreshBands();
     const auto h = hitTest (p);
@@ -2228,17 +2249,21 @@ void GraphInteraction::mouseDoubleClick (Pt p, Mods m)
             finish ("Input gain");
             break;
         case Part::Hud:
-            if (h.item >= 0 && s.focus >= 0 && clock() - clickedAt < 0.7)
-                if (const auto kind = s.hudItems[(std::size_t) h.item].kind; kind == HudKind::Range || kind == HudKind::Note)
+        {
+            const int item = sameValue (p, h.item);
+            if (item >= 0 && s.focus >= 0 && clock() - clickedAt < 0.7)
+                if (const auto kind = s.hudItems[(std::size_t) item].kind; kind == HudKind::Range || kind == HudKind::Note)
                 {
                     // The two clicks have already switched it: as it was, then the field.
                     for (const int k : targets (s.focus))
-                        put (k, fieldOf (kind), params::fieldValue (clickedBefore[(std::size_t) k], fieldOf (kind)));
+                        for (int f = 1; f < params::kNumFields; ++f)
+                            put (k, static_cast<Field> (f), params::fieldValue (clickedEarlier[(std::size_t) k], static_cast<Field> (f)));
                     finish (kind == HudKind::Range ? "Dynamic range" : "Frequency");
                     placeHud();
                 }
-            hudType (h.item);
+            hudType (sameValue (p, item)); // the row is as it was again
             break;
+        }
         case Part::FrequencyAxis:
             s.plane.lowHz = 10.0;
             s.plane.highHz = 30000.0;
@@ -2280,8 +2305,9 @@ void GraphInteraction::mouseWheel (Pt p, float notches, Mods m)
     refreshBands();
     const double t = clock();
     auto later = [&] (const juce::String& name) {
-        if (closeAt > 0.0 && name != closeName)
+        if (closeAt > 0.0 && (name != closeName || hudTurns))
             finish (closeName);
+        hudTurns = false;
         closeName = name;
         closeAt = t + kGestureSeconds;
     };
@@ -2571,23 +2597,38 @@ void GraphInteraction::hudWheel (int item, float notches, bool fine)
     if (item < 0 || item >= (int) s.hudItems.size())
         return;
     const auto kind = s.hudItems[(std::size_t) item].kind;
-    if (closeAt > 0.0 && kind != wheelKind)
+    if (closeAt > 0.0 && (kind != wheelKind || ! hudTurns))
         finish (closeName);
     wheelKind = kind;
+    hudTurns = true;
     adjust (kind, notches, fine);
     closeAt = clock() + kGestureSeconds;
 }
 
-void GraphInteraction::hudClick (int item, Pt)
+int GraphInteraction::sameValue (Pt p, int item) const
+{
+    if (clock() - clickedAt > 0.5 || distance (p, clickedPlace) > 6.0f)
+        return item;
+    for (std::size_t i = 0; i < s.hudItems.size(); ++i)
+        if (s.hudItems[i].kind == clickedKind)
+            return (int) i;
+    return -1; // it has gone
+}
+
+void GraphInteraction::hudClick (int item, Pt p)
 {
     if (item < 0 || item >= (int) s.hudItems.size() || s.focus < 0)
         return;
     const int band = s.focus;
     const auto which = targets (band);
     const auto b = now.bands[(std::size_t) band];
-    if (clock() - clickedAt > 0.7)
-        clickedBefore = now.bands;
+    clickedEarlier = clock() - clickedAt > 0.7 ? now.bands : clickedBefore;
+    clickedBefore = now.bands;
     clickedAt = clock();
+    clickedPlace = p;
+    clickedKind = s.hudItems[(std::size_t) item].kind;
+    if (const auto kind = s.hudItems[(std::size_t) item].kind; kind == HudKind::Shape || kind == HudKind::Delete || kind == HudKind::Update)
+        useUp(); // something else is under the mouse now
     switch (s.hudItems[(std::size_t) item].kind)
     {
         case HudKind::Note:
@@ -3060,7 +3101,7 @@ void GraphInteraction::finishSketch()
 void GraphInteraction::runMark (int mark)
 {
     const auto m = s.marks[(std::size_t) mark];
-    usedUpAt = clock();
+    useUp();
     if (const int k = create (bandsFor (now, { m.suggestion }).front(), "Correction"); k >= 0)
     {
         finish ("Correction: " + m.title);

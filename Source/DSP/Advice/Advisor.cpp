@@ -646,9 +646,18 @@ namespace
         }
     };
 
+    /** A line that never changes (tonesOf). */
+    struct Tone
+    {
+        double hz = 0.0, heightDb = 0.0; // over the noise around it
+        double levelDb = -200.0;         // 0: a full-scale sine
+        double audible = 0.0;            // mean loudness over time (Audibility)
+    };
+
     /** How much notes are held: the likeness (correlation) of the fine spectrum, 150 Hz to 2.5 kHz, to itself 0.2 s later, in
-        the most tonal quarter of the time. Speech glides, notes stay. */
-    double heldNotes (const FineSpectrum& s)
+        the most tonal quarter of the time. Speech glides, notes stay. The lines that never stop are left out: a whistle behind a
+        voice makes no singer of it. */
+    double heldNotes (const FineSpectrum& s, const std::vector<Tone>& tones)
     {
         const int lo = (int) (150.0 / s.binHz), hi = std::min (s.bins, (int) (2500.0 / s.binHz)), n = hi - lo;
         if (s.frames < 30 || n < 50)
@@ -656,12 +665,18 @@ namespace
         std::vector<std::vector<float>> shape ((std::size_t) s.frames, std::vector<float> ((std::size_t) n));
         std::vector<double> level ((std::size_t) s.frames);
         double loudest = -300.0;
-        std::vector<double> sum ((std::size_t) n + 1);
+        std::vector<double> sum ((std::size_t) n + 1), db ((std::size_t) n);
         for (int t = 0; t < s.frames; ++t)
         {
+            for (int k = 0; k < n; ++k)
+                db[(std::size_t) k] = fastPowerDb (s.power[(std::size_t) (t * s.bins + lo + k)] + 1.0e-14);
+            for (const auto& tone : tones)
+                if (const int at = (int) std::lround (tone.hz / s.binHz) - lo; at >= 4 && at + 4 < n)
+                    for (int k = at - 3; k <= at + 3; ++k)
+                        db[(std::size_t) k] = db[(std::size_t) (at - 4)] + (db[(std::size_t) (at + 4)] - db[(std::size_t) (at - 4)]) * (k - at + 4) / 8.0;
             // Every bin against the average of the 21 around it, unit energy.
             for (int k = 0; k < n; ++k)
-                sum[(std::size_t) k + 1] = sum[(std::size_t) k] + fastPowerDb (s.power[(std::size_t) (t * s.bins + lo + k)] + 1.0e-14);
+                sum[(std::size_t) k + 1] = sum[(std::size_t) k] + db[(std::size_t) k];
             auto& row = shape[(std::size_t) t];
             double energy = 0.0, mean = 0.0;
             for (int k = 0; k < n; ++k)
@@ -778,12 +793,6 @@ namespace
     /** Lines that never change, not even in the pauses: hum, whistles, screens. Looked for in the quieter half of the frames, where
         the voice or the music covers them least; kept when they stick out of their band for a tenth of the time and are less than
         62 dB below the loud moments (what is softer nobody will ever hear), the most audible first. */
-    struct Tone
-    {
-        double hz = 0.0, heightDb = 0.0; // over the noise around it
-        double levelDb = -200.0;         // 0: a full-scale sine
-        double audible = 0.0;            // mean loudness over time (Audibility)
-    };
     std::vector<Tone> tonesOf (const FineSpectrum& s, const LevelMap& map, const Audibility& ear, StopFlag stop)
     {
         std::vector<std::pair<double, int>> order;
@@ -842,14 +851,83 @@ namespace
         return tones;
     }
 
-    /** In a song a line that never moves is more often a held note than a fault: there it has to sit on the mains or be far softer
-        than the music; down where the bass plays, and the ear weighs little, only the mains count. */
-    bool mayBeMusic (const Tone& t, const Audibility& ear) noexcept
+    bool isMains (double hz) noexcept
     {
         for (const double mains : { 50.0, 60.0 })
-            if (const double m = std::round (t.hz / mains); m >= 1.0 && m <= 12.0 && std::abs (t.hz - m * mains) < 0.2 + 0.001 * t.hz)
-                return false;
-        return t.hz < 120.0 || t.levelDb + earWeightDb (t.hz) > ear.usualDb() - 26.0;
+            if (const double m = std::round (hz / mains); m >= 1.0 && m <= 12.0 && std::abs (hz - m * mains) < 0.2 + 0.001 * hz)
+                return true;
+        return false;
+    }
+    /** In music a line that never moves is more often a held note than a fault: there it has to sit on the mains or be far softer
+        than the music; down where the bass plays, and the ear weighs little, only the mains count. Behind a voice a line is a
+        fault, unless it is so loud that it can only be meant. */
+    bool mayBeMusic (const Tone& t, const Audibility& ear, bool notes) noexcept
+    {
+        return ! isMains (t.hz) && ((notes && t.hz < 120.0) || t.levelDb + earWeightDb (t.hz) > ear.usualDb() - (notes ? 26.0 : 13.5));
+    }
+
+    /** What lies below this frequency is played, not a rumble: a line that stays there and is not the mains, with a good part of
+        the power, or notes that last and change: the shape of the spectrum, without its mean over time, is still like itself 0.2 s
+        later (correlation; noise has none). */
+    struct LowNotes
+    {
+        double line = -100.0, likeness = 0.0; // dB: the strongest line against all of it
+        [[nodiscard]] bool played() const noexcept { return line > -8.0 || likeness > 0.20; }
+    };
+    LowNotes lowNotes (const FineSpectrum& s, const std::vector<Tone>& tones, double topHz)
+    {
+        LowNotes r;
+        const int lo = std::max (2, (int) std::floor (25.0 / s.binHz)), hi = std::min (s.bins, std::max (lo + 8, (int) std::ceil (topHz / s.binHz) + 1)), n = hi - lo;
+        if (s.frames < 30 || n < 6)
+            return r;
+        double power = 0.0, loudest = -300.0;
+        std::vector<double> mean ((std::size_t) n, 0.0), level ((std::size_t) s.frames);
+        std::vector<float> shape ((std::size_t) (s.frames * n));
+        for (int t = 0; t < s.frames; ++t)
+        {
+            double sum = 0.0;
+            for (int k = 0; k < n; ++k)
+            {
+                const double p = s.power[(std::size_t) (t * s.bins + lo + k)];
+                sum += p;
+                shape[(std::size_t) (t * n + k)] = (float) fastPowerDb (p + 1.0e-14);
+                mean[(std::size_t) k] += shape[(std::size_t) (t * n + k)] / s.frames;
+            }
+            power += sum / s.frames;
+            level[(std::size_t) t] = fastPowerDb (sum + 1.0e-20);
+            loudest = std::max (loudest, level[(std::size_t) t]);
+        }
+        const double all = fastPowerDb (power / 1.5 + 1.0e-20) + s.sineDb; // as one sine, which fills a bin and a half
+        for (const auto& t : tones)
+            if (t.hz < topHz && ! isMains (t.hz))
+                r.line = std::max (r.line, t.levelDb - all);
+        for (int t = 0; t < s.frames; ++t)
+        {
+            auto* row = shape.data() + t * n;
+            double middle = 0.0, energy = 0.0;
+            for (int k = 0; k < n; ++k)
+                middle += (row[k] -= (float) mean[(std::size_t) k]) / n;
+            for (int k = 0; k < n; ++k)
+            {
+                row[k] -= (float) middle;
+                energy += (double) row[k] * row[k];
+            }
+            const auto scale = (float) (1.0 / std::sqrt (energy + 1.0e-9));
+            for (int k = 0; k < n; ++k)
+                row[k] *= scale;
+        }
+        constexpr int lag = 5;
+        double sum = 0.0;
+        int count = 0;
+        for (int t = 0; t + lag < s.frames; ++t)
+            if (level[(std::size_t) t] > loudest - 25.0 && level[(std::size_t) (t + lag)] > loudest - 25.0)
+            {
+                for (int k = 0; k < n; ++k)
+                    sum += (double) shape[(std::size_t) (t * n + k)] * shape[(std::size_t) ((t + lag) * n + k)];
+                ++count;
+            }
+        r.likeness = count > 20 ? sum / count : 0.0;
+        return r;
     }
 
     // ---- colour -------------------------------------------------------------------------------
@@ -1196,14 +1274,15 @@ Advice Advisor::run (const Request& q)
     const FineSpectrum fine (now.mono, rec.fs, q.stop);
     if (stopped())
         return advice;
-    const double held = heldNotes (fine);
+    const auto tones = q.colourOnly ? std::vector<Tone> {} : tonesOf (fine, now.map, ear, q.stop);
+    const double held = heldNotes (fine, tones), heldWithLines = std::max (held, heldNotes (fine, {}));
     if (! q.colourOnly)
     {
         // A loud rumble makes a voice look like a mix, which has lows of its own: first as if it were a voice; if what is left
-        // above the rumble is none, again as a mix.
+        // above the rumble is none, or what is below it is played, again as a mix.
         Defect d (now.map);
         bool found = findLowEnd (study, now.map, base, true, d);
-        if (found && ! balanceOf (study, now.map, ear, d.hi, held).alone)
+        if (found && (lowNotes (fine, tones, d.item.highHz).played() || ! balanceOf (study, now.map, ear, d.hi, held).alone))
         {
             d = Defect (now.map);
             found = findLowEnd (study, now.map, base, false, d);
@@ -1231,9 +1310,9 @@ Advice Advisor::run (const Request& q)
             return std::any_of (defects.begin(), defects.end(), [hz] (const Defect& d) { return d.item.kind == AdviceItem::Kind::LowCut && d.item.band.frequency > 1.15 * hz; });
         };
         int kept = 0;
-        for (const auto& t : q.colourOnly ? std::vector<Tone> {} : tonesOf (fine, now.map, ear, q.stop))
+        for (const auto& t : tones)
         {
-            if (kept == 3 || t.hz < 30.0 || t.hz > 18000.0 || handled (t.hz) || (! balance.alone && mayBeMusic (t, ear)))
+            if (kept == 3 || t.hz < 30.0 || t.hz > 18000.0 || handled (t.hz) || mayBeMusic (t, ear, ! balance.alone || held >= kHeldNotes))
                 continue;
             Defect d (now.map);
             auto& b = d.item.band;
@@ -1258,7 +1337,7 @@ Advice Advisor::run (const Request& q)
             ++kept;
         }
         kept = 0;
-        if (held < kHeldNotes && ! q.colourOnly)
+        if (heldWithLines < kHeldNotes && ! q.colourOnly) // in doubt it is a note
             for (const auto& c : ringsOf (fine))
             {
                 if (kept == 2 || std::any_of (defects.begin(), defects.end(), [&c] (const Defect& d) { return d.item.kind == AdviceItem::Kind::Tone && std::abs (std::log2 (d.item.band.frequency / c.hz)) < 0.2; }))
@@ -1587,6 +1666,17 @@ Advice Advisor::run (const Request& q)
             return advice;
         ++advice.tried;
         ideal = idealOf();
+        // A line fills its band and part of the next one, more or less by where it falls: without it, those bands are as its notch
+        // leaves them.
+        for (std::size_t d = 0; d < defects.size(); ++d)
+            if (kept[d] && defects[d].item.kind == AdviceItem::Kind::Tone)
+                for (int t = 0; t < now.map.frames; ++t)
+                    for (int c = std::max (0, defects[d].lo - 1); c < std::min (B, defects[d].hi + 1); ++c)
+                    {
+                        const auto i = (std::size_t) (t * B + c);
+                        ideal.midLess[i] = now.map.mid[i] - last.map.mid[i];
+                        ideal.sideLess[i] = now.map.side[i] - last.map.side[i];
+                    }
         advice.before = audibleDistance (now.map, ideal, ear);
         advice.after = audibleDistance (last.map, ideal, ear);
         if (cleaning || advice.after < advice.before)
