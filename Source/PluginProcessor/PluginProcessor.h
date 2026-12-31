@@ -145,7 +145,8 @@ public:
 
     // ---- trying before keeping (message thread) ------------------------------------------------
     /** Plays these bands instead of those of the parameters, trimDb louder (to compare at equal loudness; not while the
-        automatic gain works, which does that by itself). The parameters, the host and the undo history know nothing of it. */
+        automatic gain works, which does that by itself). The parameters, the host and the undo history know nothing of it,
+        and an offline render leaves it out. */
     void setPreview (const std::array<dsp::BandSettings, (std::size_t) dsp::kNumBands>& bands, double trimDb);
     void clearPreview();
     [[nodiscard]] bool isPreviewing() const noexcept { return previewOn.load(); }
@@ -249,6 +250,8 @@ private:
         double trimDb = 0.0;
     };
     void applyPreview (dsp::EqParameters& p, const Preview& what) const noexcept;
+    /** An offline render plays what the session holds, not a proposal that waits for an answer. */
+    [[nodiscard]] bool isPreviewHeard() const noexcept { return previewOn.load (std::memory_order_acquire) && ! isNonRealtime(); }
 
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState state;

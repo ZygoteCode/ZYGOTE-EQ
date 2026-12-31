@@ -44,11 +44,12 @@ Run "ZYGOTE EQ.exe" and choose the audio device in its settings.
 
 First steps
 Double-click on the graph: a new band. Drag it, turn the wheel for its width, right-click for
-the round menu, drop it outside the window to remove it. H shows all the gestures.
+the round menu, drop it outside the window to remove it. Alt + pull the curve: a band that moves
+with the music. Advise, below the graph, listens and proposes. H shows all the gestures.
 
 Notes
-- Sessions and presets of versions 0.1 to 0.6 open as free bands with the same curve; automation of
-  the old faders has nothing to drive any more.
+- Sessions of 0.7.0 sound the same, bit for bit. Those of versions 0.1 to 0.6 open as free bands with
+  the same curve; automation of the old faders has nothing to drive any more.
 - The picture uses OpenGL 3.2; without it the processor draws it.
 - See the README and CHANGELOG on GitHub for features, measurements and known limitations.
 - The binaries are not code-signed. No Visual C++ redistributable is required.

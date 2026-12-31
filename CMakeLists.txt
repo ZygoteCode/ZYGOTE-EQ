@@ -11,7 +11,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(ZygoteEQ
-    VERSION 0.7.0
+    VERSION 0.8.0
     DESCRIPTION "ZYGOTE EQ - the equalizer played on the graph"
     LANGUAGES C CXX)
 

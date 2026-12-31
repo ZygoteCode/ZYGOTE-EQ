@@ -4,8 +4,8 @@
 
 | livello | dove | che cosa verifica |
 |---|---|---|
-| DSP | `Tests/Unit` (`zygote_eq_tests`) | bande contro il prototipo analogico, stabilità su 30 000 bande casuali, valore esatto alla frequenza della banda, reciprocità, modello Exact; percorso audio uguale al progetto; movimento senza clic; posizioni stereo in ogni fase; blocchi dell'host; allocazioni; fasi FIR e risposta misurata; bande dinamiche; compensazione; loudness; risonanze e problemi; match e traduzione di curve in bande; importazione delle vecchie sessioni; spettro dal vivo; character; THD+N e caos |
-| Plug-in | `Tests/Integration` (`zygote_eq_plugin_tests`) | 459 parametri con ID stabili; stato e sessioni di ogni versione; annulla, A/B/C, morph; preset (formato, 189 di fabbrica attraverso il progetto, i 24 dinamici sul loro bersaglio); **ogni gesto del mouse** senza finestra; **la curva disegnata contro il suono**; editor aperto, disegnato, chiuso; fuzzing di stati, preset, parametri, blocchi e gesti |
+| DSP | `Tests/Unit` (`zygote_eq_tests`) | bande contro il prototipo analogico, stabilità su 30 000 bande casuali, valore esatto alla frequenza della banda, reciprocità, modello Exact; percorso audio uguale al progetto; movimento senza clic; posizioni stereo in ogni fase; blocchi dell'host; allocazioni; fasi FIR e risposta misurata; bande dinamiche dei due motori (segnale analitico, legge, soglia attesa, tempi, anticipo, spettrali); compensazione; loudness; consigli (mappe, Advisor, Signature, Duel); match e traduzione di curve in bande; importazione delle vecchie sessioni; spettro dal vivo; character; THD+N e caos |
+| Plug-in | `Tests/Integration` (`zygote_eq_plugin_tests`) | 747 parametri con ID stabili; stato e sessioni di ogni versione; annulla, A/B/C, morph; preset (formato, 199 di fabbrica attraverso il progetto, i 34 dinamici sul loro bersaglio); consigli dalla domanda alla banda, anteprima che non lascia tracce; **ogni gesto del mouse** senza finestra; **la curva disegnata contro il suono**; editor aperto, disegnato, chiuso; fuzzing di stati, preset, parametri, blocchi e gesti |
 | Host VST3 | `Tests/Integration/Vst3HostTests.cpp` | il pacchetto compilato attraverso le interfacce Steinberg: identità, latenza, parametri, bypass, elaborazione da 44.1 a 192 kHz, stato |
 | Host con finestra | `zygote_eq_host_check <file.vst3>` | il pacchetto compilato con il suo editor, su un desktop nascosto, con messaggi del mouse di Windows: doppio clic, trascinamento, rotellina, ruota, finestra chiusa e riaperta mentre suona |
 | Formule indipendenti | `Research/Python/zeq/validate_bands.py` | il suono contro le definizioni analogiche calcolate in Python |
@@ -19,13 +19,16 @@ Quello che si vede è quello che si sente. Criteri di accettazione:
 - curva disegnata contro risposta all'impulso del plug-in < 0.05 dB dove la curva sta sopra −48 dB, a 44.1, 48 e 96 kHz, in
   ogni fase e per ogni posizione stereo; < 0.01 dB alla frequenza di ogni banda;
 - polarità e fase del filtro mostrato, nessuno spostamento di frequenza;
-- bande dinamiche disegnate dove sono in quel momento.
+- bande dinamiche e spettrali disegnate dove sono in quel momento, in ogni fase: < 0.05 dB.
 
 ## 3. Regressioni
 
-- **Impronte** (`[baseline]`): scenari DSP e tutti i 189 preset attraverso il plug-in, confrontati bit per bit con
-  `Tests/Baselines` (MSVC x64). La 0.7.0 ha un motore nuovo: le impronte sono state registrate da capo. D'ora in poi ogni
-  cambiamento dell'uscita deve essere voluto e scritto nel CHANGELOG.
+- **Impronte** (`[baseline]`): scenari DSP e tutti i 199 preset attraverso il plug-in, confrontati bit per bit con
+  `Tests/Baselines` (MSVC x64). Registrate da capo con la 0.7.0; nella 0.8.0 sono cambiate solo quelle dei preset dinamici
+  riscritti, e se ne sono aggiunte per la dinamica nuova. Ogni cambiamento dell'uscita deve essere voluto e scritto nel
+  CHANGELOG.
+- **Stesso suono** (`zygote_eq_same_sound <vecchio.vst3> <nuovo.vst3>`): i due plug-in compilati, uno accanto all'altro, con sessioni
+  casuali della versione vecchia: gli stessi bit in uscita.
 - **Kernel SIMD**: AVX2, SSE2 e scalare danno gli stessi bit.
 
 ## 4. Preset
@@ -38,5 +41,6 @@ riposano sul materiale comune (`PRESET_DESIGN.md` §4).
 
 - Prove d'ascolto (ABX, MUSHRA): protocollo in `LISTENING_TESTS.md`, non eseguite.
 - Prove in una serie di DAW e con i validatori automatici.
-- Soglie di risonanze, problemi e rilevamento automatico su materiale reale etichettato.
+- Le soglie dei consigli e della dinamica automatica sono misurate su registrazioni vere con difetti aggiunti apposta (`ADVICE.md`
+  §4), non su giudizi di persone.
 - CPU del motore nuovo.

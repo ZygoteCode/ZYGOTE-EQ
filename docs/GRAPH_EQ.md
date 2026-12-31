@@ -1,8 +1,9 @@
-# L'equalizzatore che si suona sul grafico (0.7.0)
+# L'equalizzatore che si suona sul grafico
 
-Questo documento è il progetto dell'interfaccia e del suo legame col suono. La versione 0.7.0 toglie tutto quello che
-c'era prima (fader, manopole, pagine dei parametri) e lascia un solo oggetto: **il grafico**. Ogni banda è un punto; tutto
-si fa con il mouse sul grafico.
+Questo documento è il progetto dell'interfaccia e del suo legame col suono. La versione 0.7.0 ha tolto tutto quello che
+c'era prima (fader, manopole, pagine dei parametri) e ha lasciato un solo oggetto: **il grafico**. Ogni banda è un punto; tutto
+si fa con il mouse sul grafico. La 0.8.0 ci ha messo sopra la dinamica (`DYNAMIC_EQ.md`) e i consigli (`ADVICE.md`), senza
+aggiungere una pagina.
 
 ## 1. Le regole
 
@@ -22,14 +23,17 @@ si fa con il mouse sul grafico.
   quieta. Con bande dinamiche la linea luminosa è la risposta di adesso, quella sottile la risposta a riposo.
 - **Bande**: area colorata, linea sottile propria, punto di vetro. Anello che si riempie: quanto agisce una banda dinamica.
   Lettera accanto al punto: M, S, L, R.
-- **Maniglie** della banda scelta: due ai lati (larghezza, a metà guadagno), una freccia (intervallo dinamico), una linea
-  sullo spettro (soglia).
-- **Lettura** accanto al punto: frequenza, nota, guadagno, Q, forma, pendenza, posizione, dinamica, ascolto, acceso,
-  elimina. Si mette dove copre meno (§6.4).
+- **Maniglie** della banda scelta: due ai lati (larghezza, a metà guadagno), una freccia (intervallo dinamico) e, per una banda
+  dinamica, la **zona** sullo spettro: dove comincia ad agire, dove l'intervallo è tutto in uso, che cosa ascolta. Per una banda
+  spettrale la linea segue lo spettro, canale per canale.
+- **Lettura** accanto al punto: frequenza, nota, guadagno, Q, forma, pendenza, posizione, dinamica (con la traccia degli ultimi
+  secondi), ascolto, acceso, elimina. Si mette dove copre meno (§6.4).
+- **Consigli**: le bande proposte sono punti in attesa, con il loro perché; una scheda con *Before*, *After*, *Keep*, *No, thanks*.
 - **Spettro** dell'uscita (e, dietro, dell'ingresso), misurato di nuovo per ogni immagine (§5); a richiesta la linea dei
-  massimi, la side-chain, un'altra istanza, un momento tenuto per confronto, la fase o il ritardo di gruppo della curva.
-- **Misuratori** d'ingresso e d'uscita; con il mouse sopra, tutte le letture: loudness momentanea, breve e integrata, picco
-  vero, guadagno d'uscita e automatico.
+  massimi, la side-chain, un'altra istanza (in rosso dove copre questa), un momento tenuto per confronto, una firma, la fase o
+  il ritardo di gruppo della curva.
+- **Misuratori**: ingresso a sinistra, uscita a destra, ognuno con il suo guadagno sulla rotellina; con il mouse sopra, tutte le
+  letture: loudness momentanea, breve e integrata, picco vero, guadagno d'uscita e automatico.
 - **Bandierine** sulle due scale: frequenza e nota, guadagno sotto il mouse.
 
 ## 3. I gesti
@@ -37,12 +41,15 @@ si fa con il mouse sul grafico.
 | gesto | effetto |
 |---|---|
 | doppio clic sul grafico | nuova banda sotto il mouse; la forma segue il posto: agli estremi taglio (sotto 0 dB) o shelf, in mezzo campana |
-| tirare la curva | nuova campana che segue la mano |
+| tirare la curva; con Alt | nuova campana che segue la mano; una che si muove con la musica |
 | tirare un picco dello spettro | banda larga quanto il picco (punti a metà altezza) |
 | trascinare un punto, o la linea di una banda | frequenza e guadagno; per i tagli in verticale la risonanza |
 | rotellina | larghezza (Q); per i tagli la pendenza |
 | Ctrl + rotellina, Alt + rotellina | guadagno, intervallo dinamico |
-| maniglie laterali, freccia, linea di soglia | larghezza, intervallo dinamico, soglia |
+| Ctrl + Alt + rotellina | guadagno fisso contro intervallo: "sempre" diventa "solo quando serve" |
+| maniglie laterali, freccia | larghezza, intervallo dinamico |
+| linee e lati della zona | soglia, rapporto, regione ascoltata |
+| rotellina sui misuratori | guadagno d'ingresso, d'uscita |
 | Maiusc / Alt / Ctrl mentre si trascina | passi fini (1/10) / una sola direzione / larghezza |
 | tasto destro (clic, oppure premi–muovi–lascia) | menu a ruota: forma, posizione, dinamica, ascolto, inverti, dividi, copia, elimina; rotellina: pendenza |
 | tasto destro sul vuoto | aggiunge la forma scelta in quel punto; disegno, incolla, annulla |
@@ -52,6 +59,8 @@ si fa con il mouse sul grafico.
 | Alt tenuto sul vuoto; tasto centrale su un punto | si sente solo quella zona; solo quella banda |
 | punto lasciato fuori dalla finestra, Canc | elimina |
 | D | disegno a mano: le bande seguono il tratto |
+| file audio lasciati sul grafico | il plug-in ne impara il suono (firma) |
+| Invio, Esc su una proposta | tenere, rinunciare |
 | rotellina e trascinamento sulle scale, doppio clic | zoom, spostamento, vista intera |
 | Ctrl + A, C, X, V, D, Z, Y; Tab; frecce; Esc; H | tutte, copia, taglia, incolla, duplica, annulla, ripeti; banda successiva; ritocchi; chiudi; guida |
 
@@ -72,15 +81,18 @@ Per una curva a riposo `y(f)` disegnata e `|H(f)|` misurata sull'audio:
   esattamente, ogni banda). Il grafico disegna la curva analogica di progetto più la differenza misurata, così le bande
   strette tengono il loro picco anche tra due punti della griglia.
 - **Bande dinamiche.** Il guadagno del momento arriva dal processore a ogni blocco; il grafico disegna il filtro di quel
-  guadagno, lo stesso che suona.
+  guadagno, lo stesso che suona. Per le bande spettrali arrivano i guadagni di tutte le campane strette, e il grafico ne
+  moltiplica le risposte (`SpectralGrid::polynomials`).
+- **Anteprime.** Preset nel browser, consigli e duello suonano da una copia delle bande (`heardParameters`): il grafico legge la
+  stessa.
 - **Tra un punto e l'altro** la linea è un segmento. I punti sono ogni due pixel, più quelli esatti di ogni banda, più tutti
   quelli che servono dove la curva piega: la distanza dalla curva vera resta intorno a un centesimo di dB.
 
 Prove (`Tests/Integration/SceneTests.cpp`, attraverso il plug-in intero): risposta all'impulso del suono contro la curva
 disegnata, impostazioni casuali, 44.1, 48 e 96 kHz: **sotto 0.05 dB** ovunque la curva stia sopra −48 dB e **sotto 0.01 dB**
 alla frequenza di ogni banda; lo stesso limite in fase lineare e naturale e, separatamente, per mid, side, sinistro e
-destro; una banda dinamica con un tono sotto, dentro e sopra il ginocchio: 0.06 dB. (Uno spessore di linea vale circa
-0.1 dB.)
+destro; una banda dinamica con un tono sotto, dentro e sopra il ginocchio: 0.06 dB; bande dinamiche intere e spettrali che
+lavorano insieme, in ogni fase: 0.05 dB. (Uno spessore di linea vale circa 0.1 dB.)
 
 Durante un movimento il suono segue i parametri con un polo da 20 ms e il grafico con la mano: le due cose si ritrovano in
 meno di un decimo di secondo.
@@ -95,7 +107,10 @@ meno di un decimo di secondo.
   banda di rumore della finestra: un seno a fondo scala legge 0 dB a ogni frequenza, il rumore legge uguale con qualunque
   finestra. Prova: entro 0.5 dB da 60 Hz a 15 kHz, da 44.1 a 192 kHz.
 - Salita in circa 12 ms, discesa lineare in dB al secondo, linea dei massimi che aspetta un secondo. Inclinazione
-  predefinita 4.5 dB per ottava (la musica appare piana).
+  predefinita 4.5 dB per ottava (la musica appare piana), riferita alla densità: i livelli sono per bande di larghezza
+  proporzionale, che da sole salgono di 3 dB per ottava rispetto alla densità, quindi il disegno alza di `(inclinazione − 3) ·
+  log2(f / 1 kHz)`. Fino alla 0.7.0 quei 3 dB erano contati due volte e lo spettro pendeva troppo verso l'alto. Soglie, zone e
+  spettri di altre istanze usano la stessa scala.
 
 ## 6. Come è fatto
 
@@ -105,7 +120,7 @@ meno di un decimo di secondo.
 |---|---|
 | `Source/Render/` | triangoli (`DrawList`), caratteri e profili di luce in una sola texture (`Atlas`), scheda video (`GlRenderer`), processore (`SoftwareRenderer`) |
 | `Source/UI/GraphScene*` | l'immagine: scivolamenti, curve, spettro, punti, effetti |
-| `Source/UI/GraphInteraction` | i gesti: non conosce finestre, quindi si prova senza schermo |
+| `Source/UI/GraphInteraction`, `GraphAdvice` | i gesti e le proposte: non conoscono finestre, quindi si provano senza schermo |
 | `Source/UI/GraphView` | la finestra: passa il mouse, pubblica lo stato, tiene il ritmo |
 | `Source/UI/GraphState.h` | quello che il thread dei messaggi dice a chi disegna; geometria comune a disegno e mouse |
 
@@ -134,7 +149,7 @@ processore, circa 25 volte al secondo.
 
 ### 6.4 La lettura accanto al punto
 
-Otto posti candidati attorno al punto; ognuno ha un costo: altri punti coperti, maniglie coperte, tratti di curva coperti,
+Otto posti candidati attorno al punto; ognuno ha un costo: altri punti coperti, maniglie e zona coperte, tratti di curva coperti,
 distanza, spazio tolto dai bordi; il posto attuale ha uno sconto, così non salta. Resta ferma mentre il mouse è sopra di
 lei. Prova: 300 bande casuali, mai sopra il proprio punto, mai fuori dal grafico.
 

@@ -133,13 +133,13 @@ TEST_CASE ("Fixed threshold: the change follows the law on a steady tone, at eve
 
 TEST_CASE ("A steady tone inside the knee stays clean although the detector is fast", "[dynamicbands][thd]")
 {
-    for (const double hz : { 50.0, 100.0, 1000.0 })
+    for (const auto& [hz, amplitude] : { std::pair { 30.0, 0.4 }, { 50.0, 0.3 }, { 100.0, 0.18 }, { 300.0, 0.4 }, { 1000.0, 0.4 }, { 8000.0, 0.22 }, { 14000.0, 0.22 } })
     {
         auto b = moving (hz, -12.0, BandDetection::Fixed, -20.0, 1.0);
-        auto l = sine (144000, hz, kRate, 0.3), r = l;
+        auto l = sine (144000, hz, kRate, amplitude), r = l;
         double gain = 0.0;
         run (setting ({ b }), l, r, [&] (double, const EqBlockTelemetry& t) { gain = t.bandGainDb[0]; });
-        REQUIRE (gain < -2.0);
+        REQUIRE (gain < -0.5);
         // What is left without the tone itself, over whole periods of the last second.
         const int n = 48000, from = 96000;
         double c = 0.0, s = 0.0, dc = 0.0, total = 0.0;
@@ -162,7 +162,7 @@ TEST_CASE ("A steady tone inside the knee stays clean although the detector is f
         }
         const double thd = 10.0 * std::log10 (rest / total);
         INFO (hz << " Hz: gain " << gain << " dB, THD+N " << thd << " dB");
-        CHECK (thd < -78.0);
+        CHECK (thd < -110.0);
     }
 }
 

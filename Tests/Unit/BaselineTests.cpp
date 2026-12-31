@@ -166,6 +166,85 @@ std::vector<Scenario> scenarios()
         const auto p = randomSetting (rng, 4 + 2 * i, true);
         add ("random/" + std::to_string (i), [p] { return render (p, 48000.0, 0.4, 256); });
     }
+
+    // The dynamics of 0.8.0: every kind of threshold, trigger, time and width, in every phase mode.
+    const auto moving = [] (BandShape shape, BandDetection detection) {
+        auto b = band (shape, 1200.0, 2.0, 1.5);
+        b.rangeDb = -9.0;
+        b.detection = detection;
+        b.thresholdDb = detection == BandDetection::Relative ? 1.0 : -35.0;
+        return b;
+    };
+    const auto add2 = [&add] (const std::string& name, const BandSettings& b, PhaseMode phase = PhaseMode::Minimum, double fs = 48000.0) {
+        add (name, [=] {
+            auto p = vocalSetting();
+            p.phase = phase;
+            p.linearQuality = LinearQuality::Low;
+            p.bands[6] = b;
+            return render (p, fs, 1.0, 256);
+        });
+    };
+    for (int detection = 0; detection < kNumBandDetections; ++detection)
+        for (auto shape : { BandShape::Bell, BandShape::LowShelf, BandShape::HighShelf, BandShape::FlatTilt })
+            add2 ("dynamic2/" + std::to_string (detection) + "/" + bandShapeName (shape), moving (shape, static_cast<BandDetection> (detection)));
+    for (double fs : { 44100.0, 96000.0, 192000.0 })
+        add2 ("dynamic2/rate/" + std::to_string ((int) fs), moving (BandShape::Bell, BandDetection::Auto), PhaseMode::Minimum, fs);
+    for (auto phase : { PhaseMode::Natural, PhaseMode::Linear })
+        add2 (std::string ("dynamic2/ahead/") + phaseModeName (phase), moving (BandShape::Bell, BandDetection::Fixed), phase);
+    {
+        auto b = moving (BandShape::Bell, BandDetection::Auto);
+        b.offsetDb = -3.0;
+        b.steepness = 0.5;
+        b.speed = 2.0;
+        add2 ("dynamic2/offset", b);
+        b = moving (BandShape::Bell, BandDetection::Fixed);
+        b.autoTime = false;
+        b.attackMs = 3.0;
+        b.releaseMs = 40.0;
+        add2 ("dynamic2/times", b);
+        b = moving (BandShape::Bell, BandDetection::Fixed);
+        b.freeDetection = true;
+        b.detectLowHz = 2500.0;
+        b.detectHighHz = 6000.0;
+        add2 ("dynamic2/free", b);
+        b = moving (BandShape::Bell, BandDetection::Fixed);
+        b.sidechain = true;
+        b.placement = StereoMode::Side;
+        add2 ("dynamic2/sidechain", b);
+        b.rangeDb = 6.0;
+        b.placement = StereoMode::Mid;
+        add2 ("dynamic2/up", b);
+    }
+    for (int width = 1; width < kNumBandSpectrals; ++width)
+        for (int detection = 0; detection < kNumBandDetections; ++detection)
+        {
+            auto b = moving (BandShape::Bell, static_cast<BandDetection> (detection));
+            b.q = 0.5;
+            b.thresholdDb = detection == 1 ? 4.0 : -45.0;
+            b.spectral = static_cast<BandSpectral> (width);
+            add2 ("spectral/" + std::to_string (width) + "/" + std::to_string (detection), b);
+            if (width == 2)
+                add2 ("spectral/ahead/" + std::to_string (detection), b, PhaseMode::Linear);
+            if (detection == 0)
+            {
+                b.placement = StereoMode::Side;
+                b.shape = BandShape::HighShelf;
+                add2 ("spectral/side/" + std::to_string (width), b, PhaseMode::Minimum, 96000.0);
+            }
+        }
+    add ("move/dynamic2", [moving] {
+        auto p = vocalSetting();
+        p.bands[6] = moving (BandShape::Bell, BandDetection::Fixed);
+        p.bands[7] = moving (BandShape::Bell, BandDetection::Auto);
+        p.bands[7].spectral = BandSpectral::Medium;
+        p.bands[7].q = 0.4;
+        return render (p, 48000.0, 1.0, 256, [] (EqParameters& q, int at) {
+            q.bands[6].frequency = 1000.0 * std::exp2 (2.0 * std::sin (at / 9000.0));
+            q.bands[6].rangeDb = -9.0 * std::cos (at / 7000.0);
+            q.bands[7].frequency = 3000.0 * std::exp2 (std::sin (at / 6000.0));
+            q.bands[7].spectral = static_cast<BandSpectral> ((at / 12000) % kNumBandSpectrals);
+        });
+    });
     return list;
 }
 } // namespace
@@ -198,5 +277,5 @@ TEST_CASE ("Bit-exact baselines: every scenario renders exactly as the released 
     }
     UNSCOPED_INFO ("compared " << compared << " scenarios, " << fresh << " without a baseline");
     if (! file.writing() && BaselineFile::comparable())
-        CHECK (compared > 90);
+        CHECK (compared == (int) scenarios().size());
 }

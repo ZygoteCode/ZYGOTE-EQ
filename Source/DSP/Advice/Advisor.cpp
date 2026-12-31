@@ -407,7 +407,7 @@ namespace
     }
 
     // ---- surges -------------------------------------------------------------------------------
-    void findSurges (const Study& s, const Audibility& ear, const LevelMap& map, const Balance& balance, std::vector<Defect>& out, int most)
+    void findSurges (const Study& s, const Audibility& ear, const LevelMap& map, const Balance& balance, const EqDesign& current, std::vector<Defect>& out, int most)
     {
         // How loud the octave around each band is at each moment (weighted), against how loud it gets in good recordings.
         // In a mix the drums, the cymbals and the bass jump out by trade: there a surge has to be plainer, and it is held back less.
@@ -456,16 +456,26 @@ namespace
             Defect d (map);
             d.lo = lo;
             d.hi = hi;
-            std::vector<double> sizes;
+            struct Moment
+            {
+                int frame;
+                double size, begins; // how much is too much; how far above its expected level that begins
+            };
+            std::vector<Moment> moments;
             double side = 0.0, both = 0.0;
             for (const int t : ear.active())
             {
                 double most1 = 0.0;
+                int at = lo;
                 for (int b = lo; b < hi; ++b)
-                    most1 = std::max (most1, (double) excess[(std::size_t) (t * B + b)]);
+                    if (const double e = excess[(std::size_t) (t * B + b)]; e > most1)
+                    {
+                        most1 = e;
+                        at = b;
+                    }
                 if (most1 > 1.0)
                 {
-                    sizes.push_back (most1);
+                    moments.push_back ({ t, most1, s.surprise[(std::size_t) (t * B + at)] - most1 });
                     for (int b = lo; b < hi; ++b)
                     {
                         side += dbToPower (map.sideAt (t)[b]);
@@ -485,15 +495,22 @@ namespace
                         d.ideal.sideLess[(std::size_t) (t * B + b)] = e;
                     e = 0.0f;
                 }
-            const double share = (double) sizes.size() / std::max<double> (1.0, (double) ear.active().size());
+            const double share = (double) moments.size() / std::max<double> (1.0, (double) ear.active().size());
             d.untouched = audibleDistance (map, d.ideal, ear);
             // Two octaves that rise together are the sound itself, the middle register is where vowels and melodies live, and one
             // narrow line above it is a note.
             const double wide = (double) (hi - lo) / LevelMap::kPerOctave, middle = LevelMap::edgeHz ((lo + hi) / 2);
-            if (sizes.size() < 6 || share > 0.4 || d.untouched < 0.012 || wide > 1.8 || (wide < 0.6 && middle > 220.0) || (middle > 260.0 && middle < 1800.0))
+            if (moments.size() < 6 || share > 0.4 || d.untouched < 0.012 || wide > 1.8 || (wide < 0.6 && middle > 220.0) || (middle > 260.0 && middle < 1800.0))
                 continue;
-            std::sort (sizes.begin(), sizes.end());
-            const double size = sizes[sizes.size() * 4 / 5], mean = std::accumulate (sizes.begin(), sizes.end(), 0.0) / (double) sizes.size();
+            const auto rank = [&moments] (double part, const std::function<double (const Moment&)>& of) {
+                std::vector<double> v;
+                for (const auto& m : moments)
+                    v.push_back (of (m));
+                const auto at = v.begin() + (std::ptrdiff_t) (part * (double) v.size());
+                std::nth_element (v.begin(), at, v.end());
+                return *at;
+            };
+            const double size = rank (0.8, [] (const Moment& m) { return m.size; });
             if (size < 2.0)
                 continue;
             d.item.kind = AdviceItem::Kind::Surge;
@@ -502,30 +519,56 @@ namespace
             d.item.share = share;
             d.item.sizeDb = size;
 
-            // Remedies: for the whole band while it jumps, for what stands out in it, and, to compare, for all the time.
+            // Remedies: for the whole band while there is too much of it, for what stands out in it, and, to compare, for all the
+            // time. The threshold goes where the excess begins, or a little lower, because the knee needs room: a hard S is held
+            // back and an ordinary one is not. Once as a level, once above what the rest of the sound makes likely.
             BandSettings b;
             b.used = true;
             b.frequency = std::sqrt (d.item.lowHz * d.item.highHz);
             const double width = std::log2 (d.item.highHz / d.item.lowHz), q = std::clamp (qForWidth (width * 1.15), 0.5, 4.0);
             b.q = q;
             b.placement = both > 0.0 && side > 1.0e-6 * both ? (inSide <= 0.15 ? StereoMode::Mid : (inSide >= 0.85 ? StereoMode::Side : StereoMode::Stereo)) : StereoMode::Stereo;
-            auto remedy = [&] (double depth, double offset, double wider, BandSpectral spectral) {
+            const double margin = std::max (2.0, 0.6 * std::clamp (s.spread[(std::size_t) peak], 1.0, 10.0)); // of ExpectedLevel
+            const double above = rank (0.5, [] (const Moment& m) { return m.begins; }) - margin;
+            const double level = rank (0.5, [&] (const Moment& m) {
+                // What the detector of this band reads: two band-passes in a row (DynamicBands).
+                double p = 0.0;
+                for (int k = 0; k < B; ++k)
+                {
+                    const double x = LevelMap::centreHz (k) / b.frequency, r = 0.6436 * b.q * (x - 1.0 / x), h = 1.0 / (1.0 + r * r);
+                    const float l = b.placement == StereoMode::Mid ? map.midAt (m.frame)[k] : (b.placement == StereoMode::Side ? map.sideAt (m.frame)[k] : s.level[(std::size_t) (m.frame * B + k)]);
+                    p += h * h * dbToPower (l);
+                }
+                return fastPowerDb (std::max (p, 1.0e-12)) - m.size;
+            }) - current.magnitudeDb (b.frequency, b.placement); // it listens before the curve that plays now
+            const auto half = [] (double v) { return std::round (2.0 * v) / 2.0; };
+            auto remedy = [&] (double depth, double offset, double wider, BandDetection detection) -> BandSettings& {
                 auto r = b;
                 r.rangeDb = -std::clamp (depth * size, 2.0, deepest);
-                r.offsetDb = offset;
+                r.detection = detection;
+                if (detection == BandDetection::Fixed)
+                    r.thresholdDb = std::clamp (half (level + offset), -80.0, 0.0);
+                else
+                    r.offsetDb = std::clamp (half (above + offset), -6.0, 24.0);
                 r.q = std::clamp (q * wider, 0.4, 5.0);
-                r.spectral = spectral;
                 d.remedies.push_back (r);
+                return d.remedies.back();
             };
-            for (const double depth : { 0.5, 0.75, 1.1 })
-                for (const double offset : { 0.0, 3.0 })
-                    remedy (depth, offset, 1.0, BandSpectral::Off);
-            remedy (0.75, 0.0, 0.7, BandSpectral::Off);
-            remedy (0.75, 0.0, 1.4, BandSpectral::Off);
-            remedy (0.9, 0.0, 1.0, BandSpectral::Wide);
-            auto r = b;
-            r.gainDb = -std::clamp (0.7 * mean, 1.0, 6.0);
-            d.remedies.push_back (r);
+            for (const double depth : { 0.7, 1.1 })
+                for (const double offset : { -3.0, 0.0, -6.0 })
+                    for (const auto detection : { BandDetection::Fixed, BandDetection::Auto })
+                        remedy (depth, offset, 1.0, detection);
+            for (const double wider : { 0.7, 1.4 })
+                remedy (0.9, -3.0, wider, BandDetection::Auto);
+            auto& narrow = remedy (0.9, 0.0, 1.0, BandDetection::Auto);
+            narrow.offsetDb = 0.0;
+            narrow.spectral = BandSpectral::Wide;
+            auto fixed = b;
+            double mean = 0.0;
+            for (const auto& m : moments)
+                mean += m.size / (double) moments.size();
+            fixed.gainDb = -std::clamp (0.7 * mean, 1.0, 6.0);
+            d.remedies.push_back (fixed);
             out.push_back (std::move (d));
         }
     }
@@ -1045,7 +1088,7 @@ Advice Advisor::run (const Request& q)
         return advice;
     report (0.25);
     if (! q.colourOnly)
-        findSurges (study, ear, now.map, balance, defects, 3);
+        findSurges (study, ear, now.map, balance, makeDesign (base, rec.fs), defects, 3);
     if (q.signature != nullptr)
         addColour (now.map, ear, fittedBands (q.signature->correction (advice.levels)), 0.6, defects);
     else
@@ -1064,7 +1107,7 @@ Advice Advisor::run (const Request& q)
         for (auto& d : defects)
         {
             if (! d.remedies.empty())
-                d.item.band = d.remedies[2]; // three quarters of the usual size, untried
+                d.item.band = d.remedies.front(); // the usual one, untried
             advice.items.push_back (d.item);
         }
         report (1.0);
@@ -1150,10 +1193,10 @@ Advice Advisor::run (const Request& q)
                 if (trial.round < defects[i].remedies.size())
                 {
                     const auto& d = defects[i];
-                    // Of two that do about as well: the whole band before the spectral one, and a band that moves before a cut that
-                    // stays, which also takes what the recording at hand happens not to have.
+                    // Of two that do about as well: the whole band before the spectral one, a threshold that follows the sound before
+                    // a level, and a band that moves before a cut that stays, which also takes what is not too much.
                     const auto& remedy = d.remedies[trial.round];
-                    const double extra = remedy.rangeDb == 0.0 ? 1.15 : (remedy.spectral != BandSpectral::Off ? 1.04 : 1.0);
+                    const double extra = remedy.rangeDb == 0.0 ? 1.15 : (remedy.spectral != BandSpectral::Off || remedy.detection == BandDetection::Fixed ? 1.04 : 1.0);
                     score[i][trial.round] = extra * audibleDistance (played.map, d.ideal, ear, std::max (0, d.lo - kMargin), std::min (B, d.hi + kMargin), where[trial.group].from);
                 }
             report (from1 + (to1 - from1) * (double) ++done / (double) trials.size());
@@ -1183,6 +1226,13 @@ Advice Advisor::run (const Request& q)
                     o = b;
                     o.q = std::clamp (b.q * k, 0.4, 6.0);
                     d.remedies.push_back (o);
+                    if (b.rangeDb != 0.0)
+                    {
+                        o = b;
+                        (b.detection == BandDetection::Fixed ? o.thresholdDb : o.offsetDb) += k < 1.0 ? -1.5 : 1.5;
+                        o.offsetDb = std::min (o.offsetDb, 24.0);
+                        d.remedies.push_back (o);
+                    }
                 }
             }
         tryAll (0.60, 0.75);

@@ -125,8 +125,7 @@ filtro digitale che suona. Chi vuole anche il modello analogico esatto fino in c
 
 - Verifica di freedom-to-operate (non svolta) sui brevetti elencati in `RESEARCH.md`; per questo fase mista, multirate e
   partizioni non uniformi non sono offerte.
-- Prove d'ascolto del modello Proportional e della soglia automatica delle bande dinamiche.
-- Taratura delle soglie di risonanze e problemi su un corpus reale etichettato.
+- Prove d'ascolto del modello Proportional, della soglia automatica delle bande dinamiche e dei consigli.
 
 ## 9. Funzioni che misurano la musica
 
@@ -137,6 +136,20 @@ il cui guadagno d si muove tra 0 e l'intervallo R. Due campane uguali di guadagn
 bordi, come una campana sola di guadagno G + d: la coppia si comporta come una banda il cui guadagno si muove. Poiché ogni
 banda è un filtro in serie, due bande dinamiche vicine si sommano in dB come le statiche (prova: `[dynamics]`). Fino alla
 0.6.0 le variazioni si sommavano in parallelo e fader vicini andavano molto oltre il dovuto.
+
+**Motore della 0.8.0.** Le formule e il perché stanno in `DYNAMIC_EQ.md`; in breve:
+
+- *segnale analitico*: due catene passa-tutto a 90° danno x + i·x̂; per un tono `|x + i x̂|²` è costante, quindi il livello non
+  ondula. Il semibanda ellittico del §16 con `z² → −z²`: le sue due catene, celle `(c − z⁻²) / (1 − c z⁻²)`, sono le due uscite, e
+  la sua attenuazione (50 dB) è la soppressione dell'immagine;
+- *livello atteso*: regressione corrente del livello della banda y su quello del resto z,
+  `atteso = m_y + β (z − m_z)`, medie e covarianze a dimenticanza su 5 s;
+- *legge*: `d = R · r(s k(o) / |R|)`, ginocchio di 6 dB che comincia alla soglia, pendenza `s = 1 − 1/rapporto`, `r` raccordata tra 0.75
+  e 1.25;
+- *tempi*: attacco 2.5 periodi, rilascio 30 periodi, più un seguitore lento; vince il più grande;
+- *spettrali*: 12 canali per ottava e una campana per canale; i guadagni risolvono `Σ_j g_j ρ(i − j, g_j) = c_i`.
+
+**Motore della 0.7.0** (bande salvate allora, tenuto bit per bit).
 
 **Livello.** Il rivelatore ascolta la parte del segnale su cui la banda agisce: passa-banda (campane), passa-basso o
 passa-alto (shelf), tutto il segnale (tilt); sull'ingresso o sulla side-chain, sulla propria posizione (per Stereo la
@@ -186,93 +199,11 @@ coefficienti a 48 kHz stampati nella norma. Blocco: L = −0.691 + 10·log10(Σ_
 Sotto-blocchi da 100 ms alimentano momentary (400 ms), short-term (3 s) e integrated (blocchi da 400 ms ogni 100 ms,
 gate assoluto −70 LUFS, gate relativo −10 LU, esatto tramite un istogramma a 0.01 LU delle energie dei blocchi).
 
-### 9.4 Rilevatore di risonanze
+### 9.4 Risonanze e problemi
 
-Gira fuori dal thread audio sul flusso dell'analizzatore e produce candidati con una confidenza i cui sotto-punteggi
-sono tutti mostrabili all'utente. Principio: **un picco spettrale non è di per sé un problema**; i parziali di una
-melodia si muovono con le note e sono spiegati da una serie armonica, una risonanza resta ferma.
-
-1. **Fronte**: finestra Blackman-Harris a 4 termini (−92 dB), N ≈ fs/5.9 Hz (8192 a 44.1/48 kHz), zero-padding 2×,
-   hop N/4.
-2. **Modello armonico per trama**: i picchi dello spettro istantaneo (≥ 6 dB sopra la mediana su ±1/2 ottava dei
-   livelli a 1/24 d'ottava) alimentano un setaccio armonico polifonico greedy: fino a 3 F0 in 40–1000 Hz, ciascuna
-   votata da almeno 4 picchi ≥ 12 dB sopra il pavimento entro min(30 cent, F0/8) dalle sue armoniche (m ≤ 64); a ogni
-   giro si considerano i 32 picchi più forti *non ancora spiegati*, così la nota più debole di una transizione o di
-   un bicordo non resta esclusa; F0 raffinata ai minimi quadrati, F0 = Σ m·f / Σ m².
-3. **Spettro residuo a lungo termine**: i lobi principali dei parziali spiegati vengono mascherati e una media di
-   potenza (τ = 1.5 s) si aggiorna solo fuori dalla maschera e solo nelle **trame stabili** (stesso insieme di F0,
-   entro 70 cent, delle due trame vicine, oppure nessuna F0 in tutte e tre; l'analisi lavora con una trama di
-   ritardo). Tiene ciò che il modello armonico non spiega — colorazione del rumore e risonanze fisse eccitate da
-   contenuto a banda larga — e lascia fuori i parziali e gli schizzi delle transizioni tra note.
-4. **Candidati**: massimi locali del residuo ≥ 6 dB sopra il suo pavimento (mediane dei due fianchi a 1/4–1/2 ottava,
-   loro media ma al massimo 3 dB sotto il fianco più alto: le gonne della risonanza restano fuori dal suo pavimento, una
-   pendenza viene interpolata, un precipizio spettrale come il bordo di un passa-basso non diventa un picco) e non più
-   di 60 dB sotto il massimo dello spettro non mascherato. Frequenza con interpolazione quadratica in dB; larghezza B a
-   metà dell'altezza del picco sul pavimento (in dB), cioè la banda ai punti di guadagno medio che definisce il Q delle
-   campane, con la larghezza della finestra alla stessa profondità tolta in quadratura; Q = f/B.
-5. **Evidenza e tracking**: un candidato conta in una trama solo se è *acceso* (lo spettro istantaneo attorno a lui è
-   entro 10 dB dal suo livello a lungo termine). Tracce entro 25 cent; conferma dopo 3 rilevazioni consecutive,
-   spegnimento dopo 5 mancanze a attività recente esaurita.
-6. **Confidenza** C = S_prom · S_pers · S_stab · S_harm · S_xnote, con S_prom = logistica((P − 4.5 dB)/1.5 dB),
-   S_pers = quota delle trame attive degli ultimi 10 s in cui la traccia era accesa, S_stab = exp(−(σ_Hz/(B/4))²)
-   (stabilità relativa alla larghezza della risonanza stessa), S_harm = 1 − quota delle rilevazioni su cui sedeva un
-   parziale spiegato, S_xnote = min(1, classi di F0 distinte/3) quando le trame tonali sono almeno il 20% della vita
-   della traccia, 1 altrimenti. Suggerimento a C ≥ 0.6, indicazione forte a C ≥ 0.8; taglio suggerito
-   −min(P − 3 dB, 12 dB) con Q limitato a 2–30.
-7. **Un candidato per risonanza**: la struttura fine dello spettro a lungo termine può lasciare più massimi locali (e
-   tracce) sulla stessa collina; un candidato entro metà della larghezza di banda (almeno 1/24 d'ottava) di uno più forte è
-   la stessa risonanza e viene scartato (su un segnale reale una risonanza dava quattro candidati a 2.47–2.54 kHz).
-8. **Secondo percorso, sull'inviluppo dei parziali** (0.3.0), per le risonanze che si vedono solo attraverso i parziali di
-   materiale tonale pulito, invisibili allo spettro residuo: in ogni trama tonale stabile, per ogni armonica di ogni F0
-   si prende il picco spiegato più forte (i lobi laterali della finestra, a 13–30 Hz dal parziale e decine di dB sotto,
-   entravano altrimenti come falsi parziali e davano candidati fasulli a 1.2–3 kHz su una melodia pulita); lo si confronta
-   con la retta ai minimi quadrati dei parziali della stessa trama entro un'ottava (esclusi quelli entro 1/6 d'ottava); lo
-   scarto (dB) si accumula in una mappa a 1/48 d'ottava con integratore di 20 s di trame tonali, insieme alla classe di
-   altezza della nota. Una risonanza fissa appare come eccesso coerente di note diverse alla stessa frequenza. Picchi della
-   mappa (lisciata su ±1/24 d'ottava) con scarto medio E ≥ 3 dB: S_prom = logistica((E − 3 dB)/1 dB), S_pers = min(1,
-   campioni/8) (circa 0.35 s di trame con un parziale nella banda), S_xnote = min(1, classi entro ±1/8 d'ottava/3),
-   S_stab = S_harm = 1; Q dalla larghezza a metà altezza, taglio suggerito −min(E, 12 dB). I due percorsi condividono la
-   regola di un candidato per risonanza; l'interfaccia indica i candidati trovati "via partials".
-
-Differenze dichiarate rispetto alla proposta di ricerca: la mediana su ±1/3 d'ottava è sostituita dal pavimento a
-fianchi (la mediana si alzava sulle gonne della risonanza e sottostimava P e Q); la stabilità è relativa alla banda
-invece che in cent assoluti (una risonanza larga ha un massimo che ondeggia entro la propria larghezza); il sesto
-sotto-punteggio (coerenza del decadimento con 27.3·B dB/s) non è implementato, perché richiede interruzioni
-dell'eccitazione. Il limite della 0.2.0 — una risonanza visibile solo attraverso i parziali di materiale tonale pulito non
-veniva rilevata — è coperto dalla 0.3.0 con il percorso del punto 8; la prova del report (melodia a dente di sega
-attraverso la risonanza, senza rumore) dà 308.7 Hz (−2.0 %), Q 7.7 e confidenza 0.80, mentre le melodie senza risonanza
-restano a 0.30. Con un'ottava di note la risonanza è campionata da pochi parziali: f̂ è meno precisa che con il percorso
-residuo (±1 % nella prova sul rumore rosa).
-
-### 9.5 Spectral Problem Finder
-
-Confronta lo spettro a lungo termine dell'ingresso con la **tendenza del programma stesso**, mai con una curva "giusta":
-riporta le regioni che si scostano dall'inclinazione complessiva dello stesso materiale, di quanto (misurato), cosa si
-sente di solito in quella regione e una mossa di partenza. Un risultato è un motivo per ascoltare, non un verdetto (uno
-strumento basso deve essere forte nei bassi).
-
-- **Spettro**: trame di Hann di N campioni (circa 5.9 Hz per bin), hop N/2; trame sotto −70 dBFS escluse; potenza per
-  banda a terzi d'ottava (centri IEC 61260 in base 10, 20 Hz–20 kHz) con ogni bin pesato per la sua sovrapposizione con la
-  banda (con i bin interi le bande basse, larghe 1–2 bin, oscillavano di ±3 dB); media con integratore di 10 s.
-- **Tendenza**: retta di Theil–Sen dei livelli di banda (dB) contro log₂ f su 50 Hz–12.5 kHz (mediana delle pendenze a
-  coppie, intercetta mediana), robusta alle stesse regioni che deve trovare. Per ogni regione la retta si stima **senza** la
-  regione e una banda di guardia per lato, poi una seconda volta senza le bande a più di 3 dB dalla prima retta: una
-  caratteristica larga non piega la retta con cui viene misurata (una buca di −10 dB larga due ottave a 4 kHz veniva
-  altrimenti assorbita per metà, e la retta estrapolata segnalava un falso eccesso nell'ottava più alta).
-- **Scarto** D_b = L_b − retta_b; lo scarto di una regione è la media dei D_b delle sue bande.
-- **Regioni** (soglie in dB, proposte di progetto): rumble 20–40 Hz (+6), boom 50–125 (+4), mud 160–400 (+3), boxiness
-  500–1000 (+3), honk 1250–2000 (+3), harshness 2500–5000 (+3), sibilanza 6300–10000 (+4), top brillante 12500–20000 (+4);
-  carenze: thin 50–250 (−5), dull 2500–8000 (−5), mancanza d'aria 12500–20000 (−6); più le singole bande a terzi d'ottava 4
-  dB sopra entrambe le vicine (enfasi stretta, da esaminare con il rilevatore di risonanze).
-- **Confidenza**: un risultato richiede |D| ≥ soglia; confidenza = smoothstep(|D|, soglia − 1.5 dB, soglia + 2.5 dB)
-  (0.32 alla soglia, 1 a 2.5 dB oltre) × min(1, secondi analizzati / 10); nessun risultato prima di 3 s.
-- **Azione nel plugin** (solo su clic, annullabile): per il rumble un taglio a 35 Hz, 24 dB/ottava; per thin uno shelf dei
-  bassi, per dull, mancanza d'aria e top brillante uno shelf degli acuti, per le altre una campana larga quanto la regione;
-  il guadagno è 0.6 volte lo scarto misurato, tra −9 e +6 dB. L'analisi ascolta l'uscita: un problema corretto sparisce.
-
-Prove (test `[problems]`): rumore rosa senza risultati sopra 0.5 di confidenza, silenzio e meno di 3 s senza risultati;
-una campana +8 dB Q 1 a 250 Hz trovata come mud con scarto 5.6 dB; rumble (25 Hz), thin (passa-alto 250 Hz) e dull
-(−10 dB Q 0.7 a 4 kHz) trovati; risultati identici a −20 dB d'ingresso.
+I due rilevatori delle versioni 0.2.0–0.7.0 (residuo di un setaccio armonico; scarto dalla retta di Theil–Sen del brano) sono stati
+tolti nella 0.8.0: su registrazioni vere trovavano poco di quello che c'era e molto di quello che non c'era. Il testo completo è
+nella versione 0.7.0 di questo file (tag `v0.7.0`). Al loro posto c'è l'orecchio dei consigli: `ADVICE.md` §2–4.
 
 ## 10. Variazione di livello di una curva
 

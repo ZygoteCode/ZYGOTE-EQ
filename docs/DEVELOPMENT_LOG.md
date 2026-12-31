@@ -284,3 +284,27 @@ immagini, animato; la curva disegnata uguale al suono, 1:1.
   rileggono solo dalla memoria del programma (il proprio framebuffer).
 - **Rimasti fuori apposta**: LEARN delle soglie (il rilevamento automatico non ne ha bisogno), avviso di margine (c'è il picco
   vero), modo Perceptual (dipendeva dai centri fissi).
+
+## 2026-12-31 — Dinamica e consigli (0.8.0)
+
+Richiesta: equalizzazione dinamica al livello dei migliori, più ADVISOR, SIGNATURE e DUEL dello studio, che non hanno bisogno di
+reti. La curva disegnata resta il suono, 1:1; nessuna regressione.
+
+- **Rivelatore.** Il conflitto di sempre (veloce e sporco, o pulito e lento) viene dall'ondulazione dell'inviluppo a due volte la
+  frequenza. Con il segnale analitico non c'è: 2.5 periodi di attacco e mai più di −118 dB di distorsione su un tono fermo, dove il
+  motore di prima ne lasciava −59 a 30 Hz.
+- **Livello atteso** invece del livello solito: la prima soglia automatica scattava a ogni ritornello. La regressione sul resto del
+  suono la porta da 7.1 a 0.6 dB quando tutto si alza di 9.
+- **Bande spettrali.** Il primo modo (guadagni uguali alle richieste) dava regioni troppo profonde: le campane si sovrappongono. Poi una
+  tabella di sovrapposizione con un solo guadagno: 2 % in meno, che cresceva con la profondità. Ora una riga ogni mezzo dB, le code, e
+  tre correzioni: esatto ai canali fino a 30 dB.
+- **Lo spettro pendeva.** Disegnando la soglia sullo spettro le due cose non si toccavano dove dovevano: lo spettro era disegnato 3 dB
+  per ottava più inclinato di quanto diceva il menu, dalla 0.7.0. Corretto; soglie, zone e altre istanze ora stanno sulla stessa scala.
+- **L'Advisor troppo zelante.** Le prime soglie, scelte a tavolino, correggevano registrazioni sane. Misurate su 187 registrazioni vere,
+  e con un esame a difetti aggiunti: quasi fermo sul pulito, deciso sul rimbombo e sui ronzii. Alzare quello che "manca" peggiora una
+  volta su due: tolto, il gusto lo chiedono Signature e Duel.
+- **I rilevatori vecchi** (risonanze, problemi) sono stati messi allo stesso esame e non l'hanno passato: tolti. Assist usa l'orecchio
+  nuovo.
+- **Thread a priorità bassa** su un computer carico restavano fermi per secondi, anche con un lock in mano: ora priorità normale.
+- **Preset.** I de-esser vecchi toglievano 2–3 dB alle S e 1 alle vocali. Il primo giro dei preset spettrali agiva il 100 % del tempo:
+  non toglieva risonanze, cambiava il timbro. Rifatti misurando.

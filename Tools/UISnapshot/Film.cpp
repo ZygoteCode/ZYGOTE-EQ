@@ -19,8 +19,8 @@ public:
     using Mods = ui::GraphInteraction::Mods;
     static constexpr int kRate = 30;
 
-    Film (ZygoteEqProcessor& p, ZygoteEqEditor& e, std::function<void (double)> playSeconds, FILE* pipe, float pictureScale)
-        : processor (p), editor (e), mouse (e.graph().interaction()), play (std::move (playSeconds)), out (pipe), scale (pictureScale)
+    Film (ZygoteEqProcessor& p, ZygoteEqEditor& e, std::function<void (double)> music, std::function<void (double)> voice, FILE* pipe, float pictureScale)
+        : processor (p), editor (e), mouse (e.graph().interaction()), play (std::move (music)), speak (std::move (voice)), out (pipe), scale (pictureScale)
     {
         mouse.clock = [this] { return now; };
         hand = { 0.62f * (float) e.getWidth(), 0.80f * (float) e.getHeight() };
@@ -48,6 +48,7 @@ public:
         glide (peak, 0.7);
         hold (0.35);
         peak = strongest (2550.0);
+        const double peakHz = plane.hz (peak.x);
         pull (peak, { peak.x, peak.y + 96.0f }, 0.9, "pull a peak of the spectrum down");
         hold (0.5);
         // The curve itself can be pulled.
@@ -60,7 +61,11 @@ public:
         click();
         const auto arrow = mouse.rangeAt (bass);
         pull (arrow, { arrow.x, arrow.y + 92.0f }, 0.9, "arrow: how far it moves with the music");
-        hold (1.6);
+        hold (0.9);
+        // Its line on the spectrum: from there on it acts.
+        const auto line = find (ui::Part::Threshold, mouse.nodeAt (bass).x + 16.0f);
+        pull (line, { line.x, line.y + 34.0f }, 0.8, "line on the spectrum: when it acts");
+        hold (1.2);
         // The round menu.
         const auto cut = mouse.nodeAt (nearest (560.0));
         glide (cut, 0.6);
@@ -71,7 +76,16 @@ public:
         overShape (dsp::BandShape::Bell);
         press();
         release();
-        hold (0.4);
+        hold (0.3);
+        // Only what stands out of the sound moves.
+        const auto peakBand = mouse.nodeAt (nearest (peakHz));
+        glide (peakBand, 0.6);
+        rightButton (peakBand);
+        overAction (ui::WheelAction::Spectral);
+        press();
+        release();
+        say ("spectral: only what stands out moves");
+        hold (1.5);
         // Everything together.
         glide ({ plane.x (60.0), plane.y (9.6) }, 0.5);
         pull ({ plane.x (60.0), plane.y (9.6) }, { plane.x (14000.0), plane.y (-9.0) }, 0.8, "box: select");
@@ -96,7 +110,40 @@ public:
         mouse.setSketchMode (false);
         hold (0.6);
         glide ({ hand.x + 70.0f, hand.y + 120.0f }, 0.6);
-        hold (1.4);
+        hold (0.8);
+        // A voice with faults, and somebody who listens.
+        mouse.selectAll();
+        say ("Ctrl + A, Delete");
+        hold (0.3);
+        mouse.removeSelection();
+        hold (0.5);
+        play = speak;
+        processor.getAdvice().forgetHeard();
+        play (16.0);
+        hold (0.8);
+        say ("Advise");
+        mouse.askAdvice();
+        for (int i = 0; i < 400 && ! ready(); ++i)
+        {
+            if (i < 30)
+                picture();
+            else
+                juce::Thread::sleep (20);
+            mouse.tick();
+        }
+        say ("it tried its proposals on this voice: you hear them already");
+        hold (1.6);
+        if (! mouse.state().offer.items.empty())
+        {
+            glide (mouse.offerAt (0), 0.7);
+            hold (1.0);
+        }
+        press (ui::GraphOffer::Action::Before, "before");
+        hold (0.8);
+        press (ui::GraphOffer::Action::After, "after, just as loud");
+        hold (0.9);
+        press (ui::GraphOffer::Action::Keep, "keep: ordinary bands");
+        hold (1.6);
     }
 
 private:
@@ -133,6 +180,38 @@ private:
                 if (const float y = s.plane.ySpectrum (db[i] + s.options.lift (f[i])); y < best.y)
                     best = { s.plane.x (f[i]), y };
         return best;
+    }
+
+    [[nodiscard]] bool ready() const { return mouse.state().offer.on && mouse.state().offer.progress < 0.0f; }
+    /** Where a part of the graph can be grabbed on a vertical line. */
+    Pt find (ui::Part part, float x)
+    {
+        const auto& plane = mouse.state().plane;
+        float first = -1.0f, last = -1.0f;
+        for (float y = plane.top; y < plane.bottom(); y += 1.0f)
+        {
+            mouse.mouseMove ({ x, y }, {});
+            if (mouse.state().hoverPart == part)
+            {
+                first = first < 0.0f ? y : first;
+                last = y;
+            }
+        }
+        mouse.mouseMove (hand, {});
+        return first < 0.0f ? hand : Pt { x, 0.5f * (first + last) };
+    }
+    void press (ui::GraphOffer::Action action, const juce::String& what)
+    {
+        for (const auto& b : mouse.state().offer.buttons)
+            if (b.action == action)
+            {
+                const auto c = b.box.getCentre();
+                glide ({ c.x, c.y }, 0.55);
+                hold (0.1);
+                say (what);
+                click();
+                return;
+            }
     }
 
     void say (const juce::String& text)
@@ -241,6 +320,20 @@ private:
             }
     }
 
+    void overAction (ui::WheelAction action)
+    {
+        using W = ui::WheelShape;
+        const auto& s = mouse.state();
+        for (const auto& i : s.wheelItems)
+            if (i.action == action)
+            {
+                const float a = 0.5f * (i.from + i.to), r = 0.5f * (W::middle + W::outer);
+                glide ({ s.wheelAt.x + r * std::cos (a), s.wheelAt.y + r * std::sin (a) }, 0.4);
+                hold (0.4);
+                return;
+            }
+    }
+
     void picture()
     {
         play (1.0 / kRate);
@@ -297,7 +390,7 @@ private:
     ZygoteEqProcessor& processor;
     ZygoteEqEditor& editor;
     ui::GraphInteraction& mouse;
-    std::function<void (double)> play;
+    std::function<void (double)> play, speak;
     FILE* out;
     float scale;
     Pt hand;
@@ -308,7 +401,7 @@ private:
 };
 } // namespace
 
-int makeFilm (ZygoteEqProcessor& processor, ZygoteEqEditor& editor, std::function<void (double)> play, const juce::File& out, float scale)
+int makeFilm (ZygoteEqProcessor& processor, ZygoteEqEditor& editor, std::function<void (double)> music, std::function<void (double)> voice, const juce::File& out, float scale)
 {
     const int w = juce::roundToInt (scale * (float) editor.getWidth()), h = juce::roundToInt (scale * (float) editor.getHeight());
     const auto command = "ffmpeg -loglevel error -y -f rawvideo -pix_fmt bgr24 -s " + juce::String (w) + "x" + juce::String (h) + " -r " + juce::String (Film::kRate)
@@ -316,6 +409,6 @@ int makeFilm (ZygoteEqProcessor& processor, ZygoteEqEditor& editor, std::functio
     FILE* pipe = _popen (command.toRawUTF8(), "wb");
     if (pipe == nullptr)
         return 1;
-    Film (processor, editor, std::move (play), pipe, scale).run();
+    Film (processor, editor, std::move (music), std::move (voice), pipe, scale).run();
     return _pclose (pipe);
 }

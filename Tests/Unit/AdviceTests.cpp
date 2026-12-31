@@ -203,6 +203,47 @@ TEST_CASE ("The adviser holds back what jumps out only when it does", "[advice][
     CHECK (audibleDistance (listener.listen (l.data(), nullptr, n), ideal, ear) < 0.85 * audibleDistance (listener.listen (hard.data(), nullptr, n), ideal, ear));
 }
 
+TEST_CASE ("The adviser holds a hard S back and leaves an ordinary one alone", "[advice][advisor]")
+{
+    // The same voice throughout; from the middle on its S sounds are 11 dB louder.
+    auto x = talking (18.0, 7);
+    const auto hard = talking (18.0, 7, 0.7);
+    const auto half = (std::ptrdiff_t) (x.size() / 2);
+    std::copy (hard.begin() + half, hard.end(), x.begin() + half);
+    // Also through a curve that plays already: the threshold is a level before that curve.
+    for (const double boost : { 0.0, 6.0 })
+    {
+        EqParameters p;
+        if (boost != 0.0)
+            p.bands[0] = band (BandShape::HighShelf, 2500.0, boost, 0.7071);
+        const auto a = advise (x, p);
+        INFO ("boost " << boost << ", " << describe (a));
+        const auto* s = find (a, AdviceItem::Kind::Surge);
+        REQUIRE (s != nullptr);
+        auto l = x, r = x, l0 = x, r0 = x;
+        for (const bool with : { false, true })
+        {
+            p.bands[1] = with ? s->band : BandSettings {};
+            EqProcessor eq;
+            eq.setParameters (p);
+            eq.prepare (kRate, 512, 2);
+            processAll (eq, with ? l : l0, with ? r : r0, 512);
+        }
+        const auto highs = [&] (const std::vector<float>& v, bool second) {
+            LevelListener listener (kRate);
+            const auto map = listener.listen (v.data() + (second ? half : 0), nullptr, (int) half, LevelMap::bandOf (4500.0));
+            double sum = 0.0;
+            for (const float d : map.mid)
+                sum += dbToPower (d);
+            return powerToDb (sum);
+        };
+        const double ordinary = highs (l, false) - highs (l0, false), loud = highs (l, true) - highs (l0, true);
+        INFO ("ordinary S " << ordinary << " dB, hard S " << loud << " dB");
+        CHECK (ordinary > (boost == 0.0 ? -0.5 : -1.5)); // 6 dB up, the ordinary ones are a little too much as well
+        CHECK (loud < -3.0);
+    }
+}
+
 TEST_CASE ("The phase question: gentle curves need no more than zero latency, steep ones say what they delay", "[advice][phase]")
 {
     EqParameters p;

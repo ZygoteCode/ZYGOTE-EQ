@@ -91,7 +91,6 @@ TEST_CASE ("A preview is heard and drawn, and leaves no trace: parameters, undo 
     juce::ScopedJuceInitialiser_GUI juce;
     TempFolder folder;
     ZygoteEqProcessor proc;
-    proc.setNonRealtime (true);
     proc.getBandModel().add (band (BandShape::Bell, 300.0, -3.0, 1.0));
     proc.getBandModel().closeUndoStep ("first");
     setParam (proc, params::id::phase, params::phaseChoices().indexOf (dsp::phaseModeName (phase)));
@@ -116,6 +115,11 @@ TEST_CASE ("A preview is heard and drawn, and leaves no trace: parameters, undo 
     CHECK (responseDb (heard, 2000.0, 48000.0) > 2.0);
     CHECK (proc.getBandModel().numUsed() == 1);
     CHECK (proc.getUndoManager().getUndoDescriptions().size() == steps);
+
+    // A bounce while the question is still open: the session, without the proposal.
+    proc.setNonRealtime (true);
+    CHECK (pluginImpulse (proc, 4096) == before);
+    proc.setNonRealtime (false);
 
     proc.clearPreview();
     CHECK (pluginImpulse (proc, 4096) == before); // bit for bit

@@ -265,7 +265,7 @@ void ZygoteEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             inputCopy.copyFrom (c, 0, buffer, c, 0, numSamples);
 
     auto p = reader.read();
-    if (previewOn.load (std::memory_order_acquire))
+    if (isPreviewHeard())
     {
         // Never waits: while the message thread writes a new preview, the last one plays on.
         const juce::SpinLock::ScopedTryLockType guard (previewLock);
@@ -349,7 +349,7 @@ void ZygoteEqProcessor::clearPreview()
 dsp::EqParameters ZygoteEqProcessor::heardParameters() const
 {
     auto p = reader.read();
-    if (previewOn.load (std::memory_order_acquire))
+    if (isPreviewHeard())
     {
         const juce::SpinLock::ScopedLockType guard (previewLock);
         applyPreview (p, preview);

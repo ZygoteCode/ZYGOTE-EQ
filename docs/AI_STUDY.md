@@ -8,6 +8,10 @@ sezione 8 spiega come ottenerlo.
 leggendo "banda" al posto di "fader"; il difetto dei fader dinamici vicini (§6.1) è corretto: ora ogni banda dinamica è un
 filtro in serie e le bande vicine si sommano in dB (`MATHEMATICAL_MODEL.md` §9.1).
 
+**Nota della 0.8.0.** Le idee che non avevano bisogno di una rete sono nel plug-in, in statistica e misure: ADVISOR, SIGNATURE e
+DUEL (`ADVICE.md`), e la formula di EXPECTED, il livello atteso delle bande dinamiche (`DYNAMIC_EQ.md` §4.1). WHO e READER restano
+studio.
+
 Da dove viene ogni affermazione:
 
 - **[letteratura]** risultato pubblicato, con la fonte in fondo;

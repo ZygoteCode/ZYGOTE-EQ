@@ -30,7 +30,7 @@ void postMouse (void* window, char kind, int x, int y);
 bool answerForWindow (void* window, void* module);
 double processSeconds();
 /** Film.cpp: the graph played with the mouse, as a film. */
-int makeFilm (zygote::eq::ZygoteEqProcessor& processor, zygote::eq::ZygoteEqEditor& editor, std::function<void (double)> play, const juce::File& out, float scale);
+int makeFilm (zygote::eq::ZygoteEqProcessor& processor, zygote::eq::ZygoteEqEditor& editor, std::function<void (double)> music, std::function<void (double)> voice, const juce::File& out, float scale);
 
 using namespace zygote::eq;
 
@@ -217,20 +217,23 @@ int main (int argc, char** argv)
     Music music (fs);
     juce::AudioBuffer<float> buffer (2, block);
     juce::MidiBuffer midi;
-    std::function<void (double)> play = [&] (double seconds) {
+    Voice voice (fs);
+    const auto run = [&] (double seconds, const std::function<float()>& next, float right) {
         for (int i = 0; i < (int) (seconds * fs / block); ++i)
         {
             for (int n = 0; n < block; ++n)
             {
-                const float x = music.next();
+                const float x = next();
                 buffer.setSample (0, n, x);
-                buffer.setSample (1, n, 0.93f * x);
+                buffer.setSample (1, n, right * x);
             }
             processor.processBlock (buffer, midi);
             if (i % 8 == 0)
                 processor.runServiceOnce();
         }
     };
+    std::function<void (double)> play = [&] (double seconds) { run (seconds, [&music] { return music.next(); }, 0.93f); };
+    const std::function<void (double)> speak = [&] (double seconds) { run (seconds, [&voice] { return voice.next(); }, 1.0f); };
 
     if (state == "many")
         for (int k = processor.getBandModel().numUsed(); k < dsp::kNumBands; ++k)
@@ -370,7 +373,7 @@ int main (int argc, char** argv)
     }
     if (state == "film")
     {
-        const int result = makeFilm (processor, *editor, play, out, scale);
+        const int result = makeFilm (processor, *editor, play, speak, out, scale);
         processor.editorBeingDeleted (made.get());
         made.reset();
         return result;
@@ -400,21 +403,6 @@ int main (int argc, char** argv)
     if (advice)
     {
         // A voice over a rumble, with a hum and hard S sounds.
-        Voice voice (fs);
-        auto speak = [&] (double seconds) {
-            for (int i = 0; i < (int) (seconds * fs / block); ++i)
-            {
-                for (int n = 0; n < block; ++n)
-                {
-                    const float x = voice.next();
-                    buffer.setSample (0, n, x);
-                    buffer.setSample (1, n, x);
-                }
-                processor.processBlock (buffer, midi);
-                if (i % 8 == 0)
-                    processor.runServiceOnce();
-            }
-        };
         processor.getAdvice().forgetHeard();
         speak (16.0);
         if (state == "sound")

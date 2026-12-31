@@ -5,6 +5,55 @@ All notable changes to ZYGOTE EQ are documented in this file. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-31
+
+**Bands that move with the music, and an ear that helps.** A new engine for dynamic bands, spectral bands without latency, and three
+helpers that work by measuring, not by a trained model: Advise, My sound and a blind comparison. Everything stays on the one graph,
+and the curve on the screen is still the sound.
+
+### Added
+- **New dynamic bands.** They act when a band is louder than it *should* be, given how loud everything else is: a sibilant moves them,
+  a louder chorus does not. The detector hears no ripple, so it follows the sound within a cycle or two and still leaves a steady tone
+  clean: at most -118 dB of distortion from 30 Hz to 14 kHz, where 0.7.0 left -59 dB at 30 Hz and -78 dB at 100 Hz. Attack and release follow the frequency and the length of the
+  event by themselves, or are set by hand. Ratio from 1.1:1 up, soft knee, any region of the spectrum or the side-chain as trigger.
+  In natural and linear phase they see an event coming, without more latency.
+- **Spectral bands**: inside the band only the frequencies that stand out move, each on its own, a third, a sixth or a twelfth of an
+  octave wide. No latency, and the graph draws the exact response of what plays.
+- **The zone on the spectrum**: the line where a band starts to act, the line where its whole range is in use, and the sides of what it
+  listens to. All three are pulled with the mouse; an automatic threshold stays automatic when it is moved. The threshold of a spectral
+  band is a line that follows the spectrum. The read-out shows the last seconds of a band: its level, its threshold, what it did.
+- **Alt + pull the curve** makes a band that moves with the music. **Ctrl + Alt + wheel** turns "always" into "only when it acts".
+  **Swap** exchanges the place at rest and the place in action. The headphones go through what a band acts on, what moves it, and what
+  it changes.
+- **Advise**: looks for what disturbs in the last twenty seconds of your sound (rumble, hum, rings, hard S, boomy notes, too much of a
+  region), plays dozens of settings through the equalizer itself, and proposes only what measurably helps. You hear and see the
+  proposal at once, at equal loudness, before anything is written; a click leaves a band out, Enter keeps, Esc drops. On a good
+  recording it says that there is nothing to correct.
+- **My sound**: drop finished tracks on the graph and the plug-in learns how they are balanced. It brings another sound closer where
+  those tracks agree with each other, and draws them as a ribbon behind the spectrum.
+- **Which one sounds better?** Two sounds, equally loud, with the curve hidden. A dozen choices at most, and it proposes the curve you
+  like, with how sure it is.
+- **Ten spectral factory presets** (199 in all): smooth voice, whistling S, resonances of singers, rooms and guitars, room for a voice in
+  the music, feedback guard and more.
+- Input gain on the meter at the left. Red regions where another ZYGOTE EQ covers this one. Limits for the match: the sides of its curve
+  on the graph, and the largest change in its menu.
+
+### Changed
+- **The 24 dynamic factory presets** use the new engine, with thresholds set on recordings of speech, singing and music. On four voices
+  the de-esser takes 4 to 6 dB off the sibilants where that of 0.7.0 took 3 to 4, and 0.4 to 1 dB elsewhere (0.4 to 1.4 before).
+- **Assist** listens with the ear of Advise. The old resonance detector and problem finder are gone: tried on real recordings, they
+  found few of the rings that were there and marked much that was not.
+
+### Fixed
+- **The spectrum was drawn 3 dB per octave steeper** than the menu said. A tilt of 4.5 dB per octave is now 4.5, thresholds sit where
+  the spectrum touches them, and the spectrum of another instance lines up with this one.
+- Work beside the audio thread (long filters of the linear phase, match) could stand still for seconds on a busy computer.
+FIXED_MORE
+### Compatibility
+- **Sessions and presets of 0.7.0 sound the same, bit for bit**, dynamic bands included: they keep their engine until you press *Update*
+  in their read-out. The factory presets that were rewritten are the exception, when they are loaded again.
+- The parameters of 0.7.0 keep their names, order and values; each band has nine new ones after them (747 in all).
+
 ## [0.7.0] - 2026-12-30
 
 **The equalizer you play on the graph.** Faders, knobs and parameter pages are gone: there is one graph, drawn by the graphics

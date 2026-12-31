@@ -66,9 +66,9 @@ using ParallelFor = std::function<void (int count, const std::function<void (int
                 whole recording) and louder than that octave gets in three good recordings of four; colour: distance of the
                 average spectrum from the nearest usual shape (speech, singing, mix) beyond the natural spread, or the
                 correction asked for by a signature
-      try       for every surge a dozen settings (static, dynamic, spectral; several depths, widths, thresholds, placements),
-                rendered and judged by the audible distance from the recording minus the defect; then all together, refined
-                one value at a time
+      try       for every surge some fifteen settings (dynamic with the threshold where the excess begins, spectral, static;
+                several depths and widths), rendered and judged by the audible distance from the recording minus the defect;
+                then the best one refined one value at a time
       keep      every band that does not lower the distance by itself is taken out again
 
     A good recording gets little or nothing: thresholds are on the careful side. Runs for a second or two on a few

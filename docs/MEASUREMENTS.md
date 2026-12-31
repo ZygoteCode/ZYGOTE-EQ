@@ -1,6 +1,6 @@
 # Misure
 
-Versione 0.7.0 (bande libere). Macchina: AMD Ryzen 5 3600, RTX 2060, monitor a 200 Hz, Windows 11, MSVC, build Release. Ogni
+Versione 0.8.0 (bande libere, dinamica nuova). Macchina: AMD Ryzen 5 3600, RTX 2060, monitor a 200 Hz, Windows 11, MSVC, build Release. Ogni
 sezione dice come rifare la misura. Le misure dell'equalizzatore grafico a fader (0.1–0.6) sono nell'appendice.
 
 ## 1. La curva disegnata è il suono
@@ -15,6 +15,7 @@ Attraverso il plug-in intero: la risposta all'impulso dell'audio contro i punti 
 | fase lineare e naturale, fino a 0.49 fs | < 0.05 dB |
 | mid, side, sinistro, destro, ognuno con la propria curva | < 0.05 dB |
 | banda dinamica: tono sotto, dentro e sopra il ginocchio | < 0.06 dB |
+| bande dinamiche intere e spettrali al lavoro insieme a taglio e shelf, in ogni fase | < 0.05 dB |
 | risposta FIR mostrata contro quella dei tap che suonano, sui punti di misura | < 0.00002 dB |
 
 ## 2. Il suono contro formule indipendenti
@@ -46,7 +47,12 @@ Modello Exact: 60 impostazioni casuali da 3 a 12 bande, la curva passa entro 0.0
 
 ## 4. Bande dinamiche
 
-| prova (`[dynamics]`) | risultato |
+Motore della 0.8.0 (`[dynamicbands]`): tabella completa in `DYNAMIC_EQ.md` §7. In breve: la legge del guadagno entro 0.08 dB, le bande
+spettrali disegnate come suonano entro 0.03 dB, distorsione su un tono fermo mai sopra −118 dB tra 30 Hz e 14 kHz.
+
+Motore della 0.7.0, tenuto per le bande di allora (`[dynamics]`):
+
+| prova | risultato |
 |---|---|
 | soglia fissa, tono fermo a sette livelli | legge del guadagno entro 0.15 dB |
 | tre bande vicine a un terzo d'ottava, tutte a −12 dB | la somma in dB delle tre campane, entro 0.3 dB (fino alla 0.6.0: circa −27 dB con polarità capovolta) |
@@ -68,8 +74,8 @@ Modello Exact: 60 impostazioni casuali da 3 a 12 bande, la curva passa entro 0.0
 | latenza zero | −146.9 / −146.3 / −146.2 dB | −149.2 / −146.9 / −144.3 dB | −151.8 / −146.8 / −152.3 dB |
 | fase lineare | −147.2 / −146.2 / −147.1 dB | −150.1 / −148.7 / −144.5 dB | −155.0 / −155.7 / −147.5 dB |
 
-È il pavimento del formato float a 32 bit. Una banda dinamica ferma nella parte più ripida del suo ginocchio: −95.5 dB
-(è un processore che si muove per costruzione).
+È il pavimento del formato float a 32 bit. Una banda dinamica che agisce su un tono fermo, nel punto peggiore della sua legge: −118 dB o
+meglio da 30 Hz a 14 kHz (con il motore della 0.7.0 e i suoi tempi abituali: −59 dB a 30 Hz, −78 dB a 100 Hz, −86 dB a 1 kHz).
 
 **Caos** (`[chaos]`, `[fuzz]`): ogni parametro a caso, blocchi casuali, cambi di fase e di frequenza di campionamento, campioni non
 validi, stati e preset danneggiati, 6000 gesti a caso sul grafico: uscita sempre finita, nessuna allocazione nel processore.
@@ -111,19 +117,15 @@ e 20 kHz, entro 0.1 dB in 15 casi su 24 (`[legacy]`).
 | Picco vero | 997 Hz; seno a fs/4 campionato 3 dB sotto il picco | 0.05 dB; 0 dBTP entro 0.15 dB |
 | Compensazione del guadagno | Program sul programma, Curve sul suo spettro | 0.040 dB / 0.011 dB |
 | Match | curva nota ricostruita dagli spettri; rumori indipendenti | 0.17 dB; 0.32 dB (63 Hz–16 kHz) |
-| Risonanze | rumore rosa con risonanza +9 dB, Q 8, 315 Hz | 315.4 Hz, Q 9.45, confidenza 0.86 |
-| Risonanze | melodie senza risonanza, vibrato, silenzio | confidenza ≤ 0.52, nessun suggerimento |
-| Risonanze | melodia pulita attraverso la risonanza | 308.7 Hz, Q 7.7, confidenza 0.80 |
-| Problem finder | rumore rosa; +8 dB Q 1 a 250 Hz | nessun risultato sopra 0.5; mud a +5.6 dB |
 | Character | guadagno dei segnali deboli; aliasing di 7 kHz a −6 dBFS, drive 6 / 12 / 24 | entro 0.0006 dB; −165 / −144 / −86 dB |
 
-I segnali delle prove su risonanze e problemi sono sintetici.
+**Consigli** (Advisor, Signature, Duel): l'esame su registrazioni vere è in `ADVICE.md` §4.3.
 
 ## 10. Come riprodurre
 
 ```powershell
 .\scripts\build.ps1
-.\build\release\Tests\zygote_eq_tests.exe "[one-to-one],[bands],[dynamics],[thd]" -s
+.\build\release\Tests\zygote_eq_tests.exe "[one-to-one],[bands],[dynamics],[dynamicbands],[thd],[advice]" -s
 .\build\release\Tests\zygote_eq_plugin_tests.exe "[scene]" -s
 .\.venv\Scripts\python.exe -I Research\Python\zeq\validate_bands.py
 .\build\release\Tools\zygote_eq_ui_snapshot.exe ui.png 1200 700 1 gpu
